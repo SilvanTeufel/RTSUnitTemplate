@@ -3392,13 +3392,28 @@ void AUnitBase::Multicast_RegisterBuildingAsObstacle_Implementation()
 	if (!World) return;
 
 	FBox BoundsBox;
+	// Allies: the box that cuts the hole, when it stands at an angle (Zero Hour style placement).
+	const UBoxComponent* AngledBox = nullptr;
 
 	if (BoxCollisionComponent) {
 		BoundsBox = BoxCollisionComponent->Bounds.GetBox();
+		AngledBox = BoxCollisionComponent;
 	}
 	else if (UBoxComponent* TaggedBox = FCollisionUtils::FindTaggedBoxComponent(this))
 	{
 		BoundsBox = TaggedBox->Bounds.GetBox();
+		AngledBox = TaggedBox;
+	}
+	// Allies: only a box turned off the 90 degree grid needs the rotated hole; at 0/90/180/270 the world
+	// box below is the same shape, so the template path stays untouched there.
+	if (AngledBox)
+	{
+		const float BoxYaw = AngledBox->GetComponentRotation().Yaw;
+		const float OffGrid = FMath::Abs(FMath::Fmod(BoxYaw, 90.f));
+		if (FMath::Min(OffGrid, 90.f - OffGrid) < 0.5f)
+		{
+			AngledBox = nullptr;
+		}
 	}
 	else
 	{
@@ -3439,9 +3454,17 @@ void AUnitBase::Multicast_RegisterBuildingAsObstacle_Implementation()
 	{
 		PaddedBounds = FBox(BoundsBox.GetCenter(), BoundsBox.GetCenter());
 	}
-	const FVector Center = PaddedBounds.GetCenter();
+	FVector Center = PaddedBounds.GetCenter();
 	FVector Extent = PaddedBounds.GetExtent();
-	
+	FQuat ObstacleRotation = FQuat::Identity;
+	if (AngledBox)
+	{
+		// Allies: the box in its own frame (yaw only - the navmesh hole is a footprint), padded the same way.
+		Center = AngledBox->GetComponentLocation();
+		Extent = AngledBox->GetScaledBoxExtent() + FVector(NavObstaclePadding);
+		ObstacleRotation = FRotator(0.f, AngledBox->GetComponentRotation().Yaw, 0.f).Quaternion();
+	}
+
 	// Ensure Extent is non-negative
 	Extent.X = FMath::Max(0.0f, Extent.X);
 	Extent.Y = FMath::Max(0.0f, Extent.Y);
@@ -3465,7 +3488,8 @@ void AUnitBase::Multicast_RegisterBuildingAsObstacle_Implementation()
 	
 	// 4. Create and configure the Box Component for the volume
 	UBoxComponent* BoxComp = NewObject<UBoxComponent>(NavObstacleProxy);
-	BoxComp->SetWorldLocation(Center);
+	// Allies: the NavModifier's failsafe box takes the proxy actor's rotation (identity unless angled).
+	BoxComp->SetWorldLocationAndRotation(Center, ObstacleRotation);
 	BoxComp->SetBoxExtent(Extent, false);
 	BoxComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 

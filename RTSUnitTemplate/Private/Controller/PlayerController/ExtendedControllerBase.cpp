@@ -3973,6 +3973,58 @@ static void FlashGhostIfEnemyOnSite(const AUnitBase* Placer, AWorkArea* Ghost)
 	}
 }
 
+// Allies: Generals/Zero Hour style ghost rotation (see bAllowGhostDragRotation).
+bool AExtendedControllerBase::UpdateGhostRotation(AWorkArea* DraggedWorkArea)
+{
+	if (!bGhostRotating)
+	{
+		return false;
+	}
+	if (!DraggedWorkArea || DraggedWorkArea != GhostRotateWorkArea || DraggedWorkArea->AreaDropped)
+	{
+		CancelGhostRotation();
+		return false;
+	}
+
+	// The anchor stays put; the cursor ray is cut with the horizontal plane through it. No trace needed,
+	// and the angle cannot jump when the cursor crosses a building or a slope.
+	FVector MouseOrigin, MouseDir;
+	if (!DeprojectMousePositionToWorld(MouseOrigin, MouseDir) || FMath::IsNearlyZero(MouseDir.Z))
+	{
+		return true;
+	}
+	const FPlane GroundPlane(GhostRotateAnchor, FVector::UpVector);
+	const FVector Cursor = FMath::RayPlaneIntersection(MouseOrigin, MouseDir, GroundPlane);
+	const FVector2D Delta(Cursor.X - GhostRotateAnchor.X, Cursor.Y - GhostRotateAnchor.Y);
+
+	if (!bGhostRotatePastThreshold && Delta.Size() < GhostRotateDragThreshold)
+	{
+		return true; // still a click - keep the default angle
+	}
+	bGhostRotatePastThreshold = true;
+	if (Delta.IsNearlyZero())
+	{
+		return true; // keep the last angle
+	}
+
+	float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Delta.Y, Delta.X)) + GhostRotateYawOffset;
+	if (GhostRotateSnapDegrees > KINDA_SMALL_NUMBER)
+	{
+		Yaw = FMath::GridSnap(Yaw, GhostRotateSnapDegrees);
+	}
+	FRotator NewRot = DraggedWorkArea->GetActorRotation();
+	NewRot.Yaw = FRotator::NormalizeAxis(Yaw);
+	DraggedWorkArea->SetActorLocationAndRotation(GhostRotateAnchor, NewRot);
+	return true;
+}
+
+void AExtendedControllerBase::CancelGhostRotation()
+{
+	bGhostRotating = false;
+	bGhostRotatePastThreshold = false;
+	GhostRotateWorkArea = nullptr;
+}
+
 void AExtendedControllerBase::MoveWorkArea_Local(float DeltaSeconds)
 {
     // Ensure we have a unit and a dragged work area
@@ -4016,6 +4068,13 @@ void AExtendedControllerBase::MoveWorkArea_Local(float DeltaSeconds)
                 }
             }
         }
+        return;
+    }
+
+    // Allies: while LMB holds the ghost anchored, turn it instead of moving it.
+    if (UpdateGhostRotation(DraggedWorkArea))
+    {
+        FlashGhostIfEnemyOnSite(SelectedUnits[0], DraggedWorkArea);
         return;
     }
 
@@ -5832,6 +5891,20 @@ bool AExtendedControllerBase::DropWorkAreaForUnit(AUnitBase* UnitBase, bool bWor
 	if (DraggedWorkArea && DraggedWorkArea->PlannedBuilding == false)
 	{
 		const bool bIsExtensionArea = DraggedWorkArea->IsExtensionArea;
+
+		// Allies: a ghost the player turned (bAllowGhostDragRotation) builds at that angle. The finished
+		// building spawns with ServerMeshRotationBuilding as its actor rotation, so add the ghost's yaw to
+		// the class value. Computed from the class default, so a second drop attempt cannot add it twice.
+		// Unturned ghosts (yaw 0) keep the template behavior exactly.
+		if (!bIsExtensionArea && !FMath::IsNearlyZero(DraggedWorkArea->GetActorRotation().Yaw, 0.01f))
+		{
+			if (const AWorkArea* AreaDefaults = DraggedWorkArea->GetClass()->GetDefaultObject<AWorkArea>())
+			{
+				FRotator BuildRot = AreaDefaults->ServerMeshRotationBuilding;
+				BuildRot.Yaw = FRotator::NormalizeAxis(BuildRot.Yaw + DraggedWorkArea->GetActorRotation().Yaw);
+				DraggedWorkArea->ServerMeshRotationBuilding = BuildRot;
+			}
+		}
 
 		// Defense areas belong at the FRONT of the base. The AI drops buildings under its camera, and the
 		// camera sits back with the workers - measured, ThresherRoot/VenomCyst ended up ~2300 units

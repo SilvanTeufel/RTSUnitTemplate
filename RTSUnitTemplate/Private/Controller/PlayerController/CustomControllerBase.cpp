@@ -4433,6 +4433,26 @@ void ACustomControllerBase::LeftClickPressedMass()
             }
 
             bUsedKeyboardAbilityBeforeClick = false; // consume the flag
+
+            // Allies: Zero Hour style placement - the press anchors the ghost, dragging turns it, and the
+            // drop is sent on release (LeftClickReleasedMass). Only plain building ghosts: extensions snap
+            // their own rotation, instant-drop areas never wait for a click.
+            if (bAllowGhostDragRotation && SelectedUnits.Num() > 0 && SelectedUnits[0])
+            {
+                AWorkArea* Ghost = SelectedUnits[0]->CurrentDraggedWorkArea;
+                if (Ghost && !Ghost->IsExtensionArea && !Ghost->InstantDrop && !Ghost->AreaDropped && !Ghost->PlannedBuilding)
+                {
+                    bGhostRotating = true;
+                    bGhostRotatePastThreshold = false;
+                    GhostRotateWorkArea = Ghost;
+                    GhostRotateAnchor = Ghost->GetActorLocation();
+                    GhostRotateClickHit = HitPawn;
+                    GhostRotateAbilityIndex = SavedAbilityIndex;
+                    WriteSelectionDiag(TEXT("LeftClickPressedMass"), TEXT("GhostRotateStart"));
+                    return;
+                }
+            }
+
             // Send client work area transform (if any) to ensure server has the same placement
             bool bHasClientWorkAreaTransform = false;
             FTransform ClientWorkAreaTransform;
@@ -4558,6 +4578,16 @@ void ACustomControllerBase::Server_HandleAbilityUnderCursor_Implementation(const
 
 void ACustomControllerBase::Client_ContinueSelectionAfterAbility_Implementation(const FHitResult& HitPawn, bool bFromCooldown, bool bResetFlagOnly)
 {
+    // Allies: the drop of a turned ghost is sent on release. A click follow-up now would open a marquee
+    // with the mouse already up (stuck box) - keep the selection as it is, like Zero Hour does.
+    if (bSkipNextSelectionAfterGhostRotate)
+    {
+        bSkipNextSelectionAfterGhostRotate = false;
+        bDeselectOnNextClick = false;
+        WriteSelectionDiag(TEXT("ContinueSelection"), TEXT("Skipped_AfterGhostRotate"));
+        return;
+    }
+
     if (bFromCooldown) {
         // Ability attempt failed due to cooldown; skip deselection now and set flag for next click
         bDeselectOnNextClick = true;
@@ -5779,6 +5809,23 @@ void ACustomControllerBase::LeftClickReleasedMass()
 	{
 		LeftClickIsPressed = false;
 		return;
+	}
+
+	// Allies: end of a Zero Hour style ghost rotation - send the drop the press held back, with the
+	// turned transform. A ghost cancelled meanwhile (right click, Esc, Alt) is simply forgotten.
+	if (bGhostRotating)
+	{
+		AWorkArea* Ghost = GhostRotateWorkArea;
+		CancelGhostRotation();
+		if (IsValid(Ghost) && !Ghost->AreaDropped && SelectedUnits.Num() > 0 && SelectedUnits[0]
+			&& SelectedUnits[0]->CurrentDraggedWorkArea == Ghost)
+		{
+			WriteSelectionDiag(TEXT("LeftClickReleasedMass"), TEXT("GhostRotateDrop"));
+			// The mouse is already up: the selection follow-up of this click must not start a marquee.
+			bSkipNextSelectionAfterGhostRotate = true;
+			Server_HandleAbilityUnderCursor(SelectedUnits, GhostRotateClickHit, WorkAreaIsSnapped, DropWorkAreaFailedSound,
+				/*bHasClientWorkAreaTransform=*/true, Ghost->GetActorTransform(), GhostRotateAbilityIndex);
+		}
 	}
 
 	// Run before the bookkeeping below: FinishFormationLineDrag reads SelectedUnits, and the

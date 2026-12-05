@@ -4442,7 +4442,11 @@ void UUnitStateProcessor::HandleWorkerOrBuildingCastProgress(FMassEntityManager&
 		if (!UnitBase->BuildArea->ConstructionUnit && !UnitBase->BuildArea->bConstructionUnitSpawned && Progress >= 0.05f && Progress <= 0.10f)
 		{
 			const FVector BaseLoc = UnitBase->BuildArea->GetActorLocation();
-			const FTransform SpawnTM(FRotator::ZeroRotator, BaseLoc);
+			// Allies: a turned ghost (Zero Hour style placement) turns its site the same way. Yaw only; an
+			// unturned area keeps the template's zero rotation and every size below is measured as before.
+			const float SiteYaw = UnitBase->BuildArea->GetActorRotation().Yaw;
+			const bool bTurnedSite = !FMath::IsNearlyZero(SiteYaw, 0.01f);
+			const FTransform SpawnTM(FRotator(0.f, bTurnedSite ? SiteYaw : 0.f, 0.f), BaseLoc);
 			AUnitBase* NewConstruction = GetWorld()->SpawnActorDeferred<AUnitBase>(UnitBase->BuildArea->ConstructionUnitClass, SpawnTM, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 			if (NewConstruction)
 			{
@@ -4454,7 +4458,13 @@ void UUnitStateProcessor::HandleWorkerOrBuildingCastProgress(FMassEntityManager&
 				// the footprint size for the fit scale below.
 				FHitResult Hit;
 				const FBox AreaBox = UnitBase->BuildArea->Mesh ? UnitBase->BuildArea->Mesh->Bounds.GetBox() : UnitBase->BuildArea->GetComponentsBoundingBox(true);
-				const FVector AreaSize = AreaBox.GetSize();
+				FVector AreaSize = AreaBox.GetSize();
+				// Allies: the world box of a turned area is wider than the area. Measure it in its own frame.
+				if (bTurnedSite && UnitBase->BuildArea->Mesh)
+				{
+					AreaSize = UnitBase->BuildArea->Mesh->CalcBounds(UnitBase->BuildArea->Mesh->GetRelativeTransform()).GetBox().GetSize()
+						* UnitBase->BuildArea->GetActorScale3D().GetAbs();
+				}
 				FVector Start = BaseLoc + FVector(0, 0, 10000.f);
 				FVector End   = BaseLoc - FVector(0, 0, 10000.f);
 				FCollisionQueryParams Params;
@@ -4541,6 +4551,12 @@ void UUnitStateProcessor::HandleWorkerOrBuildingCastProgress(FMassEntityManager&
 					NewConstruction->GetRootComponent()->UpdateComponentToWorld(); // ensure bounds are valid pre-spawn
 					FBox PreBox = NewConstruction->GetComponentsBoundingBox(true);
 					FVector UnitSize = PreBox.GetSize();
+					// Allies: same for the turned site itself - its own frame, not the world box.
+					if (bTurnedSite)
+					{
+						UnitSize = NewConstruction->CalculateComponentsBoundingBoxInLocalSpace(true).GetSize()
+							* NewConstruction->GetActorScale3D().GetAbs();
+					}
 					bool bIsDrone = false;
 					if (const AConstructionUnit* CU_DroneCheck = Cast<AConstructionUnit>(NewConstruction))
 					{

@@ -325,6 +325,41 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap)
 	float SnapGap = 50.f;
 
+	// Allies: Generals/Zero Hour style ghost rotation. Press LMB to anchor the ghost, drag to turn it,
+	// release to place. A quick click places at the default angle. Off by default = template behavior.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BuildingSnap|GhostRotation")
+	bool bAllowGhostDragRotation = false;
+
+	// Allies: the cursor must move this far (cm, on the ground) from the anchor before the ghost turns.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BuildingSnap|GhostRotation", meta = (ClampMin = "0"))
+	float GhostRotateDragThreshold = 150.f;
+
+	// Allies: 0 = free rotation; >0 snaps the yaw to multiples of this many degrees.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BuildingSnap|GhostRotation", meta = (ClampMin = "0", ClampMax = "180"))
+	float GhostRotateSnapDegrees = 0.f;
+
+	// Allies: which side of the ghost faces the cursor. 0 = the ghost's local +X points at the cursor.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BuildingSnap|GhostRotation")
+	float GhostRotateYawOffset = 0.f;
+
+	// Allies: runtime state of the ghost rotation (local client only).
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "BuildingSnap|GhostRotation")
+	bool bGhostRotating = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AWorkArea> GhostRotateWorkArea = nullptr;
+
+	FVector GhostRotateAnchor = FVector::ZeroVector;
+	bool bGhostRotatePastThreshold = false;
+	FHitResult GhostRotateClickHit;
+	int32 GhostRotateAbilityIndex = 0;
+	// Set when the drop was sent on release: the server's selection follow-up must not open a marquee then.
+	bool bSkipNextSelectionAfterGhostRotate = false;
+
+	// Allies: turns the anchored ghost toward the cursor. Returns true while a rotation is active.
+	bool UpdateGhostRotation(AWorkArea* DraggedWorkArea);
+	void CancelGhostRotation();
+
 	/**
 	 * Zusaetzliche Reichweite, ab der eine gezogene Baustelle an einem Gebaeude einrastet.
 	 *
