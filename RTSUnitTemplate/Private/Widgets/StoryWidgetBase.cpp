@@ -3,6 +3,8 @@
 #include "TimerManager.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "HAL/PlatformTime.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -108,9 +110,79 @@ void UStoryWidgetBase::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+void UStoryWidgetBase::SetSpeakingForSeconds(float Seconds)
+{
+	// Real time: the voice keeps playing while the game is paused, the world clock does not.
+	SpeakingEndTime = FPlatformTime::Seconds() + FMath::Max(0.f, Seconds);
+}
+
+void UStoryWidgetBase::SetVoiceEnvelope(float Value)
+{
+	bHasVoiceEnvelope = true;
+	if (Value > VoiceThreshold)
+	{
+		LastLoudVoiceTime = FPlatformTime::Seconds();
+		// How far open: from the threshold up to VoiceFullLevel the portrait fades onto the talking frames.
+		LastVoiceLevel = FMath::Clamp((Value - VoiceThreshold) / FMath::Max(VoiceFullLevel - VoiceThreshold, 0.001f), 0.f, 1.f);
+	}
+}
+
+void UStoryWidgetBase::BeginVoice()
+{
+	// Measured 10.12.2026: the first loudness value comes well after Play (sound start); the text-time fallback let the
+	// mouth talk before anything was audible. From here on only the voice opens it.
+	bHasVoiceEnvelope = true;
+	bVoicePlaying = true;
+	LastLoudVoiceTime = -1000.0;
+	LastVoiceLevel = 0.f;
+}
+
+void UStoryWidgetBase::EndVoice()
+{
+	bVoicePlaying = false;
+}
+
 void UStoryWidgetBase::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	if (SpeakingMaterial && !SpeakingParameterName.IsNone())
+	{
+		// With the voice's loudness the mouth follows the speech (pauses close it, the real end of the line closes
+		// it); without it, a fixed talking time. Faded, so the portrait blends between rest and talking frames.
+		const double Now = FPlatformTime::Seconds();
+		// With the voice: loud passages open the mouth by their level, and as long as the line is still playing it
+		// keeps talking at least VoiceMinWhilePlaying (reported 10.12.2026: it stopped before the audio did) - only
+		// after the line has finished does it close.
+		float Target = 0.f;
+		if (bHasVoiceEnvelope)
+		{
+			const bool bRecentlyLoud = (Now - LastLoudVoiceTime) <= VoiceHoldSeconds;
+			const float Heard = bRecentlyLoud ? FMath::Max(LastVoiceLevel, 0.35f) : 0.f;
+			const bool bStarted = LastLoudVoiceTime > 0.0;
+			Target = (bVoicePlaying && bStarted) ? FMath::Max(Heard, VoiceMinWhilePlaying) : Heard;
+		}
+		else
+		{
+			Target = Now < SpeakingEndTime ? 1.f : 0.f;
+		}
+		SpeakingAlpha = FMath::FInterpConstantTo(SpeakingAlpha, Target, InDeltaTime, FMath::Max(SpeakingFadeSpeed, 0.1f));
+
+		// The talking flipbook only RUNS while she speaks - faster when loud, slower when quiet - and stands still
+		// otherwise. No crossfade between two frames (reported 10.12.2026: that looked like two pictures on top of
+		// each other, because the head moves in the video too). When the line is over it goes back to the rest frame.
+		SpeakClock += InDeltaTime * SpeakingAlpha;
+		const bool bLineOver = bHasVoiceEnvelope ? !bVoicePlaying : Now >= SpeakingEndTime;
+		if (bLineOver && SpeakingAlpha <= 0.f)
+		{
+			SpeakClock = 0.f;
+		}
+		if (!FMath::IsNearlyEqual(SpeakClock, LastSpeakingValue))
+		{
+			SpeakingMaterial->SetScalarParameterValue(SpeakingParameterName, SpeakClock);
+			LastSpeakingValue = SpeakClock;
+		}
+	}
 
 	if (CursorType != EStoryCursorType::None && StoryText && !FullString.IsEmpty())
 	{
@@ -149,9 +221,23 @@ void UStoryWidgetBase::StartStory(const FText& InFullText, UTexture2D* InImage, 
 	if (StoryImage)
 	{
 		UMaterialInterface* UseMat = InMaterial ? InMaterial : DefaultMaterial.Get();
+		SpeakingMaterial = nullptr;
+		LastSpeakingValue = -1.f;
+		SpeakingAlpha = 0.f;
+		SpeakClock = 0.f;
+		bHasVoiceEnvelope = false;
+		bVoicePlaying = false;
+		LastLoudVoiceTime = -1000.0;
+		LastVoiceLevel = 0.f;
 		if (UseMat)
 		{
 			StoryImage->SetBrushFromMaterial(UseMat);
+			// Only a material that has the parameter gets a dynamic instance (lip-sync, see SetSpeakingForSeconds).
+			float Unused = 0.f;
+			if (!SpeakingParameterName.IsNone() && UseMat->GetScalarParameterValue(FHashedMaterialParameterInfo(SpeakingParameterName), Unused))
+			{
+				SpeakingMaterial = StoryImage->GetDynamicMaterial();
+			}
 		}
 		else
 		{
@@ -159,6 +245,8 @@ void UStoryWidgetBase::StartStory(const FText& InFullText, UTexture2D* InImage, 
 			StoryImage->SetBrushFromTexture(UseTex);
 		}
 	}
+	// Without a voice line the mouth moves while the text is written; the queue overrides this with the audio length.
+	SetSpeakingForSeconds(InFullText.ToString().Len() / FMath::Max(CharactersPerSecond, 1.0f));
 
 	FullString = InFullText.ToString();
 	RevealedCount = 0;
