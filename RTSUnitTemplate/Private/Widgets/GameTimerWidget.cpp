@@ -9,6 +9,10 @@ void UGameTimerWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
+	// After win/defeat the server stamps the end time + kills on the controller: freeze both there.
+	const ACameraControllerBase* OwnerPC = Cast<ACameraControllerBase>(GetOwningPlayer());
+	const bool bMatchEnded = OwnerPC && OwnerPC->MatchEndServerTime >= 0.f;
+
 	if (KillCount)
 	{
 		// Das eigene Team steht am PlayerController, nicht am Widget - und erst recht nicht
@@ -22,6 +26,10 @@ void UGameTimerWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 				MeinTeam = PC->SelectableTeamId;
 			}
 			Abschuesse = GS->GetKillsForTeam(MeinTeam);
+		}
+		if (bMatchEnded && OwnerPC->MatchEndKills >= 0)
+		{
+			Abschuesse = OwnerPC->MatchEndKills;
 		}
 
 		if (Abschuesse != ZuletztAngezeigt)
@@ -39,7 +47,8 @@ void UGameTimerWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 
 		if (GetWorld() && GetWorld()->GetGameState())
 		{
-			TotalGameTime = GetWorld()->GetGameState()->GetServerWorldTimeSeconds();
+			TotalGameTime = bMatchEnded ? OwnerPC->MatchEndServerTime
+				: GetWorld()->GetGameState()->GetServerWorldTimeSeconds();
 			if (AResourceGameState* GS = Cast<AResourceGameState>(GetWorld()->GetGameState()))
 			{
 				StartTime = GS->MatchStartTime;

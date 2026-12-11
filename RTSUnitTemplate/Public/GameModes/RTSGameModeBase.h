@@ -185,6 +185,15 @@ public:
 	UPROPERTY()
 	TMap<int32, FTagCountMap> TeamTagsAliveCountMap;
 
+	/** Tags (per team / overall) that were alive at least once. Never cleared: a unit that dies before
+	 *  bInitialSpawnFinished (or leaves without a counted death) is missing from the destroyed maps, and
+	 *  "Alive 0 + Destroyed 0" used to mean "never existed" - the match could not be lost any more. */
+	UPROPERTY()
+	TMap<FGameplayTag, int32> TagsEverAliveMap;
+
+	UPROPERTY()
+	TMap<int32, FTagCountMap> TeamTagsEverAliveMap;
+
 	bool IsAnyUnitWithTagAlive(const FGameplayTag& Tag, const TMap<FGameplayTag, int32>& AliveTagCounts) const;
 
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|WinLose")
@@ -225,6 +234,10 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|WinLose")
 	void TriggerWinLoseForTeam(int32 TeamId, bool bWon);
+
+	/** Set for one TriggerWinLoseForTeam call: show the result window at once instead of after Win/LoseDelay
+	 *  (Surrender - the player asked for it, nothing is left to watch first). */
+	bool bNextWinLoseImmediate = false;
 
 	/** Traegt die ueberlebte Zeit in die Survival-Bestenliste ein (nur Endlos-Karten). */
 	void MeldeSurvivalZeit(ACameraControllerBase* PC);

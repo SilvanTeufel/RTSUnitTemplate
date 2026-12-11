@@ -2,6 +2,7 @@
 
 #include "Characters/Camera/ExtendedCameraBase.h"
 #include "GameFramework/PlayerController.h"
+#include "Framework/Application/SlateApplication.h"
 #include "EngineUtils.h"
 #include "Actors/WinLoseConfigActor.h"
 
@@ -9,6 +10,7 @@
 #include "Characters/Unit/WorkingUnitBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
+#include "Hud/PathProviderHUD.h"
 #include "GameModes/ResourceGameMode.h"
 #include "GameStates/ResourceGameState.h"
 #include "GameStates/UpgradeGameState.h"
@@ -22,6 +24,7 @@
 #include "Characters/Unit/LevelUnit.h"
 #include "Widgets/SoundControlWidget.h"
 #include "Widgets/WinConditionWidget.h"
+#include "Widgets/WinLoseWidget.h"
 #include "Core/RTSUnitTemplateSettings.h"
 #include "Core/WinConditionNarration.h"
 #include "System/StoryTriggerQueueSubsystem.h"
@@ -1527,6 +1530,11 @@ void AExtendedCameraBase::Input_RightClick_Pressed(const FInputActionValue& Inpu
 	if(BlockControls) return;
 	
 	ACameraControllerBase* CameraControllerBase = Cast<ACameraControllerBase>(GetController());
+	// Right mouse steering of the CameraUnit (Prologue): the press belongs to the steering, no move order.
+	if (CameraControllerBase && CameraControllerBase->IsCameraUnitSteerMode())
+	{
+		return;
+	}
 	if(CameraControllerBase)
 	{
 		CameraControllerBase->RightClickPressedMass();
@@ -1633,6 +1641,21 @@ void AExtendedCameraBase::ApplyGameAndUiInputMode()
 
 void AExtendedCameraBase::Input_Tab_Pressed(const FInputActionValue& InputActionValue, int32 CamState)
 {
+	// DIAGNOSE Hotkey-Klemmer (28.11.2026, bleibt bis abbestellt): Tab "repariert" haengende Zahl-Tasten.
+	// Festhalten, was Tab vorfindet, BEVOR es den Eingabemodus neu setzt - vor allem wer den Tastaturfokus hat.
+	if (const AExtendedControllerBase* DiagPC = Cast<AExtendedControllerBase>(GetController()))
+	{
+		if (DiagPC->IsLocalController() && FSlateApplication::IsInitialized())
+		{
+			const TSharedPtr<SWidget> Fokus = FSlateApplication::Get().GetKeyboardFocusedWidget();
+			UE_LOG(LogTemp, Warning, TEXT("[HotkeyDiag] Tab: Focus=%s Sel=%d HudSel=%d WidgetIdx=%d Page=%d Block=%d Alt=%d Ctrl=%d Shift=%d"),
+				Fokus.IsValid() ? *Fokus->GetTypeAsString() : TEXT("none"), DiagPC->SelectedUnits.Num(),
+				DiagPC->HUDBase ? DiagPC->HUDBase->SelectedUnits.Num() : -1, DiagPC->CurrentUnitWidgetIndex,
+				DiagPC->AbilityArrayIndex, BlockControls ? 1 : 0, DiagPC->AltIsPressed ? 1 : 0,
+				DiagPC->IsCtrlPressed ? 1 : 0, DiagPC->IsShiftPressed ? 1 : 0);
+		}
+	}
+
 	ApplyGameAndUiInputMode();
 
 	if(BlockControls) return;
@@ -1700,9 +1723,26 @@ void AExtendedCameraBase::Input_Esc_Pressed(const FInputActionValue& InputAction
 		return;
 	}
 
+	// Spectating after a defeat / surrender: Esc brings back the defeat window (its Spectate button only hid it),
+	// not the Esc menu. An Esc menu that is already open still closes first (branch below).
+	if (!IsMapMenuOpen())
+	{
+		if (ACameraControllerBase* SpectatePC = Cast<ACameraControllerBase>(GetController()))
+		{
+			UWinLoseWidget* DefeatWindow = SpectatePC->SpectateReturnWidget.Get();
+			if (DefeatWindow && DefeatWindow->IsInViewport() && DefeatWindow->IsHiddenForSpectate())
+			{
+				DefeatWindow->ShowAgainAfterSpectate();
+				return;
+			}
+		}
+	}
+
 	if (MapMenuWidget)
 	{
-		if (MapMenuWidget->GetVisibility() == ESlateVisibility::Visible)
+		// IsVisible, not == Visible: a menu shown as (Self)HitTestInvisible (HUD button) counts as open too.
+		// Reported 27.11.2026: Esc with the menu open cancelled the ability queue instead of closing the menu.
+		if (IsMapMenuOpen())
 		{
 			// An open sub page (graphics settings) goes back to the menu first; reported 09.11.2026: closed
 			// together with the menu, it was still open the next time Esc opened the menu.
@@ -1805,16 +1845,30 @@ void AExtendedCameraBase::Input_Esc_Pressed(const FInputActionValue& InputAction
 				}
 			}
 
-			MapMenuWidget->CloseSubPage();
-			MapMenuWidget->SetVisibility(ESlateVisibility::Visible);
-			if (AExtendedControllerBase* ExtPC = Cast<AExtendedControllerBase>(CameraControllerBase))
-			{
-				ExtPC->ClearHeldAbilityInputs();
-			}
-			BlockControls = true;
-			UpdateViewportBlur(true);
+			OpenMapMenu();
 		}
 	}
+}
+
+bool AExtendedCameraBase::IsMapMenuOpen() const
+{
+	return MapMenuWidget && MapMenuWidget->IsVisible();
+}
+
+void AExtendedCameraBase::OpenMapMenu()
+{
+	if (!MapMenuWidget)
+	{
+		return;
+	}
+	MapMenuWidget->CloseSubPage();
+	MapMenuWidget->SetVisibility(ESlateVisibility::Visible);
+	if (AExtendedControllerBase* ExtPC = Cast<AExtendedControllerBase>(GetController()))
+	{
+		ExtPC->ClearHeldAbilityInputs();
+	}
+	BlockControls = true;
+	UpdateViewportBlur(true);
 }
 
 void AExtendedCameraBase::SwitchControllerStateMachine(const FInputActionValue& InputActionValue, int32 NewCameraState)
@@ -2658,7 +2712,21 @@ void AExtendedCameraBase::ExecuteKeyAction(ERTSKeyAction Action, bool bPressed)
 	switch (Action)
 	{
 	case ERTSKeyAction::ToggleOverview: Input_Tab_Pressed(FInputActionValue(), 0); return;
-	case ERTSKeyAction::OpenMenu: Input_Esc_Pressed(FInputActionValue(), 0); return;
+	case ERTSKeyAction::OpenMenu:
+		// The menu key only opens/closes the menu - it never cancels abilities or deselects (that is Esc's job).
+		if (IsMapMenuOpen() || !MapMenuWidget)
+		{
+			Input_Esc_Pressed(FInputActionValue(), 0);
+		}
+		else
+		{
+			ApplyGameAndUiInputMode();
+			if (!CloseKeyLayoutWindows())
+			{
+				OpenMapMenu();
+			}
+		}
+		return;
 	case ERTSKeyAction::ShowHealthbars: Input_V_Pressed(FInputActionValue(), 0); return;
 	default: break;
 	}
@@ -2721,6 +2789,7 @@ void AExtendedCameraBase::ExecuteKeyAction(ERTSKeyAction Action, bool bPressed)
 		break;
 	}
 	case ERTSKeyAction::SelectGroupQ: CC->SelectUnitsWithTag(CC->KeyTagCtrlQ, CC->SelectableTeamId); break;
+	case ERTSKeyAction::SelectAllCombat: CC->SelectAllCombatUnits(CC->SelectableTeamId); break;
 	case ERTSKeyAction::SelectGroupW: CC->SelectUnitsWithTag(CC->KeyTagCtrlW, CC->SelectableTeamId); break;
 	case ERTSKeyAction::SelectGroupE: CC->SelectUnitsWithTag(CC->KeyTagCtrlE, CC->SelectableTeamId); break;
 	case ERTSKeyAction::SelectGroupR: CC->SelectUnitsWithTag(CC->KeyTagCtrlR, CC->SelectableTeamId); break;

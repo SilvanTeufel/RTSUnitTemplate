@@ -69,6 +69,23 @@ public:
 
 	void SetupWidget(bool bInWon, const FString& MapName, FName InDestinationSwitchTagToEnable);
 
+	/** Hidden by the Spectate button (kept alive so Esc can bring it back). */
+	bool IsHiddenForSpectate() const { return bHiddenForSpectate; }
+
+	/** Esc while spectating: show the window again with UI input, like when it first appeared. */
+	void ShowAgainAfterSpectate();
+
+	/**
+	 * Defeat (also after Surrender), 29.11.2026 user list: Watch Replay, Spectate, Retry nearby, Retry on another
+	 * Planet, Exit to Menu, Exit to Desktop - one list in place of the old buttons, all the same width; the
+	 * leaderboard stays where it is. A win keeps its own buttons.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	bool bApplyDefeatLayout = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	TSoftObjectPtr<UWorld> MainMenuMap = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/RTSUnits/Level/Main_Menu_B.Main_Menu_B")));
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
@@ -84,6 +101,20 @@ protected:
 
 	UFUNCTION()
 	void OnRestartClicked();
+
+	UFUNCTION()
+	void OnRetryNearbyClicked();
+
+	UFUNCTION()
+	void OnExitToMenuClicked();
+
+	UFUNCTION()
+	void OnExitToDesktopClicked();
+
+	void ApplyDefeatLayout();
+	bool bDefeatLayoutApplied = false;
+
+	bool bHiddenForSpectate = false;
 
 	bool bWon;
 	FString TargetMapName;

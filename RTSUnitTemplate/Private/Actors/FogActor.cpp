@@ -10,6 +10,7 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
+#include "RenderingThread.h"
 
 // Sets default values
 AFogActor::AFogActor()
@@ -190,6 +191,40 @@ void AFogActor::InitializeFogPostProcess()
 void AFogActor::OnTeamIdChanged(int32 NewTeamId)
 {
 	InitializeFogPostProcess();
+}
+
+void AFogActor::ResizeFog(int32 NewFogSize, int32 NewTexSize)
+{
+	NewFogSize = FMath::Max(1, NewFogSize);
+	NewTexSize = FMath::Clamp(NewTexSize, 16, 2048);
+	if (NewFogSize == FogSize && NewTexSize == FogTexSize)
+	{
+		return;
+	}
+	FogSize = NewFogSize;
+	if (!FogMaskTexture)
+	{
+		// Before BeginPlay: InitFogMaskTexture builds it with these values.
+		FogTexSize = NewTexSize;
+		FogMinBounds = FVector2D(-FogSize * 50, -FogSize * 50);
+		FogMaxBounds = FVector2D(FogSize * 50, FogSize * 50);
+		return;
+	}
+	// The render thread may still read FogPixels from an earlier upload - it is reallocated below.
+	FlushRenderingCommands();
+	if (NewTexSize != FogTexSize)
+	{
+		FogMaskTexture->RemoveFromRoot();
+		FogMaskTexture = nullptr;
+		FogTexSize = NewTexSize;
+	}
+	InitFogMaskTexture();
+	if (FogMID)
+	{
+		FogMID->SetTextureParameterValue(TEXT("FogMaskTex"), FogMaskTexture);
+		FogMID->SetVectorParameterValue(TEXT("FogBounds"), FVector4(FogMinBounds.X, FogMinBounds.Y, FogMaxBounds.X, FogMaxBounds.Y));
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Fog] %s resized: +-%d uu, mask %d px."), *GetName(), FogSize * 50, FogTexSize);
 }
 
 void AFogActor::SetFogBounds(const FVector2D& Min, const FVector2D& Max)

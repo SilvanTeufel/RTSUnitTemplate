@@ -51,6 +51,14 @@ public:
 	void SetFogBounds(const FVector2D& Min, const FVector2D& Max);
 
 	/**
+	 * For a map whose size is only known at match start (procedural map): the fog covers +-NewFogSize*50 uu with a
+	 * mask of NewTexSize pixels. The mask starts black again and the post process gets the new bounds. Local - call
+	 * it on every machine (before or after BeginPlay).
+	 */
+	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
+	void ResizeFog(int32 NewFogSize, int32 NewTexSize);
+
+	/**
 	 * Is this world position inside the LOCAL alliance's current vision?
 	 *
 	 * UpdateFogMaskWithCircles_Local clears the mask and redraws it from scratch on every update,

@@ -46,6 +46,13 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Minimap")
     void CaptureMapTopography();
 
+    /**
+     * New world bounds (procedural map whose size is picked at match start). The bounds box follows, so a later
+     * BeginPlay keeps them. Call CaptureMapTopography afterwards. Local, call it on every machine.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Minimap")
+    void SetMapBounds(const FVector2D& Min, const FVector2D& Max);
+
     // Getter-Funktionen, damit das Widget die Texturen sicher abrufen kann
     UFUNCTION(BlueprintPure, Category = "Minimap")
     UTexture2D* GetDynamicDataTexture() const { return MinimapTexture; } // Die Textur für Nebel/Einheiten

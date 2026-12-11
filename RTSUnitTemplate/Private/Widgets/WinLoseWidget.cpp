@@ -15,6 +15,11 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Styling/CoreStyle.h"
+#include "Widgets/MenuButtonLayout.h"
+#include "Widgets/MapMenuWidget.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Components/PanelWidget.h"
+#include "Components/SizeBox.h"
 
 void UHighscoreBannerWidget::Setup(float Seconds, float PreviousBest, int32 Waves)
 {
@@ -93,6 +98,35 @@ void UWinLoseWidget::SetupWidget(bool bInWon, const FString& MapName, FName InDe
 	{
 		ResultText->SetText(FText::FromString(bWon ? TEXT("You Won!") : TEXT("You Lost!")));
 	}
+	// The best-times text gets its own host box BEFORE the Slate panel exists. The online subsystem swaps the text for
+	// its leaderboard tabs after construction - inserting into a live vertical box appends at the END in Slate (the
+	// leaderboard then sat below all buttons), a size box just takes the new content in place.
+	if (UWidget* BestTimes = GetWidgetFromName(TEXT("BestTimesText")); BestTimes && WidgetTree)
+	{
+		UPanelWidget* Parent = BestTimes->GetParent();
+		if (Parent && !Parent->IsA<USizeBox>())
+		{
+			const int32 Index = Parent->GetChildIndex(BestTimes);
+			const UVerticalBoxSlot* OldSlot = Cast<UVerticalBoxSlot>(BestTimes->Slot);
+			const FMargin HostPadding = OldSlot ? OldSlot->GetPadding() : FMargin();
+			const EHorizontalAlignment HAlign = OldSlot ? OldSlot->GetHorizontalAlignment() : HAlign_Fill;
+			USizeBox* Host = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("LeaderboardHost"));
+			BestTimes->RemoveFromParent();
+			Host->SetContent(BestTimes);
+			if (UVerticalBoxSlot* NewSlot = Cast<UVerticalBoxSlot>(Parent->InsertChildAt(Index, Host)))
+			{
+				NewSlot->SetPadding(HostPadding);
+				NewSlot->SetHorizontalAlignment(HAlign);
+			}
+		}
+	}
+
+	// Before AddToViewport: the Slate panel is not built yet, so the new order is the drawn order (moving children
+	// of a live vertical box keeps the old Slate order).
+	if (!bWon && bApplyDefeatLayout && !bDefeatLayoutApplied)
+	{
+		ApplyDefeatLayout();
+	}
 }
 
 void UWinLoseWidget::NativeConstruct()
@@ -121,6 +155,11 @@ void UWinLoseWidget::NativeConstruct()
 	{
 		RestartButton->OnClicked.AddUniqueDynamic(this, &UWinLoseWidget::OnRestartClicked);
 		RestartButton->SetVisibility(bWon ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	}
+
+	if (!bWon && bApplyDefeatLayout && !bDefeatLayoutApplied)
+	{
+		ApplyDefeatLayout();
 	}
 
 	if (PC && IsValid(PC))
@@ -184,6 +223,83 @@ void UWinLoseWidget::OnRestartClicked()
 	UGameplayStatics::OpenLevel(World, FName(*CurrentMap));
 }
 
+void UWinLoseWidget::ApplyDefeatLayout()
+{
+	bDefeatLayoutApplied = true;
+	UButton* Template = RestartButton ? RestartButton : OkButton;
+	UPanelWidget* List = Template ? Template->GetParent() : nullptr;
+	if (!List || !WidgetTree)
+	{
+		return;
+	}
+	// The leaderboard comes first (user: "the best players visible at once, the buttons below"). The online
+	// subsystem later swaps BestTimesText for its tabs in the same place.
+	UWidget* LeaderboardHost = GetWidgetFromName(TEXT("LeaderboardHost"));
+	if (UWidget* BestTimes = LeaderboardHost ? LeaderboardHost : GetWidgetFromName(TEXT("BestTimesText")))
+	{
+		if (BestTimes->GetParent() == List)
+		{
+			int32 First = List->GetChildrenCount();
+			for (UWidget* B : { (UWidget*)RestartButton, (UWidget*)OkButton, (UWidget*)SpectateButton, GetWidgetFromName(TEXT("ReplayButton")) })
+			{
+				if (B && B->GetParent() == List) First = FMath::Min(First, List->GetChildIndex(B));
+			}
+			if (First < List->GetChildIndex(BestTimes))
+			{
+				BestTimes->RemoveFromParent();
+				List->InsertChildAt(First, BestTimes);
+			}
+		}
+	}
+	// Not in the list: saving a replay (the WBP's own button widget).
+	if (UWidget* SaveReplay = GetWidgetFromName(TEXT("ReplaySaveButton"))) SaveReplay->SetVisibility(ESlateVisibility::Collapsed);
+
+	UButton* Replay = Cast<UButton>(GetWidgetFromName(TEXT("ReplayButton")));
+	UButton* RetryNearby = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("RetryNearbyButton"),
+		NSLOCTEXT("WinLose", "RetryNearby", "Retry nearby"));
+	UButton* ExitToMenu = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("ExitToMenuButton"),
+		NSLOCTEXT("WinLose", "ExitToMenu", "Exit to Menu"));
+	UButton* ExitToDesktop = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("ExitToDesktopButton"),
+		NSLOCTEXT("WinLose", "ExitToDesktop", "Exit to Desktop"));
+	if (RetryNearby) RetryNearby->OnClicked.AddUniqueDynamic(this, &UWinLoseWidget::OnRetryNearbyClicked);
+	if (ExitToMenu) ExitToMenu->OnClicked.AddUniqueDynamic(this, &UWinLoseWidget::OnExitToMenuClicked);
+	if (ExitToDesktop) ExitToDesktop->OnClicked.AddUniqueDynamic(this, &UWinLoseWidget::OnExitToDesktopClicked);
+
+	RTSMenuButtonLayout::SetLabel(Replay, NSLOCTEXT("WinLose", "WatchReplay", "Watch Replay"));
+	RTSMenuButtonLayout::SetLabel(SpectateButton, NSLOCTEXT("WinLose", "Spectate", "Spectate"));
+	RTSMenuButtonLayout::SetLabel(RestartButton, NSLOCTEXT("WinLose", "RetryPlanet", "Retry on another Planet"));
+
+	if (OkButton) OkButton->SetVisibility(ESlateVisibility::Collapsed);
+	if (UWidget* Wishlist = GetWidgetFromName(TEXT("WishlistButton"))) Wishlist->SetVisibility(ESlateVisibility::Collapsed);
+
+	RTSMenuButtonLayout::Arrange(List, { Replay, SpectateButton, RetryNearby, RestartButton, ExitToMenu, ExitToDesktop });
+}
+
+void UWinLoseWidget::OnRetryNearbyClicked()
+{
+	if (bAlreadyClicked) return;
+	ACameraControllerBase* PC = Cast<ACameraControllerBase>(GetOwningPlayer());
+	if (!PC) return;
+	bAlreadyClicked = true;
+	if (UGameplayStatics::IsGamePaused(GetWorld())) UGameplayStatics::SetGamePaused(GetWorld(), false);
+	PC->RequestRetryNearby();
+}
+
+void UWinLoseWidget::OnExitToMenuClicked()
+{
+	if (bAlreadyClicked || MainMenuMap.IsNull()) return;
+	bAlreadyClicked = true;
+	if (UGameplayStatics::IsGamePaused(GetWorld())) UGameplayStatics::SetGamePaused(GetWorld(), false);
+	UMapMenuWidget::LeaveMatchToMap(GetOwningPlayer(), MainMenuMap.ToSoftObjectPath().GetLongPackageName());
+}
+
+void UWinLoseWidget::OnExitToDesktopClicked()
+{
+	if (bAlreadyClicked) return;
+	bAlreadyClicked = true;
+	UKismetSystemLibrary::QuitGame(GetWorld(), GetOwningPlayer(), EQuitPreference::Quit, false);
+}
+
 void UWinLoseWidget::OnSpectateClicked()
 {
 	ACameraControllerBase* PC = Cast<ACameraControllerBase>(GetOwningPlayer());
@@ -201,7 +317,31 @@ void UWinLoseWidget::OnSpectateClicked()
 	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	PC->SetInputMode(InputMode);
 	PC->SetShowMouseCursor(true);
-	RemoveFromParent();
+
+	// Hide instead of remove: Esc while spectating brings this window back (ACameraControllerBase::SpectateReturnWidget),
+	// not the Esc menu - reported 03.12.2026.
+	bHiddenForSpectate = true;
+	SetVisibility(ESlateVisibility::Collapsed);
+	if (HighscoreBanner)
+	{
+		HighscoreBanner->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	PC->SpectateReturnWidget = this;
+}
+
+void UWinLoseWidget::ShowAgainAfterSpectate()
+{
+	bHiddenForSpectate = false;
+	SetVisibility(ESlateVisibility::Visible);
+	if (HighscoreBanner)
+	{
+		HighscoreBanner->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		PC->SetShowMouseCursor(true);
+		PC->SetInputMode(FInputModeUIOnly());
+	}
 }
 
 void UWinLoseWidget::OnOkClicked()

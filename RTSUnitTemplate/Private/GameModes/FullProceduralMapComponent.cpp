@@ -22,6 +22,25 @@
 #include "NavigationSystem.h"
 #include "NavigationData.h"
 #include "Math/RandomStream.h"
+#include "GameFramework/GameModeBase.h"
+
+// "Retry nearby" (KeepTerrainForNextLoad): survives the map change, the game process stays.
+static int32 GKeptSeed = 0;
+static FString GKeptSeedMap;
+
+void UFullProceduralMapComponent::KeepTerrainForNextLoad(UWorld* World)
+{
+	GKeptSeed = 0;
+	GKeptSeedMap.Reset();
+	const AGameModeBase* GameMode = World ? World->GetAuthGameMode() : nullptr;
+	const UFullProceduralMapComponent* Comp = GameMode ? GameMode->FindComponentByClass<UFullProceduralMapComponent>() : nullptr;
+	if (Comp && Comp->bActive && Comp->UsedSeed != 0)
+	{
+		GKeptSeed = Comp->UsedSeed;
+		GKeptSeedMap = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+		UE_LOG(LogTemp, Log, TEXT("[FullProcedural] keeping seed %d of %s for the retry."), GKeptSeed, *GKeptSeedMap);
+	}
+}
 
 const FName UFullProceduralMapComponent::RelocateTag(TEXT("ProceduralRelocate"));
 
@@ -349,8 +368,19 @@ bool UFullProceduralMapComponent::PrepareMap()
 	}
 
 	// 2) The terrain, then the navmesh on it (blocking - everything below queries it).
-	const int32 WantedSeed = Seed != 0 ? Seed
+	int32 WantedSeed = Seed != 0 ? Seed
 		: int32((uint32(FPlatformTime::Cycles64()) ^ uint32(FDateTime::Now().GetTicks())) & 0x7fffffff) | 1;
+	// "Retry nearby": the seed of the last run on this very map (see KeepTerrainForNextLoad), used once.
+	{
+		const FString MapPackage = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
+		if (GKeptSeed != 0 && GKeptSeedMap == MapPackage)
+		{
+			WantedSeed = GKeptSeed;
+			UE_LOG(LogTemp, Log, TEXT("[FullProcedural] retry nearby: seed %d kept."), WantedSeed);
+		}
+		GKeptSeed = 0;
+		GKeptSeedMap.Reset();
+	}
 	UsedSeed = IRTSProceduralTerrain::Execute_GenerateProceduralTerrain(Provider, WantedSeed, true);
 	if (UsedSeed == 0)
 	{
