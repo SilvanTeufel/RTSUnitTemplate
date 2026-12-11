@@ -1,4 +1,4 @@
-// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Subsystems/UnitVisualManager.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
@@ -7,9 +7,91 @@
 #include "Engine/StaticMesh.h"
 #include "UObject/UObjectIterator.h"
 #include "Characters/Unit/MassUnitBase.h"
+#include "Characters/Unit/BuildingBase.h"
 #include "MassActorSubsystem.h"
 #include "Mass/UnitMassTag.h"
 #include "TimerManager.h"
+#include "GameStates/ResourceGameState.h"
+#include "HAL/IConsoleManager.h"
+
+static FAutoConsoleCommandWithWorldAndArgs GRTSTeamColorCmd(
+	TEXT("rts.TeamColor"),
+	TEXT("rts.TeamColor <TeamId> <R> <G> <B> | rts.TeamColor <TeamId> <PaletteIndex> - player colour of a team (server). 0 0 0 / index 0 = none."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		AResourceGameState* GS = World ? World->GetGameState<AResourceGameState>() : nullptr;
+		if (!GS || Args.Num() < 2)
+		{
+			return;
+		}
+		const int32 Team = FCString::Atoi(*Args[0]);
+		FLinearColor Colour(0.f, 0.f, 0.f, 0.f);
+		if (Args.Num() >= 4)
+		{
+			Colour = FLinearColor(FCString::Atof(*Args[1]), FCString::Atof(*Args[2]), FCString::Atof(*Args[3]), 1.f);
+			if (Colour.R + Colour.G + Colour.B <= 0.f) Colour.A = 0.f;
+		}
+		else
+		{
+			const TArray<FLinearColor>& Palette = AResourceGameState::GetPlayerColorPalette();
+			Colour = Palette[FMath::Clamp(FCString::Atoi(*Args[1]), 0, Palette.Num() - 1)];
+		}
+		// Keep the team's pattern and crest (alpha = style code).
+		const FLinearColor Old = GS->GetTeamColor(Team);
+		if (Colour.A > 0.f)
+		{
+			Colour.A = Old.A > 0.f ? Old.A : AResourceGameState::EncodeColorStyle(AResourceGameState::DefaultPlayerColorPattern, 0);
+		}
+		GS->SetTeamColor(Team, Colour);
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GRTSTeamColorPatternCmd(
+	TEXT("rts.TeamColorPattern"),
+	TEXT("rts.TeamColorPattern <TeamId> <0-7> - pattern of the player colour: 0 paint, 1 camo, 2 stripes, 3 digital, 4 top surfaces, 5 small patches, 6 circuit board, 7 none (crest only)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		AResourceGameState* GS = World ? World->GetGameState<AResourceGameState>() : nullptr;
+		if (GS && Args.Num() >= 2)
+		{
+			GS->ApplyPlayerColorChoice(FCString::Atoi(*Args[0]), AResourceGameState::PlayerColorPatternBase + FCString::Atoi(*Args[1]));
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GRTSTeamColorCrestCmd(
+	TEXT("rts.TeamColorCrest"),
+	TEXT("rts.TeamColorCrest <TeamId> <0-7> - crest of the player colour, 0 = none."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		AResourceGameState* GS = World ? World->GetGameState<AResourceGameState>() : nullptr;
+		if (GS && Args.Num() >= 2)
+		{
+			GS->ApplyPlayerColorChoice(FCString::Atoi(*Args[0]), AResourceGameState::PlayerCrestBase + FCString::Atoi(*Args[1]));
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GRTSTeamEmissiveCmd(
+	TEXT("rts.TeamEmissive"),
+	TEXT("rts.TeamEmissive <TeamId> <0-9> - glow colour of a team: 0 the material's own, 1 cyan, 2 blue, 3 green, 4 yellow, 5 orange, 6 red, 7 magenta, 8 violet, 9 white."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		AResourceGameState* GS = World ? World->GetGameState<AResourceGameState>() : nullptr;
+		if (GS && Args.Num() >= 2)
+		{
+			GS->ApplyPlayerColorChoice(FCString::Atoi(*Args[0]), AResourceGameState::PlayerEmissiveBase + FCString::Atoi(*Args[1]));
+		}
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GRTSTeamColorVividnessCmd(
+	TEXT("rts.TeamColorVividness"),
+	TEXT("rts.TeamColorVividness <TeamId> <0-100> - player colour from muted pastel (0) to fully saturated (100)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		AResourceGameState* GS = World ? World->GetGameState<AResourceGameState>() : nullptr;
+		if (GS && Args.Num() >= 2)
+		{
+			GS->ApplyPlayerColorChoice(FCString::Atoi(*Args[0]), AResourceGameState::PlayerColorVividnessBase + FCString::Atoi(*Args[1]));
+		}
+	}));
 
 static constexpr int32 GDissolveCustomDataIndex = 13;
 
@@ -45,6 +127,9 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 	UStaticMesh* Mesh = TemplateISM->GetStaticMesh();
 	UMaterialInterface* Material = TemplateISM->GetMaterial(0);
 	bool bCastShadow = TemplateISM->CastShadow;
+	// Carried over like the shadow flag: a template with "Receives Decals" off (e.g. a gun barrel that the
+	// build grid or area decals must not paint) gets its own pool ISM with decals off.
+	const bool bReceivesDecals = TemplateISM->bReceivesDecals;
 
 	// Check for reuse and cleanup stale instances
 	for (int32 i = VisualFrag->VisualInstances.Num() - 1; i >= 0; --i) {
@@ -55,7 +140,8 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 		bool bIsStaleMatch = (!Existing.TemplateISM.IsValid() && Existing.TargetISM.IsValid() && 
 							 Existing.TargetISM->GetStaticMesh() == Mesh && 
 							 Existing.TargetISM->GetMaterial(0) == Material &&
-							 Existing.TargetISM->CastShadow == bCastShadow);
+							 Existing.TargetISM->CastShadow == bCastShadow &&
+							 Existing.TargetISM->bReceivesDecals == bReceivesDecals);
 
 		if (bIsSameTemplate || bIsStaleMatch) {
 			Existing.TemplateISM = TemplateISM;
@@ -85,7 +171,7 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 		}
 	}
 
-	UInstancedStaticMeshComponent* ISM = GetOrCreateISM(Mesh, Material, bCastShadow);
+	UInstancedStaticMeshComponent* ISM = GetOrCreateISM(Mesh, Material, bCastShadow, bReceivesDecals);
 	if (!ISM) {
 		return;
 	}
@@ -113,6 +199,7 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 	Key.Mesh = Mesh;
 	Key.Material = Material;
 	Key.bCastShadow = bCastShadow;
+	Key.bReceivesDecals = bReceivesDecals;
 
 	int32 NewIndex = INDEX_NONE;
 	if (FreeIndexPool.Contains(Key) && FreeIndexPool[Key].Num() > 0)
@@ -161,6 +248,34 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 	{
 		ISM->SetCustomDataValue(NewIndex, 22, 0.0f, true);
 	}
+	// And the turret angle / drive pulse of the previous owner (25 = vertex turret angle, UMassActorBindingComponent::VertexTurret; 26 = drive pulse).
+	if (ISM->NumCustomDataFloats > 26)
+	{
+		ISM->SetCustomDataValue(NewIndex, 25, 0.0f, false);
+		ISM->SetCustomDataValue(NewIndex, 26, 0.0f, true);
+	}
+	// And the hideable part of the previous owner (27, AMassUnitBase::bVertexPartVisible) - hidden until the new owner says otherwise.
+	if (ISM->NumCustomDataFloats > 27)
+	{
+		ISM->SetCustomDataValue(NewIndex, 27, 0.0f, true);
+	}
+	// And the ball turret angles of the previous owner (28..35, UMassActorBindingComponent::VertexTurrets3D).
+	for (int32 TurretData = 28; TurretData < FMath::Min(36, ISM->NumCustomDataFloats); ++TurretData)
+	{
+		ISM->SetCustomDataValue(NewIndex, TurretData, 0.0f, true);
+	}
+	// And the arm / weapon pitch of the previous owner (36, UMassActorBindingComponent::VertexAim).
+	if (ISM->NumCustomDataFloats > 36)
+	{
+		ISM->SetCustomDataValue(NewIndex, 36, 0.0f, true);
+	}
+	// And the part motion of the previous owner (37..39, FCastOscillationSettings::bVertexInMainMesh).
+	// 40..42: body sway (FMassBodySwaySettings) of the previous owner.
+	// 43: burn end time (UFlamethrowerSubsystem::BurnCustomDataIndex) - the new unit would start out burning.
+	for (int32 PartData = 37; PartData < FMath::Min(44, ISM->NumCustomDataFloats); ++PartData)
+	{
+		ISM->SetCustomDataValue(NewIndex, PartData, 0.0f, true);
+	}
 
 	// Copy collision settings from template to the pooled ISM
 	// Note: Since ISMs are pooled by mesh/material, the last one assigned will dictate collision for all instances.
@@ -181,7 +296,15 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 	// 20 = last resource arrival (ABuildingBase::bPulseOnResourceArrival),
 	// 21 = time of death (AUnitBase::bDeathTimeToMaterial),
 	// 22 = spawn materialize, 1 -> 0, 23 / 24 = mesh bottom / height for it (AMassUnitBase::bMaterializeOnSpawn).
-	ISM->SetNumCustomDataFloats(FMath::Max(25, TemplateISM->NumCustomDataFloats));
+	// 25 = vertex turret angle (UMassActorBindingComponent::VertexTurret), 26 = drive pulse.
+	// 28..35 = ball turrets (VertexTurrets3D), 36 = arm / weapon pitch (VertexAim) - only if the template has them.
+	// 43 = burn end time (flamethrowers, UFlamethrowerSubsystem::BurnCustomDataIndex): every unit can catch fire, so
+	// every pooled ISM has it.
+	// 44..46 = player colour of the unit's team (TeamColorCustomDataIndex, AResourceGameState::TeamColors),
+	// 47 = its style code (pattern + 1, crest, building - see TeamColorCustomDataIndex), 48 = the unit's visual radius
+	// in cm (pattern size), 49..68 = crest placement (FRTSCrestPlacement, WriteCrestPlacement), 69..71 = glow colour
+	// of the team (AResourceGameState::TeamEmissiveColors, black = the material's own).
+	ISM->SetNumCustomDataFloats(FMath::Max(TeamColorCustomDataIndex + TeamColorCustomDataNum, TemplateISM->NumCustomDataFloats));
 
 	// Map ISM instance to MassUnitBase
 	TArray<TWeakObjectPtr<AMassUnitBase>>& UnitArray = ISMToUnitMap.FindOrAdd(ISM);
@@ -211,11 +334,139 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 	}
 
 	VisualFrag->VisualInstances.Add(NewInstance);
+	PoolTemplateScale.Add(ISM, TemplateISM->GetComponentScale());
+	WriteTeamColor(ISM, NewIndex, Unit);
+	// Size of the unit for the colour pattern: the patterns scale with it (small flyers get finer ones).
+	if (ISM->NumCustomDataFloats > TeamColorCustomDataIndex + 4)
+	{
+		const UStaticMesh* SizeMesh = TemplateISM->GetStaticMesh();
+		const float Radius = SizeMesh ? SizeMesh->GetBounds().SphereRadius * TemplateISM->GetComponentScale().GetAbsMax() : 0.f;
+		ISM->SetCustomDataValue(NewIndex, TeamColorCustomDataIndex + 4, Radius, true);
+	}
 
 	// Cache on the actor for entity-independent release in EndPlay.
 	if (Unit) Unit->CachePooledVisual(ISM, NewIndex);
 
 	StartMaterialize(ISM, NewIndex, Unit);
+}
+
+void UUnitVisualManager::WriteTeamColor(UInstancedStaticMeshComponent* ISM, int32 InstanceIndex, const AMassUnitBase* Unit) const
+{
+	if (!Unit)
+	{
+		return;
+	}
+	WriteTeamColorValues(ISM, InstanceIndex, Unit->TeamId, Unit->IsA<ABuildingBase>());
+}
+
+void UUnitVisualManager::WriteTeamColorValues(UInstancedStaticMeshComponent* ISM, int32 InstanceIndex, int32 TeamId, bool bBuilding,
+	const FVector* CrestScaleOverride) const
+{
+	if (!ISM || InstanceIndex == INDEX_NONE || ISM->NumCustomDataFloats < TeamColorCustomDataIndex + 3)
+	{
+		return;
+	}
+	FLinearColor Colour(0.f, 0.f, 0.f, 0.f);
+	FLinearColor Glow(0.f, 0.f, 0.f, 0.f);
+	if (const AResourceGameState* GS = GetWorld() ? GetWorld()->GetGameState<AResourceGameState>() : nullptr)
+	{
+		Colour = GS->GetTeamColorVivid(TeamId);	// pastel -> strong by the team's vividness slider
+		Glow = GS->GetTeamEmissive(TeamId);
+	}
+	// 69..71 = glow colour (hue for the material's emissive), black = the material's own.
+	if (ISM->NumCustomDataFloats >= TeamColorCustomDataIndex + 28)
+	{
+		const bool bGlow = FMath::IsFinite(Glow.R) && FMath::IsFinite(Glow.G) && FMath::IsFinite(Glow.B);
+		ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 25, bGlow ? FMath::Clamp(Glow.R, 0.f, 1.f) : 0.f, false);
+		ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 26, bGlow ? FMath::Clamp(Glow.G, 0.f, 1.f) : 0.f, false);
+		ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 27, bGlow ? FMath::Clamp(Glow.B, 0.f, 1.f) : 0.f, false);
+	}
+	// Only a sane colour paints: finite, 0..1, a valid style code (pattern + crest). Anything else = none.
+	int32 Pattern = 0;
+	int32 Crest = 0;
+	const bool bValid = FMath::IsFinite(Colour.R) && FMath::IsFinite(Colour.G) && FMath::IsFinite(Colour.B)
+		&& AResourceGameState::DecodeColorStyle(Colour.A, Pattern, Crest);
+	const float A = bValid ? 1.f : 0.f;
+	Colour.R = FMath::Clamp(Colour.R, 0.f, 1.f);
+	Colour.G = FMath::Clamp(Colour.G, 0.f, 1.f);
+	Colour.B = FMath::Clamp(Colour.B, 0.f, 1.f);
+	// +256 buildings, +512 the crest placement of the mesh is known (custom data 49..68).
+	Colour.A = bValid ? AResourceGameState::EncodeColorStyle(Pattern, Crest) + (bBuilding ? 256.f : 0.f)
+		+ (FindCrestPlacement(ISM->GetStaticMesh()) ? 512.f : 0.f) : 0.f;
+	ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex, Colour.R * A, false);
+	ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 1, Colour.G * A, false);
+	ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 2, Colour.B * A, ISM->NumCustomDataFloats < TeamColorCustomDataIndex + 4);
+	if (ISM->NumCustomDataFloats >= TeamColorCustomDataIndex + 4)
+	{
+		ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 3, Colour.A, true);
+	}
+	WriteCrestPlacement(ISM, InstanceIndex, CrestScaleOverride);
+}
+
+const FRTSCrestPlacement* UUnitVisualManager::FindCrestPlacement(const UStaticMesh* Mesh) const
+{
+	// Resolved once the game state exists (units placed in the level can come before it).
+	if (!bCrestTableResolved)
+	{
+		if (const AResourceGameState* GS = GetWorld() ? GetWorld()->GetGameState<AResourceGameState>() : nullptr)
+		{
+			bCrestTableResolved = true;
+			CrestPlacementTable = GS->CrestPlacementTable.LoadSynchronous();
+		}
+	}
+	if (!Mesh || !CrestPlacementTable)
+	{
+		return nullptr;
+	}
+	return CrestPlacementTable->FindRow<FRTSCrestPlacement>(Mesh->GetFName(), TEXT("CrestPlacement"), false);
+}
+
+void UUnitVisualManager::WriteCrestPlacement(UInstancedStaticMeshComponent* ISM, int32 InstanceIndex, const FVector* ScaleOverride) const
+{
+	if (!ISM || ISM->NumCustomDataFloats < TeamColorCustomDataIndex + TeamColorCustomDataNum)
+	{
+		return;
+	}
+	const FRTSCrestPlacement* P = FindCrestPlacement(ISM->GetStaticMesh());
+	float V[20] = {};
+	if (P)
+	{
+		// Mesh space -> instance space (cm): the material measures along the mesh axes with the template scale.
+		const FVector* Found = ScaleOverride ? ScaleOverride : PoolTemplateScale.Find(ISM);
+		const FVector S = Found ? Found->GetAbs() : FVector::OneVector;
+		V[0] = P->Top.X * S.X; V[1] = P->Top.Y * S.Y; V[2] = P->Top.Z * S.Z; V[3] = P->Top.W * 0.5f * (S.X + S.Y);
+		const FVector4* Walls[4] = { &P->WallPosX, &P->WallPosY, &P->WallNegX, &P->WallNegY };
+		for (int32 k = 0; k < 4; ++k)
+		{
+			const float Along = (k % 2 == 0) ? S.Y : S.X;	// +-X walls run along Y, +-Y walls along X
+			const float Depth = (k % 2 == 0) ? S.X : S.Y;
+			const FVector4& W = *Walls[k];
+			V[4 + 4 * k] = W.X * Along; V[5 + 4 * k] = W.Y * S.Z; V[6 + 4 * k] = W.Z * 0.5f * (Along + S.Z); V[7 + 4 * k] = W.W * Depth;
+		}
+	}
+	for (int32 i = 0; i < 20; ++i)
+	{
+		ISM->SetCustomDataValue(InstanceIndex, TeamColorCustomDataIndex + 5 + i, V[i], i == 19);
+	}
+}
+
+void UUnitVisualManager::RefreshTeamColors()
+{
+	for (TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, TArray<TWeakObjectPtr<AMassUnitBase>>>& Pair : ISMToUnitMap)
+	{
+		UInstancedStaticMeshComponent* ISM = Pair.Key.Get();
+		if (!ISM)
+		{
+			continue;
+		}
+		for (int32 Index = 0; Index < Pair.Value.Num(); ++Index)
+		{
+			if (const AMassUnitBase* Unit = Pair.Value[Index].Get())
+			{
+				WriteTeamColor(ISM, Index, Unit);
+			}
+		}
+	}
 }
 
 void UUnitVisualManager::StartMaterialize(UInstancedStaticMeshComponent* ISM, int32 InstanceIndex, AMassUnitBase* Unit)
@@ -358,6 +609,7 @@ void UUnitVisualManager::ReleasePooledInstanceInternal(UInstancedStaticMeshCompo
 	Key.Mesh = ISM->GetStaticMesh();
 	Key.Material = ISM->GetMaterial(0);
 	Key.bCastShadow = ISM->CastShadow;
+	Key.bReceivesDecals = ISM->bReceivesDecals;
 	FreeIndexPool.FindOrAdd(Key).AddUnique(InstanceIndex);
 }
 
@@ -536,6 +788,7 @@ void UUnitVisualManager::SwapUnitVisualToRuin(FMassEntityHandle Entity, AMassUni
 	Key.Mesh = RuinISM->GetStaticMesh();
 	Key.Material = RuinISM->GetMaterial(0);
 	Key.bCastShadow = RuinISM->CastShadow;
+	Key.bReceivesDecals = RuinISM->bReceivesDecals;
 
 	int32 NewIndex = INDEX_NONE;
 	if (FreeIndexPool.Contains(Key) && FreeIndexPool[Key].Num() > 0)
@@ -596,11 +849,12 @@ void UUnitVisualManager::SwapUnitVisualToRuin(FMassEntityHandle Entity, AMassUni
 	CharFrag->bTransformDirty = true;
 }
 
-UInstancedStaticMeshComponent* UUnitVisualManager::GetOrCreateISM(UStaticMesh* Mesh, UMaterialInterface* Material, bool bCastShadow) {
+UInstancedStaticMeshComponent* UUnitVisualManager::GetOrCreateISM(UStaticMesh* Mesh, UMaterialInterface* Material, bool bCastShadow, bool bReceivesDecals) {
     FMeshMaterialKey Key;
     Key.Mesh = Mesh;
     Key.Material = Material;
     Key.bCastShadow = bCastShadow;
+    Key.bReceivesDecals = bReceivesDecals;
 
     if (ISMPool.Contains(Key)) {
         return ISMPool[Key];
@@ -634,13 +888,15 @@ UInstancedStaticMeshComponent* UUnitVisualManager::GetOrCreateISM(UStaticMesh* M
     // live, shared ISM at runtime (which would zero EVERY instance's data).
     // 15..19: Converter colours and cast, 20: last resource arrival - see AssignUnitVisual.
     // 21: time of death, 22..24: spawn materialize - see AssignUnitVisual.
-    NewISM->SetNumCustomDataFloats(25);
+    // 25 = vertex turret angle (UMassActorBindingComponent::VertexTurret), 26 = drive pulse.
+    NewISM->SetNumCustomDataFloats(27);
     if (Material) {
         NewISM->SetMaterial(0, Material);
     }
     
     NewISM->SetMobility(EComponentMobility::Movable);
     NewISM->SetCastShadow(bCastShadow);
+    NewISM->SetReceivesDecals(bReceivesDecals);
     // Collision will be set in AssignUnitVisual from Template
     NewISM->SetCanEverAffectNavigation(false);
 

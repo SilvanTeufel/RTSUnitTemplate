@@ -26,6 +26,13 @@
 #include "HAL/IConsoleManager.h"
 #include "GameFramework/PlayerController.h"
 #include "GAS/AutoAbility.h"
+#include "GameStates/ResourceGameState.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
+#include "Actors/PlayerColorPreviewActor.h"
+#include "Controller/PlayerController/CameraControllerBase.h"
+#include "Engine/TextureRenderTarget2D.h"
 
 // Test helper: the widget chooses and confirms by itself in the game's own tick (a call from an editor script runs a
 // Server RPC locally, so a script cannot stand in for the click). The server takes set N, a client set N+1.
@@ -120,7 +127,46 @@ void UStartLoadoutWidget::NativeConstruct()
 void UStartLoadoutWidget::NativeDestruct()
 {
 	OpenLoadoutWidgets.Remove(this);
+	if (ColorPreviewActor)
+	{
+		ColorPreviewActor->Destroy();
+		ColorPreviewActor = nullptr;
+	}
+	bColorPreviewTried = false;
 	Super::NativeDestruct();
+}
+
+void UStartLoadoutWidget::UpdateColorPreview()
+{
+	// Once per opening, as soon as the faction is known (it comes with the offer after the layout).
+	if (bColorPreviewTried || !ColorPreviewImage || !GetWorld())
+	{
+		return;
+	}
+	TSubclassOf<AUnitBase> PreviewClass = ColorPreviewUnitClass ? ColorPreviewUnitClass : Faction.MainBase.UnitClass;
+	if (!PreviewClass)
+	{
+		return;
+	}
+	bColorPreviewTried = true;
+	const ACameraControllerBase* PC = Cast<ACameraControllerBase>(GetOwningPlayer());
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Params.ObjectFlags |= RF_Transient;
+	// Far above the map: the capture films only its own mesh, the map's light still lights it.
+	ColorPreviewActor = GetWorld()->SpawnActor<APlayerColorPreviewActor>(APlayerColorPreviewActor::StaticClass(),
+		FVector(0.f, 0.f, 60000.f), FRotator::ZeroRotator, Params);
+	if (ColorPreviewActor && ColorPreviewActor->SetupFromUnitClass(PreviewClass, PC ? PC->SelectableTeamId : 0))
+	{
+		ColorPreviewImage->SetBrushResourceObject(ColorPreviewActor->GetRenderTarget());
+		ColorPreviewImage->SetDesiredSizeOverride(FVector2D(ColorPreviewSize, ColorPreviewSize));
+		ColorPreviewImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	else if (ColorPreviewActor)
+	{
+		ColorPreviewActor->Destroy();
+		ColorPreviewActor = nullptr;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -257,7 +303,7 @@ void UStartLoadoutDifficultyWidget::Setup(UStartLoadoutPlayerComponent* InOwner,
 		Add(Spaced(MakeText(Level.Name.ToUpper(), 28, Accent), 90), 2.f);
 
 		// Threat meter: five segments, filled by the enemies' strength.
-		const float Strength = 0.5f * (Level.EnemyHealthMultiplier + Level.EnemyDamageMultiplier);
+		const float Strength = 0.5f * (Level.EnemyHealthMultiplier + Level.EnemyDamageMultiplier) * FMath::Sqrt(FMath::Max(0.05f, Level.EnemyCountMultiplier));
 		const int32 Filled = FMath::Clamp(FMath::RoundToInt((Strength - 0.4f) / 0.6f * 4.f) + 1, 1, 5);
 		UHorizontalBox* Meter = WidgetTree->ConstructWidget<UHorizontalBox>();
 		for (int32 Seg = 0; Seg < 5; ++Seg)
@@ -280,6 +326,12 @@ void UStartLoadoutDifficultyWidget::Setup(UStartLoadoutPlayerComponent* InOwner,
 			: FText::Format(NSLOCTEXT("StartLoadout", "DifficultyStrength", "ENEMY HEALTH {0}%  |  DAMAGE {1}%"),
 				FText::AsNumber(FMath::RoundToInt(Level.EnemyHealthMultiplier * 100.f)), FText::AsNumber(FMath::RoundToInt(Level.EnemyDamageMultiplier * 100.f)));
 		Add(Spaced(MakeText(StrengthText, 12, TextColour), 30), 8.f);
+		if (!FMath::IsNearlyEqual(Level.EnemyCountMultiplier, 1.f))
+		{
+			const FText CountText = FText::Format(NSLOCTEXT("StartLoadout", "DifficultyCount", "ENEMY WAVES {0}%"),
+				FText::AsNumber(FMath::RoundToInt(Level.EnemyCountMultiplier * 100.f)));
+			Add(Spaced(MakeText(CountText, 12, TextColour), 30), 4.f);
+		}
 
 		// Divider.
 		USizeBox* LineBox = WidgetTree->ConstructWidget<USizeBox>();
@@ -371,12 +423,19 @@ void UStartLoadoutWidget::BuildLayout()
 		S->SetVerticalAlignment(VAlign_Fill);
 	}
 
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-	if (UOverlaySlot* S = Root->AddChildToOverlay(Column))
+	// Shrinks the whole screen when it does not fit (tester 08.12.2026: on 4K the crest row was cut off at the bottom),
+	// never enlarges it. Before that the confirm bar moves beside the sets (UpdateConfirmPlacement).
+	UScaleBox* Fit = WidgetTree->ConstructWidget<UScaleBox>();
+	Fit->SetStretch(EStretch::ScaleToFit);
+	Fit->SetStretchDirection(EStretchDirection::DownOnly);
+	if (UOverlaySlot* S = Root->AddChildToOverlay(Fit))
 	{
-		S->SetHorizontalAlignment(HAlign_Center);
-		S->SetVerticalAlignment(VAlign_Center);
+		S->SetHorizontalAlignment(HAlign_Fill);
+		S->SetVerticalAlignment(VAlign_Fill);
+		S->SetPadding(FMargin(16.f));
 	}
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+	Fit->AddChild(Column);
 	auto AddRow = [Column](UWidget* W, float Bottom)
 	{
 		if (UVerticalBoxSlot* S = Column->AddChildToVerticalBox(W))
@@ -409,6 +468,126 @@ void UStartLoadoutWidget::BuildLayout()
 		S->SetPadding(FMargin(24.f, 0.f, 0.f, 0.f));
 	}
 	AddRow(Body, 20.f);
+
+	// Player colour: swatches of AResourceGameState::GetPlayerColorPalette (0 = none). Patches of this colour on the
+	// metal of all own units and buildings. The rows stand left, the turning preview right of them.
+	UHorizontalBox* ColourSection = WidgetTree->ConstructWidget<UHorizontalBox>();
+	UVerticalBox* ColourColumn = WidgetTree->ConstructWidget<UVerticalBox>();
+	if (UHorizontalBoxSlot* S = ColourSection->AddChildToHorizontalBox(ColourColumn))
+	{
+		S->SetVerticalAlignment(VAlign_Center);
+	}
+	auto AddColourRow = [ColourColumn](UWidget* W, float Bottom)
+	{
+		if (UVerticalBoxSlot* S = ColourColumn->AddChildToVerticalBox(W))
+		{
+			S->SetHorizontalAlignment(HAlign_Center);
+			S->SetPadding(FMargin(0.f, 0.f, 0.f, Bottom));
+		}
+	};
+	{
+		UHorizontalBox* ColorRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+		if (UHorizontalBoxSlot* S = ColorRow->AddChildToHorizontalBox(MakeText(PlayerColorText, 18, DimColour)))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+			S->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
+		}
+		ColorFrames.Reset();
+		ColorProxies.Reset();
+		const TArray<FLinearColor>& Palette = AResourceGameState::GetPlayerColorPalette();
+		for (int32 i = 0; i < Palette.Num(); ++i)
+		{
+			UBorder* Frame = WidgetTree->ConstructWidget<UBorder>();
+			Frame->SetPadding(FMargin(3.f));
+			Frame->SetBrushColor(FLinearColor::Transparent);
+			UButton* Swatch = WidgetTree->ConstructWidget<UButton>();
+			const FLinearColor C = i == 0 ? FLinearColor(0.08f, 0.09f, 0.1f, 1.f) : FLinearColor(Palette[i].R, Palette[i].G, Palette[i].B, 1.f);
+			Swatch->SetBackgroundColor(C);
+			USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>();
+			Size->SetWidthOverride(26.f);
+			Size->SetHeightOverride(26.f);
+			if (i == 0)
+			{
+				Size->AddChild(MakeText(FText::FromString(TEXT("-")), 16, DimColour));
+			}
+			Swatch->AddChild(Size);
+			Frame->AddChild(Swatch);
+			if (UHorizontalBoxSlot* S = ColorRow->AddChildToHorizontalBox(Frame))
+			{
+				S->SetPadding(FMargin(3.f, 0.f));
+			}
+			UStartLoadoutColorButtonProxy* Proxy = NewObject<UStartLoadoutColorButtonProxy>(this);
+			Proxy->Widget = this;
+			Proxy->Index = i;
+			ColorProxies.Add(Proxy);
+			Swatch->OnClicked.AddDynamic(Proxy, &UStartLoadoutColorButtonProxy::HandleClicked);
+			ColorFrames.Add(Frame);
+		}
+		AddColourRow(ColorRow, 8.f);
+
+		// Patterns of the colour: frames after the palette ones, proxies send PlayerColorPatternBase + n. The crests get
+		// a row of their own.
+		auto MakePatternRow = [&](const FText& Header)
+		{
+			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+			if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MakeText(Header, 18, DimColour)))
+			{
+				S->SetVerticalAlignment(VAlign_Center);
+				S->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
+			}
+			return Row;
+		};
+		// Crest row after the patterns: "-" = no crest, then 1..NumPlayerCrests (PlayerCrestBase + n).
+		UHorizontalBox* PatternRow = MakePatternRow(NSLOCTEXT("StartLoadout", "PlayerPattern", "Pattern"));
+		const int32 NumChoices = AResourceGameState::NumPlayerColorPatterns + AResourceGameState::NumPlayerCrests + 1;
+		for (int32 i = 0; i < NumChoices; ++i)
+		{
+			const int32 Crest = i - AResourceGameState::NumPlayerColorPatterns;
+			if (Crest == 0)
+			{
+				AddColourRow(PatternRow, 8.f);
+				PatternRow = MakePatternRow(NSLOCTEXT("StartLoadout", "PlayerCrest", "Crest"));
+			}
+			UBorder* Frame = WidgetTree->ConstructWidget<UBorder>();
+			Frame->SetPadding(FMargin(3.f));
+			Frame->SetBrushColor(FLinearColor::Transparent);
+			UButton* Button = WidgetTree->ConstructWidget<UButton>();
+			Button->SetBackgroundColor(FLinearColor(0.08f, 0.09f, 0.1f, 1.f));
+			const FString Name = Crest < 0 ? AResourceGameState::GetPlayerColorPatternName(i)
+				: Crest == 0 ? FString(TEXT("-")) : FString::FromInt(Crest);
+			UTextBlock* Label = MakeText(FText::FromString(Name), 14, TextColour);
+			Button->AddChild(Label);
+			if (UButtonSlot* BS = Cast<UButtonSlot>(Label->Slot))
+			{
+				BS->SetPadding(FMargin(10.f, 3.f));
+			}
+			Frame->AddChild(Button);
+			if (UHorizontalBoxSlot* S = PatternRow->AddChildToHorizontalBox(Frame))
+			{
+				S->SetPadding(FMargin(3.f, 0.f));
+			}
+			UStartLoadoutColorButtonProxy* Proxy = NewObject<UStartLoadoutColorButtonProxy>(this);
+			Proxy->Widget = this;
+			Proxy->Index = Crest < 0 ? AResourceGameState::PlayerColorPatternBase + i : AResourceGameState::PlayerCrestBase + Crest;
+			ColorProxies.Add(Proxy);
+			Button->OnClicked.AddDynamic(Proxy, &UStartLoadoutColorButtonProxy::HandleClicked);
+			ColorFrames.Add(Frame);
+		}
+		AddColourRow(PatternRow, 0.f);
+		RefreshColorFrames();
+	}
+	if (ColorPreviewSize > 0.f)
+	{
+		ColorPreviewImage = WidgetTree->ConstructWidget<UImage>();
+		ColorPreviewImage->SetDesiredSizeOverride(FVector2D(ColorPreviewSize, ColorPreviewSize));
+		ColorPreviewImage->SetVisibility(ESlateVisibility::Hidden);	// until the preview films something
+		if (UHorizontalBoxSlot* S = ColourSection->AddChildToHorizontalBox(ColorPreviewImage))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+			S->SetPadding(FMargin(24.f, 0.f, 0.f, 0.f));
+		}
+	}
+	AddRow(ColourSection, 16.f);
 
 	UHorizontalBox* Bottom = WidgetTree->ConstructWidget<UHorizontalBox>();
 	ConfirmBar = Bottom;
@@ -510,10 +689,115 @@ UWidget* UStartLoadoutWidget::MakeCard(const FStartLoadoutCard& Card, EStartLoad
 	return Box;
 }
 
+void UStartLoadoutWidget::SelectPlayerColor(int32 PaletteIndex)
+{
+	const int32 NumColours = AResourceGameState::GetPlayerColorPalette().Num();
+	if (PaletteIndex >= AResourceGameState::PlayerColorPatternBase)
+	{
+		// A pattern or a crest: mark its button (frames after the palette ones: patterns, then "no crest" + crests);
+		// clicking the chosen crest again takes it off.
+		const bool bCrest = PaletteIndex >= AResourceGameState::PlayerCrestBase;
+		if (bCrest)
+		{
+			const int32 Crest = PaletteIndex - AResourceGameState::PlayerCrestBase;
+			SelectedCrest = Crest == SelectedCrest ? 0 : Crest;
+			PaletteIndex = AResourceGameState::PlayerCrestBase + SelectedCrest;
+		}
+		const int32 First = NumColours + (bCrest ? AResourceGameState::NumPlayerColorPatterns : 0);
+		const int32 Count = bCrest ? AResourceGameState::NumPlayerCrests + 1 : AResourceGameState::NumPlayerColorPatterns;
+		const int32 Chosen = bCrest ? SelectedCrest : PaletteIndex - AResourceGameState::PlayerColorPatternBase;
+		for (int32 i = First; i < FMath::Min(First + Count, ColorFrames.Num()); ++i)
+		{
+			if (ColorFrames[i])
+			{
+				ColorFrames[i]->SetBrushColor(i - First == Chosen ? FLinearColor(0.92f, 0.95f, 1.f, 1.f) : FLinearColor::Transparent);
+			}
+		}
+		if (OwnerComponent)
+		{
+			OwnerComponent->ChoosePlayerColor(PaletteIndex);
+		}
+		return;
+	}
+	SelectedColor = PaletteIndex;
+	RefreshColorFrames();
+	if (OwnerComponent)
+	{
+		OwnerComponent->ChoosePlayerColor(PaletteIndex);
+	}
+}
+
+void UStartLoadoutWidget::RefreshColorFrames()
+{
+	for (int32 i = 0; i < FMath::Min(ColorFrames.Num(), AResourceGameState::GetPlayerColorPalette().Num()); ++i)
+	{
+		if (ColorFrames[i])
+		{
+			ColorFrames[i]->SetBrushColor(i == SelectedColor ? FLinearColor(0.92f, 0.95f, 1.f, 1.f) : FLinearColor::Transparent);
+		}
+	}
+}
+
 void UStartLoadoutWidget::Setup(UStartLoadoutPlayerComponent* InOwner, const FStartLoadoutFaction& InFaction, const TArray<FName>& InRowNames,
 	const TArray<FStartLoadoutSetRow>& InSets, float Seconds, const FText& InHint)
 {
 	OwnerComponent = InOwner;
+	// The colour picked last time is applied right away (the player can still change it here).
+	if (SelectedColor == INDEX_NONE && InOwner)
+	{
+		const int32 Saved = UStartLoadoutPlayerComponent::GetSavedPlayerColorIndex();
+		if (Saved >= 0)
+		{
+			SelectPlayerColor(Saved);
+		}
+		else if (InFaction.DefaultPlayerColor > 0)
+		{
+			// Never chosen: the faction's default colour (sent, not saved - a later faction keeps its own default).
+			SelectedColor = FMath::Clamp(InFaction.DefaultPlayerColor, 0, AResourceGameState::GetPlayerColorPalette().Num() - 1);
+			RefreshColorFrames();
+			InOwner->Server_ChoosePlayerColor(SelectedColor);
+		}
+		int32 SavedPattern = -1;
+		if (GConfig)
+		{
+			GConfig->GetInt(TEXT("RTSUnitTemplate"), TEXT("PlayerColorPattern"), SavedPattern, GGameUserSettingsIni);
+		}
+		// Older saves could hold a crest as pattern (7..13) - those fall back to the default pattern.
+		SelectPlayerColor(AResourceGameState::PlayerColorPatternBase
+			+ (SavedPattern >= 0 && SavedPattern < AResourceGameState::NumPlayerColorPatterns ? SavedPattern : AResourceGameState::DefaultPlayerColorPattern));
+		int32 SavedCrest = InOwner->DefaultPlayerCrest;	// never chosen: the default crest
+		if (GConfig)
+		{
+			GConfig->GetInt(TEXT("RTSUnitTemplate"), TEXT("PlayerColorCrest"), SavedCrest, GGameUserSettingsIni);
+		}
+		SelectedCrest = INDEX_NONE;	// so the saved crest is set, not toggled off
+		SelectPlayerColor(AResourceGameState::PlayerCrestBase + FMath::Clamp(SavedCrest, 0, AResourceGameState::NumPlayerCrests));
+		// Glow colour (no row here - chosen in the cheat panel): the saved one, if any.
+		int32 SavedGlow = -1;
+		if (GConfig)
+		{
+			GConfig->GetInt(TEXT("RTSUnitTemplate"), TEXT("PlayerEmissive"), SavedGlow, GGameUserSettingsIni);
+		}
+		// Never chosen: the faction's default glow (sent, not saved).
+		const int32 Glow = SavedGlow >= 0 ? SavedGlow : InFaction.DefaultPlayerEmissive;
+		if (Glow > 0 || SavedGlow < 0)	// a faction default of 0 resets the general default (UStartLoadoutPlayerComponent)
+		{
+			InOwner->Server_ChoosePlayerColor(AResourceGameState::PlayerEmissiveBase
+				+ FMath::Clamp(Glow, 0, AResourceGameState::GetPlayerEmissivePalette().Num() - 1));
+		}
+		// Vividness of the player colour (slider in the cheat panel): the saved one, if any.
+		// Never chosen: the game state's default (AResourceGameState::DefaultColorVividness).
+		int32 SavedVividness = -1;
+		if (GConfig)
+		{
+			GConfig->GetInt(TEXT("RTSUnitTemplate"), TEXT("PlayerColorVividness"), SavedVividness, GGameUserSettingsIni);
+		}
+		if (SavedVividness >= 0)
+		{
+			InOwner->Server_ChoosePlayerColor(AResourceGameState::PlayerColorVividnessBase
+				+ FMath::Clamp(SavedVividness, 0, AResourceGameState::PlayerColorVividnessSteps));
+		}
+	}
 	Faction = InFaction;
 	RowNames = InRowNames;
 	Sets = InSets;
@@ -788,6 +1072,7 @@ void UStartLoadoutWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	UpdateConfirmPlacement(MyGeometry);
+	UpdateColorPreview();
 	const int32 AutoPick = CVarStartLoadoutAutoPick.GetValueOnGameThread();
 	if (AutoPick >= 0 && !bConfirmed && Sets.Num() > 0)
 	{

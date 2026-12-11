@@ -58,6 +58,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|StartLoadout")
 	void ChooseLoadout(FName RowName);
 
+	/**
+	 * Local player: his player colour (AResourceGameState::GetPlayerColorPalette index, 0 = none). Remembered for the
+	 * next match (GameUserSettings, [RTSUnitTemplate] PlayerColorIndex) and sent to the server.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|PlayerColor")
+	void ChoosePlayerColor(int32 PaletteIndex);
+
+	/** The colour this player chose last time (-1 = never). */
+	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|PlayerColor")
+	static int32 GetSavedPlayerColorIndex();
+
+	UFUNCTION(Server, Reliable)
+	void Server_ChoosePlayerColor(int32 PaletteIndex);
+
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "RTSUnitTemplate|StartLoadout")
 	TObjectPtr<UStartLoadoutWidget> Widget = nullptr;
 
@@ -68,10 +82,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout")
 	bool bAskKeyLayoutFirst = true;
 
+	/**
+	 * Outside the start selection (which uses FStartLoadoutFaction::DefaultPlayerColor / DefaultPlayerEmissive): the
+	 * player colour and glow colour of a player who never chose one.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|PlayerColor", meta = (ClampMin = "0"))
+	int32 DefaultPlayerColor = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|PlayerColor", meta = (ClampMin = "0"))
+	int32 DefaultPlayerEmissive = 1;
+
+	/** Crest of a player who never chose one (1..NumPlayerCrests, 0 = none). A chosen "no crest" is saved and kept. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|PlayerColor", meta = (ClampMin = "0"))
+	int32 DefaultPlayerCrest = 1;
+
 protected:
+	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	/**
+	 * Local player: sends the saved colour choices (colour, pattern, crest, glow, vividness - or the defaults) to the
+	 * server once the team is known. Runs in every level, not only with a start selection.
+	 */
+	void SendSavedPlayerColors();
+	FTimerHandle SavedColorTimer;
+	int32 SavedColorTries = 0;
+
 	/** Opens the layout choice if this player never picked one. True = Then runs after it closed. */
 	bool OpenKeyLayoutChoiceFirst(UMaterialInterface* CardMaterial, TFunction<void()> Then);
 
