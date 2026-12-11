@@ -243,6 +243,7 @@ void UDetectionProcessor::Execute(
     });
 
     // 3) For each detector, scan every other unit to pick BestEntity / CurrentStillViable
+    TArray<FMassEntityHandle> AlertNeighbours; // detectors that found a new enemy this pass (AllyAlertRadius)
     TArray<FMassSignalPayload> PendingSignals;
     PendingSignals.Reserve(DetectorUnits.Num());
 
@@ -533,6 +534,12 @@ void UDetectionProcessor::Execute(
             Det.TargetFrag->TargetEntity      = BestEntity;
             Det.TargetFrag->LastKnownLocation = BestLocation;
             Det.TargetFrag->bHasValidTarget   = true;
+            // Allies help (AllyAlertRadius): idle neighbours without a target get the "just attacked" detection
+            // bonus, so they spot this enemy THEMSELVES and keep it (lose sight + bonus) - no target hand-over.
+            if (AllyAlertRadius > 0.f && World->GetNetMode() != NM_Client)
+            {
+                AlertNeighbours.Add(Det.Entity);
+            }
             if (!Det.State->SwitchingState)
             {
                 PendingSignals.Emplace(Det.Entity, UnitSignals::SetUnitToChase);
@@ -555,6 +562,29 @@ void UDetectionProcessor::Execute(
         }
     }
     
+    // Allies help: neighbours of a detector that found a new enemy get the detection bonus of an attacked unit.
+    if (AlertNeighbours.Num() > 0)
+    {
+        const float AlertSq = FMath::Square(AllyAlertRadius);
+        for (const FMassEntityHandle& Spotter : AlertNeighbours)
+        {
+            const FDetectorUnitInfo* SpotterInfo = DetectorUnits.FindByPredicate([&Spotter](const FDetectorUnitInfo& I) { return I.Entity == Spotter; });
+            if (!SpotterInfo || !SpotterInfo->Stats)
+            {
+                continue;
+            }
+            for (auto& Mate : DetectorUnits)
+            {
+                if (Mate.Entity == Spotter || !Mate.State || !Mate.TargetFrag || !Mate.Stats) continue;
+                if (Mate.Stats->TeamId != SpotterInfo->Stats->TeamId || Mate.TargetFrag->bHasValidTarget || Mate.State->HoldPosition) continue;
+                if (FVector::DistSquared2D(Mate.Location, SpotterInfo->Location) > AlertSq) continue;
+                if (!DoesEntityHaveTag(EntityManager, Mate.Entity, FMassStateIdleTag::StaticStruct())
+                    && !DoesEntityHaveTag(EntityManager, Mate.Entity, FMassStatePatrolIdleTag::StaticStruct())) continue;
+                ApplyAttackedDetectionBonus(*Mate.State, *Mate.TargetFrag, *Mate.Stats);
+            }
+        }
+    }
+
     if (!PendingSignals.IsEmpty() && SignalSubsystem)
     {
         TWeakObjectPtr<UMassSignalSubsystem> SubPtr = SignalSubsystem;
