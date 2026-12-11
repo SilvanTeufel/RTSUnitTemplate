@@ -378,7 +378,12 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
                                         if (AProjectile* ProjCDO = Projectile.ProjectileClass->GetDefaultObject<AProjectile>())
                                         {
                                             UObject* GroundWorldCtx = Projectile.WorldContext.IsValid() ? Projectile.WorldContext.Get() : (UObject*)HitWorld;
+                                            // Velocity from this step (arcs: FlightDirection is the launch direction, not the tangent).
+                                            const FVector StepVelocity = DeltaTime > 0.f ? (NewLocation - CurrentLocation) / DeltaTime : Projectile.FlightDirection * Projectile.Speed * 10.f;
+                                            ProjCDO->BeginGroundHitMeshState(Visual.ISMComponent.Get(), Visual.InstanceIndex,
+                                                Visual.VisualRelativeTransform * Transform, StepVelocity);
                                             ProjCDO->GroundHit(NewLocation, GroundWorldCtx, Projectile.AreaInfo, Projectile.TeamId);
+                                            ProjCDO->EndGroundHitMeshState();
                                         }
                                     }
 

@@ -1815,3 +1815,49 @@ int32 AProjectile::ApplyRadialGameplayEffects(
 	return AffectedCount;
 }
 
+void AProjectile::GetGroundHitMeshState(FTransform& OutMeshTransform, FVector& OutVelocity, bool& bOutValid) const
+{
+	OutMeshTransform = GroundHitMeshTransform;
+	OutVelocity = GroundHitVelocity;
+	bOutValid = bHasGroundHitMeshState;
+}
+
+void AProjectile::BeginGroundHitMeshState(UInstancedStaticMeshComponent* InISM, int32 InInstanceIndex, const FTransform& FallbackMeshTransform, const FVector& InVelocity)
+{
+	GroundHitMeshTransform = FallbackMeshTransform;
+	if (InISM && InInstanceIndex != INDEX_NONE)
+	{
+		FTransform Drawn;
+		// World space; a hidden instance (scale 0) would hand over a wrong pose - keep the fallback then.
+		if (InISM->GetInstanceTransform(InInstanceIndex, Drawn, true) && !Drawn.GetScale3D().IsNearlyZero())
+		{
+			GroundHitMeshTransform = Drawn;
+		}
+	}
+	GroundHitVelocity = InVelocity;
+	bHasGroundHitMeshState = true;
+	ActiveGroundHitProjectile = this;
+}
+
+void AProjectile::EndGroundHitMeshState()
+{
+	bHasGroundHitMeshState = false;
+	if (ActiveGroundHitProjectile == this)
+	{
+		ActiveGroundHitProjectile = nullptr;
+	}
+}
+
+const AProjectile* AProjectile::ActiveGroundHitProjectile = nullptr;
+
+bool AProjectile::GetActiveGroundHitMeshState(FTransform& OutMeshTransform, FVector& OutVelocity)
+{
+	// Game thread only: GroundHit is fired from the Mass processors' game-thread part.
+	if (!IsInGameThread() || !ActiveGroundHitProjectile || !ActiveGroundHitProjectile->bHasGroundHitMeshState)
+	{
+		return false;
+	}
+	OutMeshTransform = ActiveGroundHitProjectile->GroundHitMeshTransform;
+	OutVelocity = ActiveGroundHitProjectile->GroundHitVelocity;
+	return true;
+}
