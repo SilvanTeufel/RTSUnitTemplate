@@ -68,6 +68,16 @@ private:
 	float TimeSinceLastRun = 0.0f;
 	const float ExecutionInterval = 0.2f; // Intervall für die Detektion (z.B. 5x pro Sekunde)
 
+	/**
+	 * Allies help (08.12.2026): when a unit spots a new enemy itself, idle units of its team within this radius (not
+	 * on HoldPosition, without a target) get the detection bonus of an attacked unit (ApplyAttackedDetectionBonus:
+	 * SightRadius x (LoseSightRadiusFaktor - 1) for LoseSightRadiusFaktorTimer s). They then find the enemy themselves
+	 * and keep it - the first version handed the target over, which the helper dropped again on the next pass (out of
+	 * its own sight): Idle <-> Chase flicker. 0 = off. Server / standalone.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "RTSUnitTemplate|Detection")
+	float AllyAlertRadius = 900.f;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMassSignalSubsystem> SignalSubsystem;
 

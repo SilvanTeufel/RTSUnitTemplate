@@ -128,7 +128,9 @@ void UGoToBaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, F
             // Increment state timer
             AIState.StateTimer += ExecutionInterval;
             
-            if (WorkerStats.BuildingAreaAvailable && !AIState.SwitchingState)
+            // Not while the site already holds the finished building: Build/GoToBuild send the worker home then, and
+            // going back to build here made it shuttle between the two (reported 03.12.2026).
+            if (WorkerStats.BuildingAreaAvailable && !WorkerStats.BuildingAvailable && !AIState.SwitchingState)
             {
                 AIState.SwitchingState = true;
                 if (SignalSubsystem)

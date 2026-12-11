@@ -23,6 +23,11 @@ static TAutoConsoleVariable<float> CVarRTS_ClientSeparationForceScale(
 	TEXT("Client-only multiplier for unit-unit separation push (lateral). <1 reduces the tight-curve clump jitter fighting the reconciler. 1=full, 0=off."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<int32> CVarRTS_SeparationDiag(
+	TEXT("RTS.SeparationDiag"), 0,
+	TEXT("1 = log one [SepDiag] line per separation pass: units, pushed, nudges wanted / applied / blocked by the navmesh."),
+	ECVF_Default);
+
 namespace
 {
 	struct FClumpUnitInfo
@@ -32,6 +37,11 @@ namespace
 		FVector Forward = FVector::ForwardVector;
 		int32 TeamId = INDEX_NONE;
 		float CapsuleRadius = 0.f;
+		/** Tagged BoxCollision box (scaled half extent) - see UUnitSeparationProcessor::bUseBoxShapeForSeparation. */
+		bool bUseBox = false;
+		FVector BoxExtent = FVector::ZeroVector;
+		/** Actor rotation (not the move direction in Forward): the box turns with the body. */
+		FQuat Rotation = FQuat::Identity;
 		FMassEntityHandle Target;
 		bool bUseWorkerStrength = false;
 
@@ -47,6 +57,132 @@ namespace
 	{
 		return FVector(V.X, V.Y, 0.f);
 	}
+
+	/**
+	 * Center-to-shape-edge distance along a horizontal world direction. Same formula as
+	 * FMassAgentCharacteristicsFragment::GetRadiusInDirection (ray from the center to the box edge),
+	 * but from the data cached in FClumpUnitInfo. Without a box: the capsule radius.
+	 */
+	[[maybe_unused]] static float RadiusInDirection(const FClumpUnitInfo& Unit, const FVector& WorldDirection)
+	{
+		if (!Unit.bUseBox || Unit.BoxExtent.X <= KINDA_SMALL_NUMBER || Unit.BoxExtent.Y <= KINDA_SMALL_NUMBER)
+		{
+			return Unit.CapsuleRadius;
+		}
+
+		FVector LocalDir = Unit.Rotation.UnrotateVector(WorldDirection);
+		LocalDir.Z = 0.f;
+		if (!LocalDir.Normalize())
+		{
+			return Unit.CapsuleRadius;
+		}
+
+		return 1.0f / FMath::Max(FMath::Abs(LocalDir.X) / Unit.BoxExtent.X, FMath::Abs(LocalDir.Y) / Unit.BoxExtent.Y);
+	}
+
+	static bool HasBox(const FClumpUnitInfo& Unit)
+	{
+		return Unit.bUseBox && Unit.BoxExtent.X > KINDA_SMALL_NUMBER && Unit.BoxExtent.Y > KINDA_SMALL_NUMBER;
+	}
+
+	/** Radius of the circle around the unit's footprint (box diagonal or capsule) - only for the distance cull. */
+	static float BoundingRadius(const FClumpUnitInfo& Unit)
+	{
+		return HasBox(Unit) ? FVector2D(Unit.BoxExtent.X, Unit.BoxExtent.Y).Size() : Unit.CapsuleRadius;
+	}
+
+	/**
+	 * Real 2D penetration of two footprints (box/box: separating axes, box/circle: closest point), shapes scaled by
+	 * Scale (the distance multiplier). OutDirAB points from A to B. False = they do not touch.
+	 *
+	 * The center-line radius sum (RadiusInDirection for both) overestimates two long boxes passing each other
+	 * side by side: the center line runs diagonally, the sum is close to a whole vehicle length, and the pair gets
+	 * pushed although the boxes are apart - a push that switches on and off while they pass (the jitter reported
+	 * 01.12.2026).
+	 */
+	static bool FootprintPenetration(const FClumpUnitInfo& A, const FClumpUnitInfo& B, float Scale, FVector& OutDirAB, float& OutDepth)
+	{
+		const FVector2D D(B.Location.X - A.Location.X, B.Location.Y - A.Location.Y);
+		auto Axes = [](const FClumpUnitInfo& U, FVector2D& OutX, FVector2D& OutY)
+		{
+			const FVector Fwd = Horizontal(U.Rotation.GetForwardVector()).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+			OutX = FVector2D(Fwd.X, Fwd.Y);
+			OutY = FVector2D(-Fwd.Y, Fwd.X);
+		};
+
+		if (HasBox(A) && HasBox(B))
+		{
+			FVector2D AX, AY, BX, BY;
+			Axes(A, AX, AY);
+			Axes(B, BX, BY);
+			const float AEx = A.BoxExtent.X * Scale, AEy = A.BoxExtent.Y * Scale;
+			const float BEx = B.BoxExtent.X * Scale, BEy = B.BoxExtent.Y * Scale;
+			const FVector2D TestAxes[4] = { AX, AY, BX, BY };
+			float Best = TNumericLimits<float>::Max();
+			FVector2D BestAxis = AX;
+			for (const FVector2D& N : TestAxes)
+			{
+				const float ProjA = AEx * FMath::Abs(AX | N) + AEy * FMath::Abs(AY | N);
+				const float ProjB = BEx * FMath::Abs(BX | N) + BEy * FMath::Abs(BY | N);
+				const float Along = D | N;
+				const float Overlap = ProjA + ProjB - FMath::Abs(Along);
+				if (Overlap <= 0.f)
+				{
+					return false; // separating axis
+				}
+				if (Overlap < Best)
+				{
+					Best = Overlap;
+					BestAxis = Along >= 0.f ? N : -N;
+				}
+			}
+			OutDepth = Best;
+			OutDirAB = FVector(BestAxis.X, BestAxis.Y, 0.f);
+			return true;
+		}
+
+		// Box against circle (either order).
+		const bool bABox = HasBox(A);
+		const FClumpUnitInfo& BoxUnit = bABox ? A : B;
+		const FClumpUnitInfo& CircleUnit = bABox ? B : A;
+		FVector2D BX, BY;
+		Axes(BoxUnit, BX, BY);
+		const FVector2D Rel = bABox ? D : -D; // circle center relative to the box center
+		const float Ex = BoxUnit.BoxExtent.X * Scale, Ey = BoxUnit.BoxExtent.Y * Scale;
+		const float R = CircleUnit.CapsuleRadius * Scale;
+		const float LX = Rel | BX, LY = Rel | BY;
+		FVector2D BoxToCircle;
+		if (FMath::Abs(LX) <= Ex && FMath::Abs(LY) <= Ey)
+		{
+			// Center inside the box: out through the nearest face.
+			const float ToX = Ex - FMath::Abs(LX), ToY = Ey - FMath::Abs(LY);
+			if (ToX < ToY)
+			{
+				OutDepth = ToX + R;
+				BoxToCircle = BX * (LX >= 0.f ? 1.f : -1.f);
+			}
+			else
+			{
+				OutDepth = ToY + R;
+				BoxToCircle = BY * (LY >= 0.f ? 1.f : -1.f);
+			}
+		}
+		else
+		{
+			const FVector2D Closest = BX * FMath::Clamp(LX, -Ex, Ex) + BY * FMath::Clamp(LY, -Ey, Ey);
+			const FVector2D V = Rel - Closest;
+			const float Len = V.Size();
+			if (Len >= R)
+			{
+				return false;
+			}
+			OutDepth = R - Len;
+			BoxToCircle = Len > KINDA_SMALL_NUMBER ? V / Len : BX;
+		}
+		const FVector2D DirAB = bABox ? BoxToCircle : -BoxToCircle;
+		OutDirAB = FVector(DirAB.X, DirAB.Y, 0.f);
+		return true;
+	}
 }
 
 UUnitSeparationProcessor::UUnitSeparationProcessor()
@@ -61,7 +197,8 @@ UUnitSeparationProcessor::UUnitSeparationProcessor()
 void UUnitSeparationProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
 	EntityQuery.Initialize(EntityManager);
-	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
+	// ReadWrite: attacking units are nudged directly (see AccumNudge in Execute).
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
 	EntityQuery.AddRequirement<FMassForceFragment>(EMassFragmentAccess::ReadWrite);
 	EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
@@ -78,6 +215,125 @@ void UUnitSeparationProcessor::ConfigureQueries(const TSharedRef<FMassEntityMana
 	//EntityQuery.AddTagRequirement<FMassStateGoToBaseTag>(EMassFragmentPresence::None);
 	//EntityQuery.AddTagRequirement<FMassStateGoToResourceExtractionTag>(EMassFragmentPresence::None);
 	EntityQuery.RegisterWithProcessor(*this);
+
+	// Every live unit, idle included - the air pass filters for bIsFlying itself.
+	AirQuery.Initialize(EntityManager);
+	AirQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
+	AirQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadWrite);
+	AirQuery.AddTagRequirement<FUnitMassTag>(EMassFragmentPresence::All);
+	AirQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
+	AirQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
+	AirQuery.RegisterWithProcessor(*this);
+}
+
+void UUnitSeparationProcessor::UpdateAirHeightAvoidance(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
+{
+	struct FAirUnit
+	{
+		FMassEntityHandle Entity;
+		FVector2D Location = FVector2D::ZeroVector;
+		float Z = 0.f;
+		float Radius = 0.f;
+		float FlyHeight = 0.f;
+		float Offset = 0.f;
+		float PrevTarget = 0.f;
+	};
+	TArray<FAirUnit> Air;
+	AirQuery.ForEachEntityChunk(Context, [&Air, this](FMassExecutionContext& LocalContext)
+	{
+		const int32 Num = LocalContext.GetNumEntities();
+		const auto Transforms = LocalContext.GetFragmentView<FTransformFragment>();
+		auto Characs = LocalContext.GetMutableFragmentView<FMassAgentCharacteristicsFragment>();
+		for (int32 i = 0; i < Num; ++i)
+		{
+			FMassAgentCharacteristicsFragment& C = Characs[i];
+			if (!C.bIsFlying)
+			{
+				continue;
+			}
+			FAirUnit U;
+			U.PrevTarget = C.AirAvoidOffsetTarget;
+			C.AirAvoidOffsetTarget = 0.f; // nobody overlapping -> back to the normal fly height
+			U.Entity = LocalContext.GetEntity(i);
+			const FVector L = Transforms[i].GetTransform().GetLocation();
+			U.Location = FVector2D(L.X, L.Y);
+			U.Z = L.Z;
+			U.Radius = (bUseBoxShapeForSeparation && C.bUseBoxComponent)
+				? FVector2D(C.BoxExtent.X, C.BoxExtent.Y).Size() : C.CapsuleRadius;
+			U.Radius = FMath::Max(U.Radius, 10.f);
+			U.FlyHeight = C.FlyHeight;
+			U.Offset = C.AirAvoidOffset;
+			Air.Add(U);
+		}
+	});
+	if (Air.Num() < 2)
+	{
+		return;
+	}
+
+	TArray<float> Wanted;
+	Wanted.SetNumZeroed(Air.Num());
+	int32 Pairs = 0;
+	for (int32 a = 0; a < Air.Num(); ++a)
+	{
+		const FAirUnit& A = Air[a];
+		for (int32 b = a + 1; b < Air.Num(); ++b)
+		{
+			const FAirUnit& B = Air[b];
+			const float RadiusSum = A.Radius + B.Radius;
+			const float Reach = RadiusSum * AirAvoidDistanceMultiplier;
+			const float DistSq = FVector2D::DistSquared(A.Location, B.Location);
+			if (DistSq >= Reach * Reach)
+			{
+				continue;
+			}
+			// 0 at the edge of the reach, 1 when the centers meet; smooth so passing flyers rise and sink gently.
+			const float Closeness = FMath::SmoothStep(0.f, 1.f, 1.f - FMath::Sqrt(DistSq) / Reach);
+			const float Half = 0.5f * AirAvoidHeightFactor * RadiusSum * Closeness;
+			// Who goes up: whoever already has the higher avoid offset (keeps the decision stable while they
+			// pass), then the bigger one, then the entity index. 07.12.2026: was the absolute Z - over uneven
+			// terrain or a roof the order swapped and the two flyers crossed through each other vertically.
+			bool bAUp;
+			if (!FMath::IsNearlyEqual(A.Offset, B.Offset, 5.f))
+			{
+				bAUp = A.Offset > B.Offset;
+			}
+			else if (!FMath::IsNearlyEqual(A.Radius, B.Radius, 1.f))
+			{
+				bAUp = A.Radius > B.Radius;
+			}
+			else
+			{
+				bAUp = A.Entity.Index < B.Entity.Index;
+			}
+			Wanted[a] += bAUp ? Half : -Half;
+			Wanted[b] += bAUp ? -Half : Half;
+			++Pairs;
+		}
+	}
+
+	for (int32 i = 0; i < Air.Num(); ++i)
+	{
+		const float MaxDown = AirAvoidMaxDownFraction * FMath::Max(0.f, Air[i].FlyHeight);
+		const float NewTarget = FMath::IsNearlyZero(Wanted[i]) ? 0.f : FMath::Clamp(Wanted[i], -MaxDown, AirAvoidMaxUp);
+		// Deadband: small changes (a flyer in a clump whose +/- contributions nearly cancel) keep the old target,
+		// otherwise the sign of the sum flipped with every small move and the flyer bobbed.
+		const float Target = (!FMath::IsNearlyZero(NewTarget) && FMath::Abs(NewTarget - Air[i].PrevTarget) < AirAvoidDeadband)
+			? Air[i].PrevTarget : NewTarget;
+		if (FMath::IsNearlyZero(Target))
+		{
+			continue;
+		}
+		if (FMassAgentCharacteristicsFragment* C = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(Air[i].Entity))
+		{
+			C->AirAvoidOffsetTarget = Target;
+		}
+	}
+
+	if (CVarRTS_SeparationDiag.GetValueOnGameThread() != 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[AirSepDiag] flyers=%d overlappingPairs=%d"), Air.Num(), Pairs);
+	}
 }
 
 void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
@@ -88,11 +344,43 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 
 
 	TimeSinceLastRun += Context.GetDeltaTimeSeconds();
+
+	// Every frame: this frame's share of the last pass's push (see SpreadPush).
+	if (SpreadPush.Num() > 0)
+	{
+		const float Share = FMath::Min(1.f, Context.GetDeltaTimeSeconds() / FMath::Max(ExecutionInterval, 0.01f));
+		EntityQuery.ForEachEntityChunk(Context, [this, Share](FMassExecutionContext& LocalContext)
+		{
+			// Same exclusions as when the push is collected (casting, aiming, repairing: nothing consumes their force).
+			if (LocalContext.DoesArchetypeHaveTag<FMassStateCastingTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FMassStopWhileAimingTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FRunAnimationTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FMassStateRepairTag>())
+			{
+				return;
+			}
+			auto ForceList = LocalContext.GetMutableFragmentView<FMassForceFragment>();
+			for (int32 i = 0; i < LocalContext.GetNumEntities(); ++i)
+			{
+				if (const FVector* Push = SpreadPush.Find(LocalContext.GetEntity(i)))
+				{
+					ForceList[i].Value += *Push * Share;
+				}
+			}
+		});
+	}
+
 	if (TimeSinceLastRun < ExecutionInterval)
 	{
 		return;
 	}
 	TimeSinceLastRun -= ExecutionInterval;
+	SpreadPush.Reset();
+
+	if (bAirHeightAvoidance)
+	{
+		UpdateAirHeightAvoidance(EntityManager, Context);
+	}
 
 	TArray<FClumpUnitInfo> Units;
 	Units.Reserve(256);
@@ -137,6 +425,9 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 
 			Info.TeamId = CombatStats[i].TeamId;
 			Info.CapsuleRadius = Characs[i].CapsuleRadius;
+			Info.bUseBox = bUseBoxShapeForSeparation && Characs[i].bUseBoxComponent;
+			Info.BoxExtent = Characs[i].BoxExtent;
+			Info.Rotation = Transforms[i].GetTransform().GetRotation();
 			Info.Target = Targets[i].TargetEntity;
 			Info.bIsFlying = Characs[i].bIsFlying;
 			Info.bResistPush = Characs[i].bResistPush;
@@ -167,7 +458,14 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 		for (const auto& Info : Units)
 		{
 			FVector DebugLocation = Info.Location + FVector(0, 0, 5.f);
-			DrawDebugCircle(World, DebugLocation, Info.CapsuleRadius, 16, FColor::Green, false, ExecutionInterval * 2.f, 0, 2.f, FVector(1, 0, 0), FVector(0, 1, 0));
+			if (Info.bUseBox)
+			{
+				DrawDebugBox(World, DebugLocation, FVector(Info.BoxExtent.X, Info.BoxExtent.Y, 5.f), Info.Rotation, FColor::Green, false, ExecutionInterval * 2.f, 0, 2.f);
+			}
+			else
+			{
+				DrawDebugCircle(World, DebugLocation, Info.CapsuleRadius, 16, FColor::Green, false, ExecutionInterval * 2.f, 0, 2.f, FVector(1, 0, 0), FVector(0, 1, 0));
+			}
 		}
 	}
 
@@ -178,6 +476,10 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 
 	TMap<FMassEntityHandle, FVector> AccumPush;
 	AccumPush.Reserve(Units.Num());
+	// Direct position correction for units that stand while they attack (Attack / Pause state): the
+	// AttackStateProcessor zeroes their force and damps their velocity every tick, so a push never moved
+	// them and attackers stayed stacked inside each other (reported 02.12.2026 at the SalvoDroid).
+	TMap<FMassEntityHandle, FVector> AccumNudge;
 
 	for (int32 a = 0; a < Units.Num(); ++a)
 	{
@@ -204,19 +506,48 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 			const FVector Delta = Horizontal(B.Location - A.Location);
 			const float DistSq = Delta.SizeSquared();
 			const float DistanceMultiplier = bSameTeam ? DistanceMultiplierFriendly : DistanceMultiplierEnemy;
-			const float Desired = FMath::Max(1.f, A.CapsuleRadius + B.CapsuleRadius) * DistanceMultiplier;
+			// Box units (bUseBoxShapeForSeparation): the real overlap of the footprints, see FootprintPenetration.
+			// Two capsule units take the old path unchanged.
+			const bool bBoxPair = (HasBox(A) || HasBox(B)) && DistSq > KINDA_SMALL_NUMBER;
+			const float Desired = bBoxPair
+				? (BoundingRadius(A) + BoundingRadius(B)) * DistanceMultiplier
+				: FMath::Max(1.f, A.CapsuleRadius + B.CapsuleRadius) * DistanceMultiplier;
 
-			if (MaxCheckRadius > 0.f && DistSq > FMath::Square(MaxCheckRadius))
+			// A long box can need more than MaxCheckRadius - never cull a pair that still overlaps.
+			if (MaxCheckRadius > 0.f && DistSq > FMath::Square(FMath::Max(MaxCheckRadius, Desired)))
 			{
 				continue;
 			}
 
-			if (DistSq < Desired * Desired)
+			FVector DirAB = FVector(1, 0, 0);
+			float Overlap = 0.f;
+			bool bTouching = false;
+			if (bBoxPair)
+			{
+				FVector AxisAB;
+				// The box is the real footprint: no 20 % safety margin (DistanceMultiplierFriendly) on top. With it a
+				// tank that fits through a gap between two vehicles still "touched" both and was pushed from both sides.
+				bTouching = FootprintPenetration(A, B, FMath::Min(DistanceMultiplier, 1.05f), AxisAB, Overlap);
+				// The box decides IF and HOW DEEP they touch - the push direction stays the center line. The
+				// separating axis jumps between the box's long and short axis (and between the left and the right
+				// neighbour) while a vehicle squeezes through a gap; the two side pushes then stopped cancelling
+				// and alternated, and the tank rocked left and right (reported 02.12.2026). The center line turns
+				// continuously, like the capsule path always did.
+				DirAB = Delta * FMath::InvSqrt(DistSq);
+				// Soft start instead of a step: a penetration of a few units must not kick at full strength.
+				Overlap = Overlap * FMath::Clamp(Overlap / 20.f, 0.25f, 1.f);
+			}
+			else if (DistSq < Desired * Desired)
 			{
 				const float Dist = FMath::Sqrt(FMath::Max(1.f, DistSq));
-				const FVector DirAB = (Dist > KINDA_SMALL_NUMBER) ? (Delta / Dist) : FVector(1, 0, 0);
-				const float Overlap = Desired - Dist;
-				
+				DirAB = (Dist > KINDA_SMALL_NUMBER) ? (Delta / Dist) : FVector(1, 0, 0);
+				Overlap = Desired - Dist;
+				bTouching = true;
+			}
+
+			if (bTouching)
+			{
+
 				float StrengthA = A.bUseWorkerStrength ? RepulsionStrengthWorker : (bSameTeam ? RepulsionStrengthFriendly : RepulsionStrengthEnemy);
 				float StrengthB = B.bUseWorkerStrength ? RepulsionStrengthWorker : (bSameTeam ? RepulsionStrengthFriendly : RepulsionStrengthEnemy);
 
@@ -242,14 +573,20 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 				// GEÄNDERT: Wende die Kraft NUR an, wenn die Einheit nicht an der Wand lehnt!
 				// So stoßen die Einheiten an der Wand die Crowd zurück, lassen sich aber nicht durch die Wand quetschen.
 				// A heavy unit (bResistPush) stands its ground; the other one makes way alone.
-				if (!A.bIsBracingAgainstWall && !A.bResistPush)
+				// bResistPush only counts against LIGHTER units: two heavy units (two SalvoDroids) both make way,
+				// otherwise neither moved and they stayed inside each other for good (reported 02.12.2026).
+				const bool bAYields = !A.bResistPush || B.bResistPush;
+				const bool bBYields = !B.bResistPush || A.bResistPush;
+				if (!A.bIsBracingAgainstWall && bAYields)
 				{
 					AccumPush.FindOrAdd(A.Entity) += PushA;
+					AccumNudge.FindOrAdd(A.Entity) += -DirAB * (Overlap * (bBYields ? 0.5f : 1.f));
 				}
 
-				if (!B.bIsBracingAgainstWall && !B.bResistPush)
+				if (!B.bIsBracingAgainstWall && bBYields)
 				{
 					AccumPush.FindOrAdd(B.Entity) += PushB;
+					AccumNudge.FindOrAdd(B.Entity) += DirAB * (Overlap * (bAYields ? 0.5f : 1.f));
 				}
 
 				if (Debug)
@@ -332,19 +669,80 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 	const float ClientSepScale = (SepWorld && SepWorld->IsNetMode(NM_Client))
 		? CVarRTS_ClientSeparationForceScale.GetValueOnAnyThread() : 1.f;
 
-	auto ApplyToQuery = [&AccumPush, ClientSepScale](FMassExecutionContext& LocalContext)
+	// Attacking units: move the transform itself, server / standalone only (clients follow the replication),
+	// at most MaxNudgePerRun per pass and never off the navmesh.
+	const bool bMayNudge = !(SepWorld && SepWorld->IsNetMode(NM_Client)) && AccumNudge.Num() > 0;
+	if (bMayNudge)
 	{
-		const int32 Num = LocalContext.GetNumEntities();
-		auto ForceList = LocalContext.GetMutableFragmentView<FMassForceFragment>();
-		for (int32 i = 0; i < Num; ++i)
+		constexpr float MaxNudgePerRun = 8.f;
+		UNavigationSystemV1* NudgeNav = UNavigationSystemV1::GetCurrent(Context.GetWorld());
+		int32 Nudged = 0, NavBlocked = 0, InAttackChunk = 0, NotAttacking = 0, CanMove = 0, TooSmall = 0;
+		auto NudgeQuery = [&AccumNudge, NudgeNav, MaxNudgePerRun, &Nudged, &NavBlocked, &InAttackChunk, &NotAttacking, &CanMove, &TooSmall](FMassExecutionContext& LocalContext)
 		{
-			const FMassEntityHandle Entity = LocalContext.GetEntity(i);
-			if (const FVector* Push = AccumPush.Find(Entity))
+			const int32 Num = LocalContext.GetNumEntities();
+			if (!LocalContext.DoesArchetypeHaveTag<FMassStateAttackTag>() && !LocalContext.DoesArchetypeHaveTag<FMassStatePauseTag>())
 			{
-				ForceList[i].Value += Horizontal(*Push) * ClientSepScale;
+				for (int32 i = 0; i < Num; ++i)
+				{
+					NotAttacking += AccumNudge.Contains(LocalContext.GetEntity(i)) ? 1 : 0;
+				}
+				return;
 			}
+			if (LocalContext.DoesArchetypeHaveTag<FMassStateCastingTag>() || LocalContext.DoesArchetypeHaveTag<FMassStopWhileAimingTag>())
+			{
+				return;
+			}
+			auto TransformList = LocalContext.GetMutableFragmentView<FTransformFragment>();
+			const auto StatsList = LocalContext.GetFragmentView<FMassCombatStatsFragment>();
+			const auto CharList = LocalContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
+			for (int32 i = 0; i < Num; ++i)
+			{
+				const FVector* Nudge = AccumNudge.Find(LocalContext.GetEntity(i));
+				if (!Nudge)
+				{
+					continue;
+				}
+				++InAttackChunk;
+				if (StatsList[i].bCanMoveWhileAttacking)
+				{
+					++CanMove;
+					continue; // moves anyway, the force reaches it
+				}
+				FVector Step = Horizontal(*Nudge).GetClampedToMaxSize(MaxNudgePerRun);
+				if (Step.SizeSquared() < 0.25f)
+				{
+					++TooSmall;
+					continue;
+				}
+				FTransform& Xf = TransformList[i].GetMutableTransform();
+				const FVector From = Xf.GetLocation();
+				if (NudgeNav && !CharList[i].bIsFlying)
+				{
+					FVector Hit;
+					if (UNavigationSystemV1::NavigationRaycast(NudgeNav->GetWorld(), From, From + Step.GetSafeNormal() * 60.f, Hit))
+					{
+						++NavBlocked;
+						continue; // would leave the navmesh
+					}
+				}
+				Xf.SetLocation(From + Step);
+				++Nudged;
+			}
+		};
+		EntityQuery.ForEachEntityChunk(Context, NudgeQuery);
+		if (CVarRTS_SeparationDiag.GetValueOnGameThread() != 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[SepDiag] units=%d pushed=%d nudgeWanted=%d inAttack=%d notAttacking=%d canMove=%d tooSmall=%d nudged=%d navBlocked=%d"),
+				Units.Num(), AccumPush.Num(), AccumNudge.Num(), InAttackChunk, NotAttacking, CanMove, TooSmall, Nudged, NavBlocked);
 		}
-	};
+	}
 
-	EntityQuery.ForEachEntityChunk(Context, ApplyToQuery);
+	// Paid out over the next frames (see SpreadPush). Units that stand still for a cast or an aim, and repairing
+	// workers, are skipped when it is paid out - nothing consumes their force (it used to be paid in one frame when
+	// the cast ended, and repairing workers jittered at the building).
+	SpreadPush.Reserve(AccumPush.Num());
+	for (const TPair<FMassEntityHandle, FVector>& Pair : AccumPush)
+	{
+		SpreadPush.Add(Pair.Key, Horizontal(Pair.Value) * ClientSepScale);
+	}
 }

@@ -609,6 +609,12 @@ public:
 	 */
 	TArray<FVector> ComputeSlotOffsetsDirectional(const TArray<AUnitBase*>& Units, float Spacing, const FVector& Forward, TArray<float>* OutSlotCapacities = nullptr) const;
 
+	/** Per slot of the last ComputeSlotOffsetsDirectional: true = air layer slot (bLayerFlyersAboveGround). Empty = one layer. */
+	mutable TArray<bool> LastSlotIsAirLayer;
+
+	/** Slot capacities of the row/column grid for Units (same math as BuildCostMatrix without explicit capacities). */
+	TArray<float> ComputeGridSlotCapacities(const TArray<AUnitBase*>& Units) const;
+
 	/** Average direction the group will travel in, from the selection's centroid towards TargetCenter. Falls back to +X. */
 	FVector ComputeApproachDirection(const TArray<AUnitBase*>& Units, const FVector& TargetCenter) const;
 

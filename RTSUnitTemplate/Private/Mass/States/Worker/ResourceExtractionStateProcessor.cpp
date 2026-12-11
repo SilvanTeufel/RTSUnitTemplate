@@ -129,7 +129,9 @@ void UResourceExtractionStateProcessor::ServerExecute(FMassExecutionContext& Con
             FMassAIStateFragment& StateFrag = StateList[i];
             const FMassWorkerStatsFragment& WorkerStatsFrag = WorkerStatsList[i];
 
-            if (WorkerStatsFrag.BuildingAreaAvailable && !StateFrag.SwitchingState)
+            // Not while the site already holds the finished building: Build/GoToBuild send the worker home then, and
+            // going back to build here made it shuttle between the two (reported 03.12.2026).
+            if (WorkerStatsFrag.BuildingAreaAvailable && !WorkerStatsFrag.BuildingAvailable && !StateFrag.SwitchingState)
             {
                 StateFrag.SwitchingState = true;
                 if (SignalSubsystem)

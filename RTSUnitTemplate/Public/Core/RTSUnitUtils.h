@@ -358,13 +358,19 @@ namespace RTSUnitUtils
 		return DesiredPos;
 	}
 
+	/** A follower that broke the leash may fight again once it is back within this fraction of the leash. */
+	constexpr float FollowLeashReturnFraction = 0.5f;
+
 	/**
-	 * Darf eine folgende Einheit gerade Gegner angreifen? Nur bei Folgen mit Angriffsbefehl und solange sie nicht
-	 * weiter als FollowEngageLeash vom Anfuehrer weg ist - siehe FMassAITargetFragment::bFollowEngagesEnemies.
+	 * Darf eine folgende Einheit gerade Gegner angreifen? Jede folgende Einheit kaempft, solange sie innerhalb der
+	 * Leine um den Anfuehrer bleibt: Folgen mit Angriffsbefehl (Beschwoerungen) FollowEngageLeash, normales Folgen
+	 * PassiveFollowEngageLeash. Mit Hysterese (bFollowLeashBroken): wer die Leine reisst, kaempft erst wieder nahe
+	 * beim Anfuehrer - sonst kippt die Einheit an der Grenze jeden Tick zwischen Kampf und Folgen.
+	 * Gemessen wird zum Anfuehrer, nicht zum Folgeplatz (der dreht sich mit dem Anfuehrer).
 	 */
 	inline bool FollowerMayEngage(FMassEntityManager& EntityManager, const FMassAITargetFragment& TargetFrag, const FVector& CurrentLocation)
 	{
-		if (!TargetFrag.bFollowEngagesEnemies || !EntityManager.IsEntityActive(TargetFrag.FriendlyTargetEntity))
+		if (!EntityManager.IsEntityActive(TargetFrag.FriendlyTargetEntity))
 		{
 			return false;
 		}
@@ -373,7 +379,22 @@ namespace RTSUnitUtils
 		{
 			FriendlyLoc = FriendlyXform->GetTransform().GetLocation();
 		}
-		return FVector::DistSquared2D(CurrentLocation, FriendlyLoc) <= FMath::Square(TargetFrag.FollowEngageLeash);
+		const float Leash = TargetFrag.bFollowEngagesEnemies
+			? TargetFrag.FollowEngageLeash
+			: FMath::Max(TargetFrag.PassiveFollowEngageLeash, TargetFrag.FollowRadius + 600.f);
+		const float DistSq = FVector::DistSquared2D(CurrentLocation, FriendlyLoc);
+		if (TargetFrag.bFollowLeashBroken)
+		{
+			if (DistSq <= FMath::Square(Leash * FollowLeashReturnFraction))
+			{
+				TargetFrag.bFollowLeashBroken = false;
+			}
+		}
+		else if (DistSq > FMath::Square(Leash))
+		{
+			TargetFrag.bFollowLeashBroken = true;
+		}
+		return !TargetFrag.bFollowLeashBroken;
 	}
 
 	inline bool IsWithinFollowThreshold(FMassEntityManager& EntityManager, const FMassEntityHandle Entity, const FMassAITargetFragment& TargetFrag, const FMassAgentCharacteristicsFragment* CharacteristicsFrag, const FVector& CurrentLocation, const FMassMoveTargetFragment& MoveTarget, UWorld* World, float AcceptanceMultiplier)
@@ -383,7 +404,7 @@ namespace RTSUnitUtils
 			return true;
 		}
 
-		// Folgen mit Angriffsbefehl: im Kampf nicht zum Anfuehrer zurueckreissen, solange die Leine reicht.
+		// Im Kampf nicht zum Folgeplatz zurueckreissen, solange die Leine zum Anfuehrer reicht (siehe FollowerMayEngage).
 		if (FollowerMayEngage(EntityManager, TargetFrag, CurrentLocation))
 		{
 			return true;

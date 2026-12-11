@@ -20,6 +20,7 @@
 #include "Mass/Signals/MySignals.h"
 #include "Characters/Unit/UnitBase.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "Core/RTSUnitUtils.h"
 
 
 UGoToBuildStateProcessor::UGoToBuildStateProcessor(): EntityQuery()
@@ -167,6 +168,9 @@ void UGoToBuildStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, 
             const FMassAgentCharacteristicsFragment& CharFrag = CharList[i];
             // Increment state timer
             AIState.StateTimer += ExecutionInterval;
+            // A lost Build signal left SwitchingState set for good: the worker stood on the site and never started
+            // (reported 10.12.2026, "sometimes"). Same watchdog as Pause/Attack/Chase.
+            RTSUnitUtils::TickSwitchingStateWatchdog(AIState, ExecutionInterval);
             
             // Basic validation of data from fragment (more robust checks should be external)
             if ((WorkerStats.BuildingAvailable || !WorkerStats.BuildingAreaAvailable) && !AIState.SwitchingState) // Example basic check
@@ -242,7 +246,30 @@ void UGoToBuildStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, 
             }
 
             MoveTarget.DistanceToGoal = DistanceToTargetCenter - Ankunftsabstand; // Update distance
-            if (DistanceToTargetCenter <= Ankunftsabstand && !AIState.SwitchingState)
+
+            // Close to the site but stuck (other workers and the construction push it off the arrival circle): after
+            // 1.5 s without progress it counts as arrived and joins the build instead of standing next to it.
+            bool bNahUndFest = false;
+            if (DistanceToTargetCenter <= Ankunftsabstand + 400.f)
+            {
+                const FVector Hier = CurrentTransform.GetLocation();
+                if (FVector::Dist2D(Hier, AIState.LastProgressLocation) > 25.f)
+                {
+                    AIState.LastProgressLocation = Hier;
+                    AIState.NoProgressTimer = 0.f;
+                }
+                else
+                {
+                    AIState.NoProgressTimer += ExecutionInterval;
+                }
+                bNahUndFest = AIState.NoProgressTimer >= 1.5f;
+            }
+            else
+            {
+                AIState.NoProgressTimer = 0.f;
+            }
+
+            if ((DistanceToTargetCenter <= Ankunftsabstand || bNahUndFest) && !AIState.SwitchingState)
             {
                 AIState.SwitchingState = true;
                 // Stop movement immediately and mirror to all clients

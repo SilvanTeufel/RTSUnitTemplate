@@ -223,7 +223,10 @@ void ACustomControllerBase::CorrectSetUnitMoveTarget_Implementation(UObject* Wor
 	if (!Unit) { return; }
 		
 	if (!Unit->IsInitialized) { return; }
-		
+
+	// A dropship locked on the ground (LandAndHold) takes off for the order instead of dropping it.
+	ATransportUnit::ReleaseLandedForMoveOrder(Unit);
+
 	if (!Unit->CanMove) { return; }
 		
 	// Do not accept move orders for dead units
@@ -625,6 +628,8 @@ void ACustomControllerBase::ExecuteBatchMove(UObject* WorldContextObject,
 		{
 			continue;
 		}
+		// A dropship locked on the ground (LandAndHold) takes off for the order instead of dropping it.
+		ATransportUnit::ReleaseLandedForMoveOrder(Unit);
 		if (!Unit->CanMove)
 		{
 			continue;
@@ -1915,7 +1920,7 @@ void ACustomControllerBase::LoadUnitsMass_Implementation(const TArray<AUnitBase*
 					float Distance = FVector::Dist2D(UnitToLoadLocation, Start);
 
 					// If the unit is within 250 units, load it instantly.
-					if (Distance <= Transporter->InstantLoadRange)
+					if (Distance <= Transporter->InstantLoadRange && !Transporter->LandsToLoad())
 					{
 						Transporter->LoadUnit(UnitsToLoad[i]);
 					}
@@ -1984,6 +1989,7 @@ void ACustomControllerBase::LoadUnitsMass_Implementation(const TArray<AUnitBase*
 
 			if (Transporter->GetUnitState() != UnitData::Casting)
 				SetUnitState_Replication(Transporter,0);
+			Transporter->BeginLandForLoad(UnitsToLoad);
 
 		}else
 		{
@@ -2478,6 +2484,12 @@ void ACustomControllerBase::ApplyTransportTags(const TArray<AUnitBase*>& Units, 
 
 	if (bAnyUnitTagged && bTargetIsTransporter)
 	{
+		// A flying dropship (LandsToLoad) stops and lands for the units sent into it.
+		if (Transporter->LandsToLoad() && Transporter->GetUnitState() != UnitData::Casting)
+		{
+			SetUnitState_Replication(FollowTarget, 0);
+		}
+		Transporter->BeginLandForLoad(Units);
 		const FMassEntityHandle TransporterHandle = Transporter->MassActorBindingComponent->GetMassEntityHandle();
 		if (EntityManager->IsEntityValid(TransporterHandle))
 		{
@@ -2552,9 +2564,16 @@ bool ACustomControllerBase::GetSelectableHitUnderCursor(FHitResult& OutHit) cons
 		}
 	}
 
-	if (GetUnitFromHitResult(OutHit))
+	// Units with bPreciseHover (buildings) belong to the hover alone: it tests their real triangles. Their simple
+	// collision (often a convex hull far larger than the model) must not catch the click through an empty corner.
+	auto IsHoverOnly = [](const AUnitBase* Unit) { return Unit && Unit->bPreciseHover; };
+
+	if (const AUnitBase* PawnUnit = GetUnitFromHitResult(OutHit))
 	{
-		return true;
+		if (!IsHoverOnly(PawnUnit))
+		{
+			return true;
+		}
 	}
 
 	FVector Start, Richtung;
@@ -2589,10 +2608,13 @@ bool ACustomControllerBase::GetSelectableHitUnderCursor(FHitResult& OutHit) cons
 			{
 				break; // nichts mehr auf diesem Kanal
 			}
-			if (GetUnitFromHitResult(Treffer))
+			if (const AUnitBase* TrefferEinheit = GetUnitFromHitResult(Treffer))
 			{
-				OutHit = Treffer;
-				return true;
+				if (!IsHoverOnly(TrefferEinheit))
+				{
+					OutHit = Treffer;
+					return true;
+				}
 			}
 			AActor* Blocker = Treffer.GetActor();
 			if (!Blocker)
@@ -3228,7 +3250,52 @@ TArray<FVector> ACustomControllerBase::ComputeSlotOffsetsDirectional(const TArra
     }
 
     int32 NumUnits = Units.Num();
+    LastSlotIsAirLayer.Reset();
     if (NumUnits == 0) return TArray<FVector>();
+
+    // Mixed group: two layers (ground grid + air grid), both centred on the target. Each layer is built from its own
+    // units (sorted order kept), the slots are merged back at the units' original indices. Capacities are always
+    // explicit here - the grid fallback in BuildCostMatrix only works for one regular grid.
+    if (bLayerFlyersAboveGround)
+    {
+        TArray<int32> AirIdx, GroundIdx;
+        TArray<AUnitBase*> AirUnits, GroundUnits;
+        for (int32 i = 0; i < NumUnits; ++i)
+        {
+            AUnitBase* U = Units[i];
+            if (U && U->IsFlying) { AirIdx.Add(i); AirUnits.Add(U); }
+            else { GroundIdx.Add(i); GroundUnits.Add(U); }
+        }
+        if (AirIdx.Num() > 0 && GroundIdx.Num() > 0)
+        {
+            TArray<float> GroundCaps, AirCaps;
+            const TArray<FVector> GroundOffsets = ComputeSlotOffsetsDirectional(GroundUnits, Spacing, Forward, &GroundCaps);
+            const TArray<FVector> AirOffsets = ComputeSlotOffsetsDirectional(AirUnits, Spacing, Forward, &AirCaps);
+            if (GroundCaps.Num() != GroundUnits.Num()) GroundCaps = ComputeGridSlotCapacities(GroundUnits);
+            if (AirCaps.Num() != AirUnits.Num()) AirCaps = ComputeGridSlotCapacities(AirUnits);
+
+            TArray<FVector> Merged; Merged.SetNum(NumUnits);
+            TArray<float> MergedCaps; MergedCaps.SetNumZeroed(NumUnits);
+            TArray<bool> IsAir; IsAir.Init(false, NumUnits);
+            for (int32 k = 0; k < GroundIdx.Num(); ++k)
+            {
+                Merged[GroundIdx[k]] = GroundOffsets.IsValidIndex(k) ? GroundOffsets[k] : FVector::ZeroVector;
+                MergedCaps[GroundIdx[k]] = GroundCaps.IsValidIndex(k) ? GroundCaps[k] : 1e6f;
+            }
+            for (int32 k = 0; k < AirIdx.Num(); ++k)
+            {
+                Merged[AirIdx[k]] = AirOffsets.IsValidIndex(k) ? AirOffsets[k] : FVector::ZeroVector;
+                MergedCaps[AirIdx[k]] = AirCaps.IsValidIndex(k) ? AirCaps[k] : 1e6f;
+                IsAir[AirIdx[k]] = true;
+            }
+            if (OutSlotCapacities)
+            {
+                *OutSlotCapacities = MergedCaps;
+            }
+            LastSlotIsAirLayer = IsAir; // after the sub calls (they reset it)
+            return Merged;
+        }
+    }
 
 	float ActualSpacing = (Spacing < 0.f) ? GridSpacing : Spacing;
 
@@ -3386,6 +3453,8 @@ TArray<TArray<float>> ACustomControllerBase::BuildCostMatrix(
     // capacity from the slot's row/column, which is only meaningful because grid slots really do
     // sit on a regular row/column lattice.
     const bool bHaveExplicitCapacities = (SlotCapacities.Num() == N);
+    // Two formation layers (bLayerFlyersAboveGround): a unit only takes a slot of its own layer.
+    const bool bLayered = (LastSlotIsAirLayer.Num() == N);
 
     TArray<TArray<float>> Cost;
     Cost.SetNum(N);
@@ -3422,9 +3491,36 @@ TArray<TArray<float>> ACustomControllerBase::BuildCostMatrix(
             {
                 Cost[i][j] = DistSq;
             }
+            if (bLayered && Units[i] && Units[i]->IsFlying != LastSlotIsAirLayer[j])
+            {
+                Cost[i][j] += 1e12f;
+            }
         }
     }
     return Cost;
+}
+
+TArray<float> ACustomControllerBase::ComputeGridSlotCapacities(const TArray<AUnitBase*>& Units) const
+{
+    const int32 N = Units.Num();
+    TArray<float> Caps;
+    if (N == 0) return Caps;
+    const int32 GridSize = ComputeGridSize(N);
+    const int32 NumRows = FMath::CeilToInt((float)N / (float)GridSize);
+    TArray<float> MaxR_Col; MaxR_Col.Init(0.0f, GridSize);
+    TArray<float> MaxR_Row; MaxR_Row.Init(0.0f, NumRows);
+    for (int32 i = 0; i < N; ++i)
+    {
+        const float R = (Units[i] && Units[i]->GetCapsuleComponent()) ? Units[i]->GetCapsuleComponent()->GetScaledCapsuleRadius() : 50.f;
+        MaxR_Col[i % GridSize] = FMath::Max(MaxR_Col[i % GridSize], R);
+        MaxR_Row[i / GridSize] = FMath::Max(MaxR_Row[i / GridSize], R);
+    }
+    Caps.SetNum(N);
+    for (int32 j = 0; j < N; ++j)
+    {
+        Caps[j] = FMath::Min(MaxR_Col[j % GridSize], MaxR_Row[j / GridSize]);
+    }
+    return Caps;
 }
 
 TArray<int32> ACustomControllerBase::SolveHungarian(const TArray<TArray<float>>& Matrix) const
@@ -4034,7 +4130,8 @@ void ACustomControllerBase::RunUnitsAndSetWaypointsMass(FHitResult Hit)
             // Der Kreis wird ERST NACH der Zielanpassung gezeichnet - siehe unten bei
             // AdjustBatchTargetsForNav. Im Shift-Zweig laeuft die Einheit ueber
             // RightClickRunShift zum unveraenderten Loc, dieser Kreis ist also sofort richtig.
-            if (!U->IsInitialized || !U->CanMove) continue;
+            // A dropship held on the ground (CanMove = false) still takes the order - the server lifts it off.
+            if (!U->IsInitialized || (!U->CanMove && !ATransportUnit::IsHeldOnGround(U))) continue;
             DrawCircleAtLocation(GetWorld(), Loc, FColor::Green);
             if (U->bIsMassUnit)
             {
@@ -4054,7 +4151,8 @@ void ACustomControllerBase::RunUnitsAndSetWaypointsMass(FHitResult Hit)
         }
         else
         {
-            if (!U->IsInitialized || !U->CanMove) continue;
+            // A dropship held on the ground (CanMove = false) still takes the order - the server lifts it off.
+            if (!U->IsInitialized || (!U->CanMove && !ATransportUnit::IsHeldOnGround(U))) continue;
             if (!U->bIsMassUnit)
             {
                 // Nicht-Mass-Einheiten laufen direkt zum Klickpunkt, ihr Kreis stimmt sofort.
@@ -4463,6 +4561,27 @@ void ACustomControllerBase::Server_HandleAbilityUnderCursor_Implementation(const
     {
         Units[0]->CurrentDraggedWorkArea->SetActorTransform(ClientWorkAreaTransform);
     }
+    // A unit dragging a work area has no CurrentSnapshot, and InAbilityIndex is the ability PAGE, not the slot -
+    // so the else branch below read an unrelated ability. Take the ability that spawned the area instead.
+    // Read it BEFORE the drop: DropWorkAreaForUnit clears CurrentDraggedWorkArea.
+    auto WantsKeepSelectionForDraggedArea = [](const AUnitBase* U) -> bool
+    {
+        if (!U || !U->CurrentDraggedWorkArea || !U->DraggedWorkAreaAbilityClass)
+        {
+            return false;
+        }
+        const UGameplayAbilityBase* AbilityCDO = U->DraggedWorkAreaAbilityClass->GetDefaultObject<UGameplayAbilityBase>();
+        return AbilityCDO && AbilityCDO->bKeepSelectionAfterAbility;
+    };
+    TSet<const AUnitBase*> DraggingUnitsKeepSelection;
+    for (const AUnitBase* U : Units)
+    {
+        if (WantsKeepSelectionForDraggedArea(U))
+        {
+            DraggingUnitsKeepSelection.Add(U);
+        }
+    }
+
     // Try to drop any active work area for the first unit using the new parameterized variant
     if (Units[0] && Units[0]->CurrentDraggedWorkArea)
     {
@@ -4510,6 +4629,12 @@ void ACustomControllerBase::Server_HandleAbilityUnderCursor_Implementation(const
 
             FireAbilityMouseHit(U, HitPawn);
             AbilityFired = true;
+        }
+        else if (U && DraggingUnitsKeepSelection.Contains(U))
+        {
+            // Work-area drop of a keep-selection ability: the drop itself is the ability's action.
+            AbilityUnSynced = true;
+            bAnyAbilityWantsToKeepSelection = true;
         }
         else if (U)
         {
@@ -4960,6 +5085,7 @@ void ACustomControllerBase::LeftClickAMoveUEPFMass_Implementation(const TArray<A
 		AUnitBase* Unit = Units[i];
 		if (!Unit) continue;
 		if (!Unit->IsInitialized) continue;
+		ATransportUnit::ReleaseLandedForMoveOrder(Unit); // a dropship held on the ground takes off for the order
 		if (!Unit->CanMove) continue;
 
 		if (Unit->CurrentSnapshot.AbilityClass)

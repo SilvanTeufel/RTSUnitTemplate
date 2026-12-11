@@ -196,7 +196,9 @@ void UGoToResourceExtractionStateProcessor::ExecuteServer(FMassEntityManager& En
                 continue;
             }
 
-            if (WorkerStatsFrag.BuildingAreaAvailable && !AIState.SwitchingState)
+            // Not while the site already holds the finished building: Build/GoToBuild send the worker home then, and
+            // going back to build here made it shuttle between the two (reported 03.12.2026).
+            if (WorkerStatsFrag.BuildingAreaAvailable && !WorkerStatsFrag.BuildingAvailable && !AIState.SwitchingState)
             {
                 AIState.SwitchingState = true;
 

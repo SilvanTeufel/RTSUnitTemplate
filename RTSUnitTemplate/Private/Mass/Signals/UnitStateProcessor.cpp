@@ -672,12 +672,21 @@ void UUnitStateProcessor::SwitchState(FName SignalName, FMassEntityHandle& Entit
                         		}
                         	}
 
-                        	if (!SetTag)EntityManager.Defer().AddTag<FMassStateGoToBuildTag>(Entity);
+                        	if (!SetTag)
+                        	{
+                        		EntityManager.Defer().AddTag<FMassStateGoToBuildTag>(Entity);
+                        		// Job memory for the way back after a fight (ResolvePlaceholderAfterCombat).
+                        		StateFragment->PlaceholderSignal = UnitSignals::GoToBuild;
+                        		UnitBase->UnitStatePlaceholder = UnitData::GoToBuild;
+                        	}
                         	
                         }else if (SignalName == UnitSignals::Build)
                         {
                         	UnitBase->StartBuild();
                         	EntityManager.Defer().AddTag<FMassStateBuildTag>(Entity);
+                        	// Job memory: after a fight walk back to the site first (GoToBuild), see ResolvePlaceholderAfterCombat.
+                        	StateFragment->PlaceholderSignal = UnitSignals::GoToBuild;
+                        	UnitBase->UnitStatePlaceholder = UnitData::GoToBuild;
                         	// Ensure worker is registered with the BuildArea while building
                         	
                         	if (UnitBase && UnitBase->IsWorker)
@@ -1191,7 +1200,9 @@ void UUnitStateProcessor::SynchronizeStatsFromActorToFragment(FMassEntityHandle 
             			
             			WorkerStats->BuildAreaRadius = AreaRadius;
             			WorkerStats->BuildAreaArrivalDistance = ArrivalDistanceMultiplier * StrongUnitActor->MovementAcceptanceRadius; // Nutze konsistente Distanz
-            			WorkerStats->BuildingAvailable = StrongUnitActor->BuildArea->Building ? true : false;
+            			// A finished area (bFinalBuildingSpawned) counts as built: with DestroyAfterBuild, Building stays empty and
+            			// GoToBase sent the other workers back to build until the area died (09.12.2026).
+            			WorkerStats->BuildingAvailable = StrongUnitActor->BuildArea->Building || StrongUnitActor->BuildArea->bFinalBuildingSpawned;
             			WorkerStats->BuildAreaPosition = FindGroundLocationAtPosition(this, TargetXY, {StrongUnitActor, StrongUnitActor->BuildArea});
 						WorkerStats->BuildTime = StrongUnitActor->BuildArea->BuildTime;
             		}
@@ -1886,7 +1897,11 @@ void UUnitStateProcessor::UnitRangedAttack(FName SignalName, TArray<FMassEntityH
 
                         // Fallback: Spawn Projectile manually if no ability activated
                         // A bunker fires the projectiles of its loaded units in turn (bFireLoadedUnitsProjectiles).
-                        StrongAttacker->SpawnProjectileWithEntities(StrongTarget, StrongAttacker, Entity, TargetEntity, StrongAttacker->PickLoadedShooter());
+                        // A flamethrower fires none: its flame does the damage (UFlamethrowerProcessor).
+                        if (!StrongAttacker->Flamethrower.bEnabled)
+                        {
+                            StrongAttacker->SpawnProjectileWithEntities(StrongTarget, StrongAttacker, Entity, TargetEntity, StrongAttacker->PickLoadedShooter());
+                        }
                         
                         // Switch State (assuming UnitSignals::Attack moves to Cooldown or similar)
                         SwitchState(UnitSignals::Attack, Entity, GTEntityManager);
@@ -2899,6 +2914,17 @@ void UUnitStateProcessor::HandleSpawnBuildingRequest(FName SignalName, TArray<FM
 								}
 							}
     					}
+    					// Another worker already finished this building (09.12.2026: several EchoNodes flipped between
+    					// Build and GoToBase for the area's remaining life time): detach, so GoToBase does not send this
+    					// worker back to the still living area.
+    					if (UnitBase && IsValid(UnitBase->BuildArea) && UnitBase->BuildArea->bFinalBuildingSpawned)
+    					{
+    						if (AWorkingUnitBase* AsWorker = Cast<AWorkingUnitBase>(UnitBase))
+    						{
+    							UnitBase->BuildArea->RemoveWorkerFromArray(AsWorker);
+    						}
+    						UnitBase->BuildArea = nullptr;
+    					}
     					// StateFragment->PlaceholderSignal
     					SwitchState(UnitSignals::GoToBase, Entity, EntityManager);
     				}
@@ -3673,6 +3699,12 @@ void UUnitStateProcessor::HandleLoadUnit(FName SignalName, TArray<FMassEntityHan
 				{
 					if (ATransportUnit* Transporter = Cast<ATransportUnit>(TransporterActorFrag->GetMutable()))
 					{
+						// A landing dropship takes nobody on board while it is still in the air - the unit keeps
+						// following and the transport processor signals again once it is down.
+						if (Transporter->WantsToLandForLoad())
+						{
+							continue;
+						}
 						if (FMassActorFragment* UnitActorFrag = EntityManager.GetFragmentDataPtr<FMassActorFragment>(Entity))
 						{
 							if (AUnitBase* UnitToLoad = Cast<AUnitBase>(UnitActorFrag->GetMutable()))
@@ -4157,9 +4189,14 @@ void UUnitStateProcessor::SyncRepairTime(FName SignalName, TArray<FMassEntityHan
 			const float RepairReach = MyRadius + TargetRadius + (Worker ? Worker->RepairDistance : 50.f);
 			const float Dist2D = FVector::Dist2D(UnitBase->GetMassActorLocation(), Target->GetMassActorLocation());
 
-			// If out of range while repairing, go back to GoToRepair to re-approach (with hysteresis)
+			// If out of range while repairing, go back to GoToRepair to re-approach (with hysteresis). Not while the worker
+			// stands on its repair slot - see URepairStateProcessor (slots may lie beyond the plain reach).
 			const float ExitBuffer = 40.f;
-			if (Dist2D > (RepairReach + ExitBuffer))
+			const FMassWorkerStatsFragment* SlotStats = EntityManager.GetFragmentDataPtr<FMassWorkerStatsFragment>(Entity);
+			const FMassAITargetFragment* SlotTarget = EntityManager.GetFragmentDataPtr<FMassAITargetFragment>(Entity);
+			const bool bOnSlot = SlotStats && SlotTarget && SlotStats->RepairSlotTarget == SlotTarget->FriendlyTargetEntity
+				&& FVector::Dist2D(UnitBase->GetMassActorLocation(), SlotStats->RepairSlot) <= 100.f;
+			if (Dist2D > (RepairReach + ExitBuffer) && !bOnSlot)
 			{
 				FMassEntityHandle MutableEntity = Entity;
 				SwitchState(UnitSignals::GoToRepair, MutableEntity, EntityManager);

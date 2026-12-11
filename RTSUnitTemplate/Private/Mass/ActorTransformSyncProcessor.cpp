@@ -304,6 +304,16 @@ void UActorTransformSyncProcessor::HandleGroundAndHeight(const AUnitBase* UnitBa
     {
         return;
     }
+
+    // Air units: ease the height offset from the separation pass (AirAvoidOffsetTarget, updated every 0.1 s)
+    // every frame, so two overlapping flyers drift above / below each other instead of stepping.
+    float AirAvoidZ = 0.f;
+    if (CharFragment.bIsFlying)
+    {
+        const float AirTarget = bIsDead ? 0.f : CharFragment.AirAvoidOffsetTarget;
+        CharFragment.AirAvoidOffset = FMath::FInterpTo(CharFragment.AirAvoidOffset, AirTarget, ActualDeltaTime, 3.f);
+        AirAvoidZ = CharFragment.AirAvoidOffset;
+    }
     /*else
     {
         
@@ -407,7 +417,7 @@ void UActorTransformSyncProcessor::HandleGroundAndHeight(const AUnitBase* UnitBa
         return bHit;
     };
 
-    const bool bBodenGefunden = TraceGround(TraceStart, TraceEnd);
+    bool bBodenGefunden = TraceGround(TraceStart, TraceEnd);
 
     // [BodenPruef] Belegt, DASS die Hoehenanpassung laeuft - siehe RTS.SkmDiag.
     // Der Aufruf dieser Funktion war zeitweise ganz verschwunden (der Diagnoseblock, der ihn mass,
@@ -434,6 +444,27 @@ void UActorTransformSyncProcessor::HandleGroundAndHeight(const AUnitBase* UnitBa
     {
         static int32 BodenDiagZaehler = 0;
     }
+
+    // Flyers (07.12.2026): a WorkArea (build preview, WorldStatic) or another unit under a flyer is not its ground -
+    // at their edges the trace toggled between roof and ground and the flyer bobbed up and down. Buildings stay
+    // ground (flyers rise over them). A rejected hit is handled like "no hit" (keeps LastGroundLocation).
+    if (bBodenGefunden && CharFragment.bIsFlying && !bIsDead)
+    {
+        const AActor* FlyHitActor = Hit.GetActor();
+        if (IsValid(FlyHitActor) && (FlyHitActor->IsA(AWorkArea::StaticClass())
+            || (FlyHitActor->IsA(AUnitBase::StaticClass()) && !FlyHitActor->IsA(ABuildingBase::StaticClass()))))
+        {
+            bBodenGefunden = false;
+        }
+    }
+
+    // Flyers sink slower than they rise: a ground height that flickers (roof edge, uneven terrain) then reads as a
+    // small drift instead of an up/down flip.
+    auto FlyerInterpSpeed = [&](float InterpSpeed, float TargetZ) -> float
+    {
+        const float Speed = InterpSpeed * 100.f;
+        return (!bIsDead && TargetZ < CurrentZ) ? Speed * FlyerDescentSpeedFactor : Speed;
+    };
 
     if (bBodenGefunden)
     {
@@ -582,11 +613,11 @@ void UActorTransformSyncProcessor::HandleGroundAndHeight(const AUnitBase* UnitBa
         }
         else if (IsValid(HitActor) && CharFragment.bIsFlying) // Flying, but a hit occurred (e.g., flying over terrain)
         {
-            const float TargetZ = bIsDead ? Hit.ImpactPoint.Z + HeightOffset : Hit.ImpactPoint.Z + CharFragment.FlyHeight;
+            const float TargetZ = bIsDead ? Hit.ImpactPoint.Z + HeightOffset : Hit.ImpactPoint.Z + CharFragment.FlyHeight + AirAvoidZ;
             const float InterpSpeed = bIsDead ? VerticalDeadInterpSpeed : VerticalInterpSpeed;
 
             
-            InOutFinalLocation.Z = FMath::FInterpConstantTo(CurrentZ, TargetZ, ActualDeltaTime, InterpSpeed * 100.f);
+            InOutFinalLocation.Z = FMath::FInterpConstantTo(CurrentZ, TargetZ, ActualDeltaTime, FlyerInterpSpeed(InterpSpeed, TargetZ));
             CharFragment.LastGroundLocation = Hit.ImpactPoint.Z;
 
             // For flying units, maintain flat pitch/roll unless specific flight controls dictate otherwise
@@ -614,10 +645,10 @@ void UActorTransformSyncProcessor::HandleGroundAndHeight(const AUnitBase* UnitBa
     {
         if (CharFragment.bIsFlying)
         {
-            const float TargetZ = bIsDead ? CharFragment.LastGroundLocation + HeightOffset : CharFragment.LastGroundLocation + CharFragment.FlyHeight;
+            const float TargetZ = bIsDead ? CharFragment.LastGroundLocation + HeightOffset : CharFragment.LastGroundLocation + CharFragment.FlyHeight + AirAvoidZ;
             const float InterpSpeed = bIsDead ? VerticalDeadInterpSpeed : VerticalInterpSpeed;
 
-            InOutFinalLocation.Z = FMath::FInterpConstantTo(CurrentZ, TargetZ, ActualDeltaTime, InterpSpeed * 100.f);
+            InOutFinalLocation.Z = FMath::FInterpConstantTo(CurrentZ, TargetZ, ActualDeltaTime, FlyerInterpSpeed(InterpSpeed, TargetZ));
 
             // Revert pitch and roll to zero (level) and handle death rotation
             FRotator CurrentRotation = MassTransform.GetRotation().Rotator();
@@ -688,6 +719,13 @@ void UActorTransformSyncProcessor::RotateTowardsMovement(AUnitBase* UnitBase, co
             
             TargetYaw = DesiredQuat.Rotator().Yaw;
         }
+    }
+
+    // Deadzone like RotateTowardsTarget: small sideways nudges of the velocity (avoidance, separation) must not swing
+    // the hull - every one of them turned the tank a little and the turn fed back into the next push (05.12.2026).
+    if (Char.RotatesToMovement && FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentRot.Yaw, TargetYaw)) < 3.f)
+    {
+        TargetYaw = CurrentRot.Yaw;
     }
 
     if (Char.RotatesToMovement)
@@ -1257,6 +1295,11 @@ void UActorTransformSyncProcessor::ExecuteClient(FMassEntityManager& EntityManag
 
             const bool bRotatesToMovementWhileAttacking = StatsList[i].bCanMoveWhileAttacking && StatsList[i].bRotatesToMovementIfMoveWhileAttacking;
             const bool bIsMoving = !VelocityList[i].Value.IsNearlyZero(50.f);
+            // Idle units walking back to their idle spot after a chase (09.12.2026, user): the Idle state excluded the
+            // movement facing, so they walked back still looking at the (dead) enemy. A real walk - clear speed and
+            // not at the spot yet - turns them along the movement; separation nudges stay below the speed.
+            const bool bIdleWalkingBack = bIsIdle && !VelocityList[i].Value.IsNearlyZero(120.f)
+                && !FinalLocation.Equals(StateList[i].StoredLocation, UnitBase->MovementAcceptanceRadius * 2.f);
 
             const bool bIsYawFollowing = bChunk_MassUnitYawFollowTag;
             
@@ -1299,7 +1342,7 @@ void UActorTransformSyncProcessor::ExecuteClient(FMassEntityManager& EntityManag
             // dazwischen drehte dieser Zweig hierher auf die Laufrichtung.
             // Die erste Haelfte der Bedingung schliesst Casting schon aus; der zweiten
             // (bRotatesToMovementWhileAttacking) fehlte dieselbe Ausnahme.
-            else if ((!bShouldRotateToTarget && UnitBase->GetUnitState() != UnitData::Casting && !bIsIdle) || (bRotatesToMovementWhileAttacking && bIsMoving && UnitBase->GetUnitState() != UnitData::Casting))
+            else if ((!bShouldRotateToTarget && UnitBase->GetUnitState() != UnitData::Casting && (!bIsIdle || bIdleWalkingBack)) || (bRotatesToMovementWhileAttacking && bIsMoving && UnitBase->GetUnitState() != UnitData::Casting))
             {
                 RotateTowardsMovement(UnitBase, VelocityList[i].Value, StatsList[i], CharList[i], StateList[i], FinalLocation, ActualDeltaTime, MassTransform);
             }
@@ -1668,6 +1711,11 @@ void UActorTransformSyncProcessor::ExecuteServer(FMassEntityManager& EntityManag
 
             const bool bRotatesToMovementWhileAttacking = StatsList[i].bCanMoveWhileAttacking && StatsList[i].bRotatesToMovementIfMoveWhileAttacking;
             const bool bIsMoving = !VelocityList[i].Value.IsNearlyZero(50.f);
+            // Idle units walking back to their idle spot after a chase (09.12.2026, user): the Idle state excluded the
+            // movement facing, so they walked back still looking at the (dead) enemy. A real walk - clear speed and
+            // not at the spot yet - turns them along the movement; separation nudges stay below the speed.
+            const bool bIdleWalkingBack = bIsIdle && !VelocityList[i].Value.IsNearlyZero(120.f)
+                && !FinalLocation.Equals(StateList[i].StoredLocation, UnitBase->MovementAcceptanceRadius * 2.f);
 
             const bool bIsYawFollowing = bChunk_MassUnitYawFollowTag;
             
@@ -1711,7 +1759,7 @@ void UActorTransformSyncProcessor::ExecuteServer(FMassEntityManager& EntityManag
             // dazwischen drehte dieser Zweig hierher auf die Laufrichtung.
             // Die erste Haelfte der Bedingung schliesst Casting schon aus; der zweiten
             // (bRotatesToMovementWhileAttacking) fehlte dieselbe Ausnahme.
-            else if ((!bShouldRotateToTarget && UnitBase->GetUnitState() != UnitData::Casting && !bIsIdle) || (bRotatesToMovementWhileAttacking && bIsMoving && UnitBase->GetUnitState() != UnitData::Casting))
+            else if ((!bShouldRotateToTarget && UnitBase->GetUnitState() != UnitData::Casting && (!bIsIdle || bIdleWalkingBack)) || (bRotatesToMovementWhileAttacking && bIsMoving && UnitBase->GetUnitState() != UnitData::Casting))
             {
                 RotateTowardsMovement(UnitBase, VelocityList[i].Value, StatsList[i], CharList[i], StateList[i], CurrentActorLocation, ActualDeltaTime, MassTransform);
             }

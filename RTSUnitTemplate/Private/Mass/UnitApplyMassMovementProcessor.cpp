@@ -15,7 +15,7 @@
 
 // Patt-Aufloesung an Hindernissen - die Begruendung steht am Feld bTangentialAvoidance
 // im Header, damit sie dort steht, wo der Schalter sichtbar ist.
-FVector UUnitApplyMassMovementProcessor::RedirectedAvoidanceForce(const FVector& Ausweichkraft, const FVector& Sollgeschwindigkeit) const
+FVector UUnitApplyMassMovementProcessor::RedirectedAvoidanceForce(const FVector& Ausweichkraft, const FVector& Sollgeschwindigkeit, const FVector& Istgeschwindigkeit) const
 {
 	if (!bTangentialAvoidance) return Ausweichkraft;
 	if (Ausweichkraft.IsNearlyZero() || Sollgeschwindigkeit.IsNearlyZero()) return Ausweichkraft;
@@ -33,8 +33,16 @@ FVector UUnitApplyMassMovementProcessor::RedirectedAvoidanceForce(const FVector&
 		SeitlicherTeil = FVector(-Laufrichtung.Y, Laufrichtung.X, 0.f);
 	}
 
-	// Die Gesamtstaerke bleibt erhalten, sie wandert nur in die seitliche Richtung.
-	const FVector Umlenkung = SeitlicherTeil.GetSafeNormal() * Ausweichkraft.Size2D();
+	// Die Gesamtstaerke bleibt erhalten, sie wandert nur in die seitliche Richtung - aber nur, wenn die Einheit
+	// wirklich festsitzt. Faehrt sie noch zuegig (Panzer durch die Luecke zwischen zwei anderen), heben sich die
+	// Kraefte beider Nachbarn seitlich fast auf; den winzigen Rest auf volle Staerke aufzublasen hiess: volle Kraft
+	// nach links, beim Ueberqueren der Mitte volle Kraft nach rechts - die Panzer wackelten (05.12.2026). Dann bleibt
+	// es beim natuerlichen seitlichen Anteil; erst beim Abbremsen unter ~25 % des Solltempos greift die Umlenkung.
+	const float SollTempo = Sollgeschwindigkeit.Size2D();
+	const float Vorankommen = SollTempo > KINDA_SMALL_NUMBER ? FVector::DotProduct(Istgeschwindigkeit, Laufrichtung) / SollTempo : 0.f;
+	const float Festsitzen = 1.f - FMath::SmoothStep(0.25f, 0.6f, Vorankommen);
+	const FVector Umgelenkt = SeitlicherTeil.GetSafeNormal() * Ausweichkraft.Size2D();
+	const FVector Umlenkung = FMath::Lerp(SeitlicherTeil, Umgelenkt, Festsitzen);
 	return FrontalTeil * FMath::Clamp(AvoidanceBrakeFactor, 0.f, 1.f) + Umlenkung;
 }
 #include "Mass/UnitNavigationFragments.h"
@@ -317,7 +325,7 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
 
             FVector AccelInput = (DesiredHorizontalVelocity - CurrentHorizontalVelocity);
             AccelInput = AccelInput.GetClampedToMaxSize(Acceleration);
-            const FVector EffectiveAvoidanceForce = RedirectedAvoidanceForce(HorizontalAvoidanceForce, DesiredHorizontalVelocity);
+            const FVector EffectiveAvoidanceForce = RedirectedAvoidanceForce(HorizontalAvoidanceForce, DesiredHorizontalVelocity, CurrentHorizontalVelocity);
             FVector HorizontalVelocityDelta = (AccelInput + EffectiveAvoidanceForce) * DeltaTime * 4.f;
 
             FVector NewHorizontalVelocity = CurrentHorizontalVelocity + HorizontalVelocityDelta;
@@ -654,7 +662,7 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
 
             FVector AccelInput = (DesiredHorizontalVelocity - CurrentHorizontalVelocity);
             AccelInput = AccelInput.GetClampedToMaxSize(Acceleration);
-            const FVector EffectiveAvoidanceForce = RedirectedAvoidanceForce(HorizontalAvoidanceForce, DesiredHorizontalVelocity);
+            const FVector EffectiveAvoidanceForce = RedirectedAvoidanceForce(HorizontalAvoidanceForce, DesiredHorizontalVelocity, CurrentHorizontalVelocity);
             FVector HorizontalVelocityDelta = (AccelInput + EffectiveAvoidanceForce) * DeltaTime * 4.f;
 
             FVector NewHorizontalVelocity = CurrentHorizontalVelocity + HorizontalVelocityDelta;

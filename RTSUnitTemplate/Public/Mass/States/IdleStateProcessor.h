@@ -82,6 +82,10 @@ private:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "AI")
 	float IdleReturnHysteresis = 2.5f;
+
+	/** Same for followers (server): smaller, so they walk back to their follow slot after a fight. */
+	UPROPERTY(EditDefaultsOnly, Category = "AI")
+	float FollowReturnHysteresis = 1.5f;
 	// --- Konfigurationswerte ---
 	// Besser: Diese Werte aus einem Shared Fragment lesen (z.B. FMassAIConfigSharedFragment)
 	UPROPERTY(EditDefaultsOnly, Category = "AI")
