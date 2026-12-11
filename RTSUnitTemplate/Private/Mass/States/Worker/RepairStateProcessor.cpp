@@ -27,6 +27,7 @@ void URepairStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager
     EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FMassWorkerStatsFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite);
+    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
@@ -107,10 +108,17 @@ void URepairStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
     
     FTransform& CurrentTransform = TransformList[EntityIdx].GetMutableTransform();
     const FMassAgentCharacteristicsFragment& CharFrag = CharList[EntityIdx];
+
+    // A repairing worker stands still: no leftover run speed or push may carry it along the building.
+    FVector& Velocity = Context.GetMutableFragmentView<FMassVelocityFragment>()[EntityIdx].Value;
+    Velocity.X = 0.f;
+    Velocity.Y = 0.f;
     const auto WorkerStatsList = Context.GetFragmentView<FMassWorkerStatsFragment>();
     const FMassWorkerStatsFragment& WorkerStats = WorkerStatsList[EntityIdx];
 
-    if (WorkerStats.BuildingAreaAvailable && !StateFrag.SwitchingState)
+    // Not while the site already holds the finished building: Build/GoToBuild send the worker home then, and
+    // going back to build here made it shuttle between the two (reported 03.12.2026).
+    if (WorkerStats.BuildingAreaAvailable && !WorkerStats.BuildingAvailable && !StateFrag.SwitchingState)
     {
         StateFrag.SwitchingState = true;
         if (SignalSubsystem)
@@ -185,7 +193,12 @@ void URepairStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
         const float ExitBuffer = 40.f;
         const float Dist2D = FVector::Dist2D(CurrentTransform.GetLocation(), FriendlyLoc);
 
-        if (Dist2D > (EffectiveReach + ExitBuffer) && !StateFrag.SwitchingState)
+        // A worker on its repair slot stays: the slot may lie beyond the plain reach where the navmesh closer to the
+        // building is obstacle area (GoToRepairStateProcessor, RepairSlotMaxExtraReach).
+        const bool bOnSlot = WorkerStats.RepairSlotTarget == TargetEntity
+            && FVector::Dist2D(CurrentTransform.GetLocation(), WorkerStats.RepairSlot) <= 100.f;
+
+        if (Dist2D > (EffectiveReach + ExitBuffer) && !bOnSlot && !StateFrag.SwitchingState)
         {
             StateFrag.SwitchingState = true;
             if (SignalSubsystem)
