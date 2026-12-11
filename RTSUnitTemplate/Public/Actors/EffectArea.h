@@ -183,6 +183,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Mass")
 	class UNiagaraSystem* SpawnVFX;
 
+	/** Scale of SpawnVFX. Only scales emitters in local space (a world-space emitter ignores the component scale). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Mass")
+	FVector SpawnVFXScale = FVector(1.f);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Mass")
 	class USoundBase* SpawnSound;
 

@@ -18,10 +18,34 @@
 #include "PerformanceUnit.generated.h"
 
 class UNiagaraComponent;
+class UNiagaraSystem;
 class UAudioComponent;
+class UMaterialInterface;
 struct FTimerHandle;
 class UUnitBaseHealthBar;
 class UUnitTimerWidget;
+
+/** One entry of APerformanceUnit::LayeredDeadVFX: an explosion and its size relative to ScaleDeadVFX. */
+USTRUCT(BlueprintType)
+struct FLayeredDeathVFX
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	TObjectPtr<UNiagaraSystem> System = nullptr;
+
+	/** Multiplies ScaleDeadVFX - evens out the native sizes of different effects so each fits the unit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	float Scale = 1.f;
+
+	/**
+	 * For systems that simulate in world space and therefore ignore the component scale (e.g. the PyroVFX explosions):
+	 * the size is also applied to their user parameters scale / Scale / Velocity. Leave off for systems whose size
+	 * already follows the component scale (it would shrink them twice).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	bool bScaleUserParameters = false;
+};
 
 USTRUCT(BlueprintType)
 struct FActiveNiagaraEffect
@@ -54,19 +78,78 @@ public:
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float MeeleImpactVFXDelay = 0.f;
 	
-	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	/** LEGACY - use Death VFX (LayeredDeadVFX). Only played while Death VFX is empty, then together with DeadVFXArray as
+	 *  one pool, at scale 1. */
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "RTSUnitTemplate|Legacy")
 	UNiagaraSystem* DeadVFX;
 
-	/** Optional pool of additional death VFX. When non-empty, ONE entry is picked at random per
-	 *  death; the single DeadVFX above is added to that pool (so it still fires and no existing
-	 *  assignment needs redoing). All entries share ScaleDeadVFX / DelayDeadVFX / DeadSound below.
-	 *  Purely cosmetic, so each machine picks its own (host and clients may show different ones).
-	 *  Leave empty to keep the classic single-DeadVFX behaviour. */
-	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	/** LEGACY - use Death VFX (LayeredDeadVFX). Only played while Death VFX is empty. */
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "RTSUnitTemplate|Legacy")
 	TArray<UNiagaraSystem*> DeadVFXArray;
 
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	FVector ScaleDeadVFX = FVector(1.f, 1.f,1.f);
+
+	/**
+	 * The death explosion: ONE entry is picked at random per death and played at ScaleDeadVFX x Entry.Scale after
+	 * DelayDeadVFX, at the place the unit died (also when the unit is gone by then). DeadSound plays separately.
+	 * Capped by UDeathVFXBudgetSubsystem (rts.DeathVFX.LayerBudget per rts.DeathVFX.LayerWindow) so mass deaths do not
+	 * flood the screen. Empty = the legacy DeadVFX / DeadVFXArray are used. Cosmetic and local per machine (each picks
+	 * its own); not replicated - it is class data.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (DisplayName = "Death VFX"))
+	TArray<FLayeredDeathVFX> LayeredDeadVFX;
+
+	/**
+	 * Ground shock wave on death, drawn by a material instead of a particle system: a big deferred decal at the unit
+	 * whose material draws a ring running outwards from Center and fading out (parameters Center, StartTime,
+	 * Duration, MaxRadius - see M_DeathShockwave_AH). Empty = none. Cosmetic and local; only where the local player can
+	 * see the death (fog of war), at most rts.DeathShockwave.Max at once.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave")
+	TObjectPtr<UMaterialInterface> DeathShockwaveMaterial = nullptr;
+
+	/** Radius (uu) the ring runs out to. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave", meta = (ClampMin = "100.0"))
+	float DeathShockwaveRadius = 6000.f;
+
+	/** Seconds until the ring has run out. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave", meta = (ClampMin = "0.1"))
+	float DeathShockwaveDuration = 2.2f;
+
+	/**
+	 * Seconds after death at which the shock wave starts. < 0 = the moment the unit disappears (HideActorTime of its
+	 * Mass binding; DelayDeadVFX if it has none), so the wave rolls out of the spot the building just vanished from.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave")
+	float DeathShockwaveDelay = -1.f;
+
+	/**
+	 * The core of the blast that belongs to the shock wave (e.g. NS_DeathBlast_AH: flash, fire ball, sparks, debris -
+	 * without a wave of its own, the material wave is that). Starts DeathBlastLeadTime before the shock wave, so the
+	 * wave rolls out of it as it ends, and is drawn on top of the other death effects. Empty = none.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave")
+	TObjectPtr<UNiagaraSystem> DeathBlastVFX = nullptr;
+
+	/**
+	 * Size of DeathBlastVFX = DeathBlastScale x (largest axis of ScaleDeadVFX) ^ DeathBlastSizeExponent, uniform.
+	 * An exponent above 1 lets the blast grow faster than the unit, so large buildings get a far bigger blast than tanks.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave", meta = (ClampMin = "0.0"))
+	float DeathBlastScale = 1.f;
+
+	/** See DeathBlastScale. 1 = the blast grows like ScaleDeadVFX. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave", meta = (ClampMin = "0.0", ClampMax = "4.0"))
+	float DeathBlastSizeExponent = 1.6f;
+
+	/** Seconds the blast starts before the shock wave (never before the death itself). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave", meta = (ClampMin = "0.0"))
+	float DeathBlastLeadTime = 0.6f;
+
+	/** Projection depth of the decal (uu, up and down from the unit) - enough for slopes and plateaus. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|DeathShockwave", meta = (ClampMin = "10.0"))
+	float DeathShockwaveDepth = 2500.f;
 	
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	FVector ScaleImpactVFX = FVector(1.f, 1.f,1.f);
@@ -92,6 +175,14 @@ public:
 
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float DelayDeadVFX = 0.f;
+
+	/**
+	 * Death effects (DeadVFX pool and LayeredDeadVFX) are deactivated this many seconds after they spawn: no new
+	 * particles, the ones alive finish. A looping system in a death pool otherwise keeps exploding forever - the
+	 * spawned component is not attached to the unit, so the unit's own destruction does not end it. 0 = no cap.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.0"))
+	float DeathVFXMaxDuration = 6.f;
 
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float DelayDeadSound = 0.f;
@@ -304,7 +395,14 @@ public:
 
 		void StopNiagaraComponent(class UNiagaraComponent* NC, float FadeTime);
 		void StopAudioComponent(class UAudioComponent* AC, bool bFade, float FadeTime);
-	
+
+protected:
+	/** FireEffects body. VFXMaxDuration > 0 deactivates the spawned system after that many seconds (see DeathVFXMaxDuration). */
+	void FireEffectsInternal(UNiagaraSystem* ImpactVFX, USoundBase* ImpactSound, FVector ScaleVFX, float ScaleSound, float EffectDelay, float SoundDelay, int32 ID, float VFXMaxDuration);
+
+	/** Deactivates NiagaraComp after Seconds on a world timer bound to the component, so it outlives this unit. */
+	static void CapNiagaraDuration(class UNiagaraComponent* NiagaraComp, float Seconds);
+
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	TSubclassOf<AProjectile> ProjectileBaseClass;

@@ -595,6 +595,27 @@ void APerformanceUnit::PlayFogAwareSound(USoundBase* Sound, FVector Location, fl
 
 void APerformanceUnit::FireEffects_Implementation(UNiagaraSystem* ImpactVFX, USoundBase* ImpactSound, FVector ScaleVFX, float ScaleSound, float EffectDelay, float SoundDelay, int32 ID)
 {
+    FireEffectsInternal(ImpactVFX, ImpactSound, ScaleVFX, ScaleSound, EffectDelay, SoundDelay, ID, 0.f);
+}
+
+void APerformanceUnit::CapNiagaraDuration(UNiagaraComponent* NiagaraComp, float Seconds)
+{
+    UWorld* World = NiagaraComp ? NiagaraComp->GetWorld() : nullptr;
+    if (!World || Seconds <= 0.f)
+    {
+        return;
+    }
+    // Deactivate, not DeactivateImmediate: the system stops spawning and the particles alive finish, then the
+    // auto-destroy component removes itself. Bound to the component, so a destroyed component just drops the timer.
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(NiagaraComp, [NiagaraComp]()
+    {
+        NiagaraComp->Deactivate();
+    }), Seconds, false);
+}
+
+void APerformanceUnit::FireEffectsInternal(UNiagaraSystem* ImpactVFX, USoundBase* ImpactSound, FVector ScaleVFX, float ScaleSound, float EffectDelay, float SoundDelay, int32 ID, float VFXMaxDuration)
+{
     if (CanLocalPlayerPerceiveEffect(GetMassActorLocation()))
     {
         UWorld* World = GetWorld();
@@ -614,7 +635,7 @@ void APerformanceUnit::FireEffects_Implementation(UNiagaraSystem* ImpactVFX, USo
                 FTimerHandle VisualEffectTimerHandle;
                 World->GetTimerManager().SetTimer(
                     VisualEffectTimerHandle,
-                    FTimerDelegate::CreateLambda([WeakThis, ImpactVFX, ScaleVFX, ID]()
+                    FTimerDelegate::CreateLambda([WeakThis, ImpactVFX, ScaleVFX, ID, VFXMaxDuration]()
                     {
                         if (APerformanceUnit* Unit = WeakThis.Get())
                         {
@@ -624,6 +645,7 @@ void APerformanceUnit::FireEffects_Implementation(UNiagaraSystem* ImpactVFX, USo
                             {
                                 ALevelVFXSettingsActor::ApplyToNiagaraComponent(NiagaraComp);
                                 Unit->ActiveNiagara.Add(FActiveNiagaraEffect(NiagaraComp, ID));
+                                CapNiagaraDuration(NiagaraComp, VFXMaxDuration);
                             }
                         }
                     }),
@@ -638,6 +660,7 @@ void APerformanceUnit::FireEffects_Implementation(UNiagaraSystem* ImpactVFX, USo
                 {
                     ALevelVFXSettingsActor::ApplyToNiagaraComponent(NiagaraComp);
                     ActiveNiagara.Add(FActiveNiagaraEffect(NiagaraComp, ID));
+                    CapNiagaraDuration(NiagaraComp, VFXMaxDuration);
                 }
             }
         }
