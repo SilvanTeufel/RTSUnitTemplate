@@ -3,6 +3,8 @@
 
 #include "Widgets/SelectorButton.h"
 #include "Controller/PlayerController/ControllerBase.h"
+#include "Controller/PlayerController/CustomControllerBase.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Widgets/UnitWidgetSelector.h"
 #include "GameFramework/PlayerController.h"
 
@@ -54,6 +56,15 @@ void USelectorButton::SetUnitSelectorId(int newID)
 	
 	if(SelectUnit)
 	{
+		// Ctrl + click on a unit button: all units of that type, like Ctrl + click / double click in the viewport
+		// (same blueprint, on screen). Slate modifier state - the controller's own Ctrl flag is input-mode dependent.
+		ACustomControllerBase* CustomController = Cast<ACustomControllerBase>(ControllerBase);
+		const bool bCtrl = FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsControlDown();
+		if (bCtrl && CustomController && ControllerBase->SelectedUnits.IsValidIndex(newID) && ControllerBase->SelectedUnits[newID])
+		{
+			CustomController->SelectVisibleUnitsWithTag(FGameplayTag(), ControllerBase->SelectedUnits[newID]);
+			return;
+		}
 		ControllerBase->SelectUnit(newID);
 	}
 	

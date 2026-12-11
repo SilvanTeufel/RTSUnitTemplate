@@ -1,6 +1,7 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Camera/CameraBase.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Blueprint/AIBlueprintHelperLibrary.h"
 #include "Controller/Input/EnhancedInputComponentBase.h"
 #include "Controller/Input/GameplayTags.h"
@@ -801,9 +802,40 @@ void ACameraBase::JumpCamera(FHitResult Hit)
 	SetActorLocation(NewPawnLocation);
 }
 
+namespace
+{
+	float GUserPanSpeed[2] = { -1.f, -1.f };	// keys, edge; < 0 = not read yet
+	const TCHAR* UserPanSpeedKey(bool bEdge) { return bEdge ? TEXT("CameraEdgeSpeed") : TEXT("CameraKeySpeed"); }
+}
+
+float ACameraBase::GetUserPanSpeed(bool bEdge)
+{
+	float& Value = GUserPanSpeed[bEdge ? 1 : 0];
+	if (Value < 0.f)
+	{
+		Value = 1.f;
+		if (GConfig)
+		{
+			GConfig->GetFloat(TEXT("RTSUnitTemplate"), UserPanSpeedKey(bEdge), Value, GGameUserSettingsIni);
+		}
+		Value = FMath::Clamp(Value, 0.25f, 3.f);
+	}
+	return Value;
+}
+
+void ACameraBase::SetUserPanSpeed(bool bEdge, float Value)
+{
+	GUserPanSpeed[bEdge ? 1 : 0] = FMath::Clamp(Value, 0.25f, 3.f);
+	if (GConfig)
+	{
+		GConfig->SetFloat(TEXT("RTSUnitTemplate"), UserPanSpeedKey(bEdge), GUserPanSpeed[bEdge ? 1 : 0], GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+}
+
 void ACameraBase::MoveInDirection(FVector Direction, float DeltaTime)
 {
-	MoveInDirectionScaled(Direction, DeltaTime, 1.f);
+	MoveInDirectionScaled(Direction, DeltaTime, GetUserPanSpeed(false));
 }
 
 void ACameraBase::MoveInDirectionScaled(FVector Direction, float DeltaTime, float SpeedScale)
@@ -847,7 +879,9 @@ void ACameraBase::MoveInDirectionScaled(FVector Direction, float DeltaTime, floa
 
 	// Ramp towards the desired velocity (units/s^2): AccelerationRate while a key is held,
 	// DecelerationRate once the input is released and the camera coasts to a stop.
-	const float RampRate = bHasInput ? AccelerationRate : DecelerationRate;
+	// The ramp scales with the speed: a faster setting reaches its speed in the same short time (09.12.2026: the keys
+	// started too sluggishly).
+	const float RampRate = (bHasInput ? AccelerationRate : DecelerationRate) * FMath::Max(SpeedScale, 0.25f);
 	PanVelocity = FMath::VInterpConstantTo(PanVelocity, DesiredVelocity, DeltaTime, RampRate);
 	CurrentCamSpeed.X = PanVelocity.X;
 	CurrentCamSpeed.Y = PanVelocity.Y;

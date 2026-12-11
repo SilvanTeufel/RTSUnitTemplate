@@ -1,8 +1,9 @@
-// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/Input/RTSKeyBindings.h"
 #include "Controller/PlayerController/ControllerBase.h"
 #include "Engine/LocalPlayer.h"
+#include "InputCoreTypes.h"
 
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -20,6 +21,17 @@
 namespace RTSKeyBindingsLocal
 {
 	using A = ERTSKeyAction;
+
+	/**
+	 * The key left of 1 on a German keyboard ("^"). It is a dead key there, so Unreal registers it
+	 * at runtime under the name "^" - it is not EKeys::Caret. Other layouts deliver that physical
+	 * key as Tilde (US) or Caret; FindAction treats both as aliases.
+	 */
+	FKey CircumflexKey()
+	{
+		FInputKeyManager::Get(); // registers the layout-dependent keys before the first lookup
+		return FKey(TEXT("^"));
+	}
 
 	void AddShared(TArray<FRTSKeyActionBinding>& Out)
 	{
@@ -56,6 +68,7 @@ namespace RTSKeyBindingsLocal
 		Add(A::ShowHealthbars, EKeys::V);
 		Add(A::ToggleOverview, EKeys::Tab);
 		Add(A::OpenMenu, EKeys::M);
+		Add(A::SelectAllCombat, CircumflexKey());
 	}
 
 	TArray<FRTSKeyActionBinding> BuildModern()
@@ -173,6 +186,34 @@ void URTSKeyBindingSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		UserBindings = GetPresetBindings(ERTSKeyLayoutPreset::Modern);
 	}
+	// A layout saved before an action existed gets that action's default key - unless the player put
+	// something else on that key in the meantime.
+	if (UserBindings.Num() > 0)
+	{
+		// SelectAllCombat shipped on F7 first (25.11.2026) and moved to ^ - keep a key the player chose.
+		const FRTSKeyChord OldArmyChord(EKeys::F7, false, false);
+		const FRTSKeyChord NewArmyChord(RTSKeyBindingsLocal::CircumflexKey(), false, false);
+		const bool bCircumflexTaken = UserBindings.ContainsByPredicate([&NewArmyChord](const FRTSKeyActionBinding& B) { return B.Chord == NewArmyChord; });
+		for (FRTSKeyActionBinding& B : UserBindings)
+		{
+			if (B.Action == ERTSKeyAction::SelectAllCombat && B.Chord == OldArmyChord && !bCircumflexTaken)
+			{
+				B.Chord = NewArmyChord;
+			}
+		}
+		for (const FRTSKeyActionBinding& Default : GetPresetBindings(ERTSKeyLayoutPreset::Modern))
+		{
+			const bool bActionKnown = UserBindings.ContainsByPredicate([&Default](const FRTSKeyActionBinding& B) { return B.Action == Default.Action; });
+			const bool bKeyTaken = UserBindings.ContainsByPredicate([&Default](const FRTSKeyActionBinding& B)
+			{
+				return B.Chord.Key == Default.Chord.Key && B.Chord.bCtrl == Default.Chord.bCtrl && B.Chord.bAlt == Default.Chord.bAlt;
+			});
+			if (!bActionKnown && !bKeyTaken)
+			{
+				UserBindings.Add(Default);
+			}
+		}
+	}
 	UE_LOG(LogTemp, Log, TEXT("[Tastatur] Layout %s, gewaehlt=%d, eigene Belegungen=%d."),
 		*GetPresetDisplayName(ActivePreset).ToString(), bLayoutChosen ? 1 : 0, UserBindings.Num());
 }
@@ -233,6 +274,11 @@ ERTSKeyAction URTSKeyBindingSubsystem::FindAction(const FRTSKeyChord& Chord) con
 		{
 			return B.Action;
 		}
+	}
+	// The key left of 1 has a different name per keyboard layout (see CircumflexKey).
+	if (Chord.Key == EKeys::Tilde || Chord.Key == EKeys::Caret)
+	{
+		return FindAction(FRTSKeyChord(RTSKeyBindingsLocal::CircumflexKey(), Chord.bCtrl, Chord.bAlt));
 	}
 	return ERTSKeyAction::None;
 }
@@ -426,6 +472,7 @@ FText URTSKeyBindingSubsystem::GetActionDisplayName(ERTSKeyAction Action)
 	case ERTSKeyAction::ShowHealthbars: return LOCTEXT("ShowHealthbars", "Show friendly health bars");
 	case ERTSKeyAction::ToggleOverview: return LOCTEXT("ToggleOverview", "Next overview screen");
 	case ERTSKeyAction::OpenMenu: return LOCTEXT("OpenMenu", "Open the menu");
+	case ERTSKeyAction::SelectAllCombat: return LOCTEXT("SelectAllCombat", "Select all combat units");
 	case ERTSKeyAction::SelectGroupQ: return LOCTEXT("SelectGroupQ", "Select group Q");
 	case ERTSKeyAction::SelectGroupW: return LOCTEXT("SelectGroupW", "Select group W");
 	case ERTSKeyAction::SelectGroupE: return LOCTEXT("SelectGroupE", "Select group E");
@@ -477,6 +524,7 @@ FText URTSKeyBindingSubsystem::GetActionShortName(ERTSKeyAction Action)
 	case ERTSKeyAction::ShowHealthbars: return LOCTEXT("ShortHp", "HP");
 	case ERTSKeyAction::ToggleOverview: return LOCTEXT("ShortTab", "VIEW");
 	case ERTSKeyAction::OpenMenu: return LOCTEXT("ShortMenu", "MENU");
+	case ERTSKeyAction::SelectAllCombat: return LOCTEXT("ShortArmy", "ARMY");
 	case ERTSKeyAction::SelectGroupQ: return LOCTEXT("ShortGQ", "GRP Q");
 	case ERTSKeyAction::SelectGroupW: return LOCTEXT("ShortGW", "GRP W");
 	case ERTSKeyAction::SelectGroupE: return LOCTEXT("ShortGE", "GRP E");

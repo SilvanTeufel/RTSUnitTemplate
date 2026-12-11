@@ -261,6 +261,8 @@ protected:
 	UFUNCTION() void OnClassicClicked();
 	UFUNCTION() void OnUserClicked();
 	UFUNCTION() void OnCloseClicked();
+	UFUNCTION() void OnKeySpeedChanged(float Value);
+	UFUNCTION() void OnEdgeSpeedChanged(float Value);
 
 private:
 	void Build(UMaterialInterface* CardMaterial);
@@ -271,4 +273,8 @@ private:
 	bool bFirstRun = false;
 	bool bFinished = false;
 	TFunction<void()> OnFinishedCallback;
+
+	/** "1.0x" next to the camera speed sliders. */
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> KeySpeedValue;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> EdgeSpeedValue;
 };

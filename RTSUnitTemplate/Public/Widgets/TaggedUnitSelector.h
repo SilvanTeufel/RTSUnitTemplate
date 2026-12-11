@@ -102,6 +102,20 @@ protected:
     UPROPERTY(meta = (BindWidgetOptional))
     class UButton* WinConditionButton;
 
+    /** Selects all own combat units (AExtendedControllerBase::SelectAllCombatUnits). Optional like the others. */
+    UPROPERTY(meta = (BindWidgetOptional))
+    class UButton* SelectAllCombatButton;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tooltip")
+    FText SelectAllCombatTooltipTitle = NSLOCTEXT("TaggedUnitSelector", "SelectAllCombatTitle", "Select Army");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tooltip", meta = (MultiLine = true))
+    FText SelectAllCombatTooltipText = NSLOCTEXT("TaggedUnitSelector", "SelectAllCombatText",
+        "Selects all of your combat units.\nWorkers and buildings are left out.");
+
+    UFUNCTION()
+    void HandleSelectAllCombatClicked();
+
     /**
      * Hover-Tooltip der Fensterknoepfe (10.11.2026) - sie hatten keinen. Klasse mit den Textfeldern
      * Name / TypeName / Description wie im ControlWidget (Astra Helix: BP_ToolTip_ControlKey_AH).
@@ -140,6 +154,9 @@ protected:
 
     /** Liefert das Kamera-Pawn des eigenen Spielers, an dem beide Fenster haengen. */
     class AExtendedCameraBase* GetOwningCamera() const;
+
+    /** Collapses Widget and every single-child wrapper (SizeBox ...) around it, so no empty slot stays behind. */
+    static void CollapseWithWrappers(class UWidget* Widget);
 
     // A single function to handle clicks from ANY of our TaggedUnitButton widgets.
     UFUNCTION()

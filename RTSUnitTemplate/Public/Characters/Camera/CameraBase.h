@@ -415,6 +415,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (DisplayName = "ZoomPosition", Keywords = "RTSUnitTemplate ZoomPosition"), Category = RTSUnitTemplate)
 		float ZoomPosition = 75.f; // 1500.f
 
+	/** While a build area is dragged the camera zooms in to ZoomPosition x this (1 = as far as ZoomPosition).
+	 *  Above 1 the camera stays further out, so more of the surroundings stays visible while placing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.1"))
+		float BuildZoomPositionScale = 1.5f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (DisplayName = "PitchValue", Keywords = "RTSUnitTemplate PitchValue"), Category = RTSUnitTemplate)
 		float PitchValue = 0.f;
 
@@ -476,6 +481,13 @@ public:
 	
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void MoveInDirection(FVector Direction, float DeltaTime);
+
+	/**
+	 * Player setting (ESC > Controls): speed of the camera with the keys (bEdge false) or at the screen edge (true),
+	 * a factor on CamSpeed, 0.25..3. Saved in GameUserSettings [RTSUnitTemplate] CameraKeySpeed / CameraEdgeSpeed.
+	 */
+	static float GetUserPanSpeed(bool bEdge);
+	static void SetUserPanSpeed(bool bEdge, float Value);
 
 	/** MoveInDirection with CamSpeed scaled (the edge scrolling uses it with EdgeScrollSpeedScale). */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)

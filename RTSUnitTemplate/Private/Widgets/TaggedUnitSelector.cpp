@@ -6,12 +6,14 @@
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "Widgets/TaggedUnitButton.h"
 #include "Components/Button.h"
+#include "Components/ContentWidget.h"
 #include "Characters/Camera/ExtendedCameraBase.h"
 #include "Widgets/AttributeTreeWidget.h"
 #include "Widgets/AbilityChooser.h"
 #include "Characters/Unit/LevelUnit.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
 #include "EngineUtils.h"
+#include "Controller/Input/RTSKeyBindings.h"
 
 void UTaggedUnitSelector::NativeConstruct()
 {
@@ -49,6 +51,22 @@ void UTaggedUnitSelector::NativeConstruct()
     if (WinConditionButton)
     {
         WinConditionButton->OnClicked.AddUniqueDynamic(this, &UTaggedUnitSelector::HandleWinConditionClicked);
+    }
+
+    if (SelectAllCombatButton)
+    {
+        SelectAllCombatButton->OnClicked.AddUniqueDynamic(this, &UTaggedUnitSelector::HandleSelectAllCombatClicked);
+        // The key comes from the layout like for the group buttons, so the tooltip names it.
+        FText Body = SelectAllCombatTooltipText;
+        if (const URTSKeyBindingSubsystem* Keys = URTSKeyBindingSubsystem::Get(this))
+        {
+            const FText KeyText = Keys->GetChordText(ERTSKeyAction::SelectAllCombat);
+            if (!KeyText.IsEmpty())
+            {
+                Body = FText::Format(NSLOCTEXT("TaggedUnitSelector", "SelectAllCombatWithKey", "{0}\nKey: {1}"), SelectAllCombatTooltipText, KeyText);
+            }
+        }
+        ApplyToggleTooltip(SelectAllCombatButton, SelectAllCombatTooltipTitle, Body);
     }
 
     ApplyToggleTooltip(AttributeTreeToggleButton, AttributeTreeTooltipTitle, AttributeTreeTooltipText);
@@ -151,7 +169,7 @@ void UTaggedUnitSelector::NativeTick(const FGeometry& MyGeometry, float InDeltaT
         const AExtendedCameraBase* Camera = GetOwningCamera();
         if (Camera && Camera->AbilityChooserWidget && !Camera->AbilityChooserWidget->bChooserEnabled)
         {
-            AbilityChooserToggleButton->SetVisibility(ESlateVisibility::Collapsed);
+            CollapseWithWrappers(AbilityChooserToggleButton);
         }
     }
 
@@ -187,6 +205,24 @@ void UTaggedUnitSelector::NativeTick(const FGeometry& MyGeometry, float InDeltaT
     const float Scale = 1.f + Wave * AttributePulseScale;
     AttributeTreeToggleButton->SetRenderScale(FVector2D(Scale, Scale));
     AttributeTreeToggleButton->SetRenderOpacity(0.70f + 0.30f * Wave);
+}
+
+void UTaggedUnitSelector::CollapseWithWrappers(UWidget* Widget)
+{
+    // A button usually sits in a SizeBox (fixed 60x60) - collapsing only the button leaves that box as an
+    // empty gap, which shifts every button below it. Single-child wrappers (SizeBox, Border, ScaleBox ...)
+    // go away with it; the first real panel (VerticalBox etc.) stops the walk.
+    UWidget* Current = Widget;
+    while (Current)
+    {
+        Current->SetVisibility(ESlateVisibility::Collapsed);
+        UPanelWidget* Parent = Current->GetParent();
+        if (!Cast<UContentWidget>(Parent) || Parent->GetChildrenCount() != 1)
+        {
+            break;
+        }
+        Current = Parent;
+    }
 }
 
 AExtendedCameraBase* UTaggedUnitSelector::GetOwningCamera() const
@@ -281,6 +317,14 @@ void UTaggedUnitSelector::InitWidget(ACustomControllerBase* InController)
     else
     {
         UE_LOG(LogTemp, Error, TEXT("UTaggedUnitSelector was given an invalid controller!"));
+    }
+}
+
+void UTaggedUnitSelector::HandleSelectAllCombatClicked()
+{
+    if (AExtendedControllerBase* Controller = Cast<AExtendedControllerBase>(GetOwningPlayer()))
+    {
+        Controller->SelectAllCombatUnits(Controller->SelectableTeamId);
     }
 }
 

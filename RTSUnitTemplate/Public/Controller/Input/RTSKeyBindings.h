@@ -65,6 +65,8 @@ enum class ERTSKeyAction : uint8
 	ShowHealthbars,
 	ToggleOverview,
 	OpenMenu,
+	/** Appended at the end: saved layouts store the action value, a new entry in the middle would shift them. */
+	SelectAllCombat,
 	Count UMETA(Hidden)
 };
 
