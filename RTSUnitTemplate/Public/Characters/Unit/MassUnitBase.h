@@ -1,4 +1,4 @@
-// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #pragma once
 
@@ -68,6 +68,16 @@ struct RTSUNITTEMPLATE_API FCastOscillationSettings
 	/** Rocking speed (full back-and-forth cycles per second). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cast Oscillation", meta = (EditCondition = "bEnabled", ClampMin = "0.01"))
 	float SwingCyclesPerSecond = 0.2f;
+
+	/** The moving part (e.g. the ring) is baked into the unit's ONE mesh as its own material slot instead of an
+	 *  extra ISM. The motion then goes into custom data VertexCustomDataIndex (+0 offset along MoveAxis in mesh
+	 *  units, +1 swing degrees, +2 yaw degrees) and the material of that slot moves its vertices
+	 *  (MF_VertexPartMotion_AH, switch UseVertexPartMotion). ISMComponentName is ignored then. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cast Oscillation", meta = (EditCondition = "bEnabled"))
+	bool bVertexInMainMesh = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cast Oscillation", meta = (EditCondition = "bEnabled && bVertexInMainMesh", ClampMin = "0"))
+	int32 VertexCustomDataIndex = 37;
 };
 
 /**
@@ -161,6 +171,36 @@ public:
 	virtual bool HasActiveAttachedEffect() const;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Visual")
 	class UDataTable* ISMAnimationDataTable = nullptr;
+
+	/**
+	 * Swaps the vertex animation table at runtime and restarts the clip of the current state from it, on the
+	 * server and every client. For units with modes (siege tank: travel / deploy / undeploy tables, each mapping
+	 * every state to one clip). A play-once clip (StateCustomDataValue 5 or 2) then holds its last frame.
+	 * @param ClipDurationSeconds > 0: the clips of this table play in exactly this time (e.g. the cast time of the
+	 *        siege ability), whatever PlayRate the table rows say. 0 = table PlayRate.
+	 * @param bSetMuzzle          true: also moves every component tagged "ProjectileSpawn" to MuzzleLocation
+	 *        (relative), e.g. to the tip of the raised barrel.
+	 */
+	/**
+	 * Ball turrets (MassActorBindingComponent::VertexTurrets3D) for a cast: the ground-capable turret nearest to
+	 * WorldPoint turns to it for DurationSeconds, the others go back to the front. Only that turret is then in
+	 * the aim mask, so GetProjectileSpawnLocation spawns the shot at its barrel.
+	 */
+	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category = "Mass|Turret")
+	void MulticastAimTurretsAt(FVector WorldPoint, float DurationSeconds);
+
+	/** Ground-capable ball turret nearest to WorldPoint (INDEX_NONE without VertexTurrets3D). */
+	int32 PickCastTurret(const FVector& WorldPoint) const;
+
+	/** World position of a ball turret's pivot (actor transform x pivot). */
+	FVector GetVertexTurret3DWorldPivot(int32 TurretIndex) const;
+
+	FVector TurretAimOverridePoint = FVector::ZeroVector;
+	double TurretAimOverrideUntil = -1.0;
+	int32 TurretAimOverrideTurret = INDEX_NONE;
+
+	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category = "Mass|Visual")
+	void MulticastSetISMAnimationTable(class UDataTable* NewTable, float ClipDurationSeconds = 0.f, bool bSetMuzzle = false, FVector MuzzleLocation = FVector::ZeroVector);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = ISM)
 	UMassActorBindingComponent* MassActorBindingComponent;
@@ -539,6 +579,15 @@ public:
 
 	UPROPERTY(BlueprintReadWrite, Category = RTSUnitTemplate)
 	FTransform Niagara_A_Start_Transform;
+
+	/** Shows or hides the hideable part of a one-mesh vertex unit (e.g. a shield baked into the VAT).
+	 * The material slot needs the static switch UseHideablePart (Mat_Master_Skin_VAT); the value goes into
+	 * instance custom data 27, so the unit ISM needs at least 28 custom data floats. Local only, like SetHiddenInGame. */
+	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Visual")
+	void SetVertexPartVisible(bool bVisible) { bVertexPartVisible = bVisible; }
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RTSUnitTemplate|Visual")
+	bool bVertexPartVisible = false;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	UNiagaraComponent* Niagara_B;
@@ -615,7 +664,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category = RTSUnitTemplate)
 	void MulticastRotateISMLinear(const FRotator& NewRotation, float InRotateDuration, float InRotationEaseExponent, UInstancedStaticMeshComponent* InISMComponent = nullptr);
-	
+
+	/** Smoothly move one per-instance custom data float of the unit's visual instances to TargetValue (runs on
+	 *  server and clients). Starts from the value currently shown, so reversing mid-way does not jump. Used for
+	 *  vertex animations driven by the material, e.g. wings folding out in siege (MF_WingFold_AH, CPD 44). */
+	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category = RTSUnitTemplate)
+	void MulticastTweenISMCustomData(int32 CustomDataIndex, float TargetValue, float InDuration, float InEaseExponent = 1.f);
+
 	// Rotate an arbitrary static mesh component smoothly over time (runs on server and clients)
 	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category = RTSUnitTemplate)
 	void MulticastRotateActorLinear(UStaticMeshComponent* MeshToRotate, const FRotator& NewRotation, float InRotateDuration, float InRotationEaseExponent);
@@ -733,6 +788,7 @@ protected:
 public:
 	struct FMassUnitVisualFragment* GetMutableVisualFragment();
 	const struct FMassUnitVisualFragment* GetVisualFragment() const;
+	const struct FMassVisualEffectFragment* GetEffectFragment() const;
 protected:
 	struct FMassVisualTweenFragment* GetMutableTweenFragment();
 	struct FMassVisualEffectFragment* GetMutableEffectFragment();

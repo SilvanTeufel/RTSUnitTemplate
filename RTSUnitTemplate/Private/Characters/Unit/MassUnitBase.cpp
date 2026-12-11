@@ -31,6 +31,8 @@
 #include "MassEntitySubsystem.h"
 #include "MassEntityManager.h"
 #include "MassCommandBuffer.h"
+#include "Animations/UnitAnimationProcessor.h"
+#include "Engine/DataTable.h"
 
 AMassUnitBase::AMassUnitBase(const FObjectInitializer& ObjectInitializer)
 {
@@ -1570,13 +1572,132 @@ bool AMassUnitBase::HealthbarWidgetNachHudSchalten()
 	return bHud;
 }
 
+int32 AMassUnitBase::PickCastTurret(const FVector& WorldPoint) const
+{
+	if (!MassActorBindingComponent || !MassActorBindingComponent->VertexTurrets3D.bEnabled)
+	{
+		return INDEX_NONE;
+	}
+	const TArray<FMassVertexTurret3D>& Turrets = MassActorBindingComponent->VertexTurrets3D.Turrets;
+	int32 Best = INDEX_NONE;
+	double BestDistSq = TNumericLimits<double>::Max();
+	for (int32 t = 0; t < FMath::Min(Turrets.Num(), FMassVisualEffectFragment::MaxVertexTurrets3D); ++t)
+	{
+		if (Turrets[t].TargetFilter == EMassTurretTargetFilter::FlyingOnly)
+		{
+			continue; // a ground strike
+		}
+		const double DistSq = FVector::DistSquared(GetVertexTurret3DWorldPivot(t), WorldPoint);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			Best = t;
+		}
+	}
+	return Best;
+}
+
+FVector AMassUnitBase::GetVertexTurret3DWorldPivot(int32 TurretIndex) const
+{
+	if (!MassActorBindingComponent || !MassActorBindingComponent->VertexTurrets3D.Turrets.IsValidIndex(TurretIndex))
+	{
+		return GetMassActorLocation();
+	}
+	const FVector Pivot = MassActorBindingComponent->VertexTurrets3D.Turrets[TurretIndex].Pivot;
+	return GetMassActorLocation() + GetActorRotation().RotateVector(Pivot);
+}
+
+void AMassUnitBase::MulticastAimTurretsAt_Implementation(FVector WorldPoint, float DurationSeconds)
+{
+	TurretAimOverrideTurret = PickCastTurret(WorldPoint);
+	TurretAimOverridePoint = WorldPoint;
+	TurretAimOverrideUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + FMath::Max(0.f, DurationSeconds);
+}
+
+void AMassUnitBase::MulticastSetISMAnimationTable_Implementation(UDataTable* NewTable, float ClipDurationSeconds, bool bSetMuzzle, FVector MuzzleLocation)
+{
+	if (bSetMuzzle)
+	{
+		// GetProjectileSpawnLocation reads the tagged component, so the muzzle follows the mode (raised barrel).
+		TArray<UActorComponent*> MuzzleComponents = GetComponentsByTag(USceneComponent::StaticClass(), TEXT("ProjectileSpawn"));
+		for (UActorComponent* MuzzleComponent : MuzzleComponents)
+		{
+			if (USceneComponent* Muzzle = Cast<USceneComponent>(MuzzleComponent))
+			{
+				Muzzle->SetRelativeLocation(MuzzleLocation);
+			}
+		}
+	}
+	if (!NewTable)
+	{
+		return;
+	}
+	ISMAnimationDataTable = NewTable;
+	if (!MassActorBindingComponent)
+	{
+		return;
+	}
+	const FMassEntityHandle Entity = MassActorBindingComponent->GetEntityHandle();
+	UMassEntitySubsystem* EntitySubsystem = GetWorld() ? GetWorld()->GetSubsystem<UMassEntitySubsystem>() : nullptr;
+	if (!Entity.IsValid() || !EntitySubsystem)
+	{
+		return;
+	}
+	FMassEntityManager& EntityManager = EntitySubsystem->GetMutableEntityManager();
+	if (!EntityManager.IsEntityValid(Entity))
+	{
+		return;
+	}
+	if (FUnitAnimationFragment* AnimFrag = EntityManager.GetFragmentDataPtr<FUnitAnimationFragment>(Entity))
+	{
+		AnimFrag->ISMAnimationDataTable = NewTable;
+		AnimFrag->ClipDurationOverride = FMath::Max(0.f, ClipDurationSeconds);
+		// "Never written": the processor writes the new clip at once and fully blended (no cross fade - a mode
+		// clip starts in the pose the previous one ended in).
+		AnimFrag->LastProcessedState = UnitData::None;
+	}
+}
+
 void AMassUnitBase::BeginPlay()
 {
 	// Before Super: the Blueprint BeginPlay (inside Super) registers the unit with Mass, and the additional
 	// ISM must be known by then. The server writes the replicated settings, which RegisterVisualsToMass
 	// applies on server and clients.
 	InitializeNamedAdditionalISMs();
-	if (CastOscillation.bEnabled)
+	if (CastOscillation.bEnabled && !CastOscillation.bVertexInMainMesh && ISMComponent
+		&& ISMComponent->NumCustomDataFloats >= CastOscillation.VertexCustomDataIndex + 3)
+	{
+		// Units placed in a level keep the struct value they were saved with. A building whose separate ring ISM was
+		// merged into the main mesh still says "separate ISM" there, finds no component of that name and its ring
+		// never moved (reported 01.12.2026). No such component + enough custom data floats = the part is in the mesh.
+		bool bNamedISMExists = false;
+		TInlineComponentArray<UInstancedStaticMeshComponent*> NamedCandidates(this);
+		for (const UInstancedStaticMeshComponent* Candidate : NamedCandidates)
+		{
+			if (Candidate && Candidate != ISMComponent && Candidate->GetFName() == CastOscillation.ISMComponentName)
+			{
+				bNamedISMExists = true;
+				break;
+			}
+		}
+		if (!bNamedISMExists)
+		{
+			CastOscillation.bVertexInMainMesh = true;
+		}
+	}
+	if (CastOscillation.bEnabled && CastOscillation.bVertexInMainMesh)
+	{
+		// The part lives in the main mesh: the processor writes custom data instead of moving an ISM.
+		if (HasAuthority())
+		{
+			Rep_VE_CastOscAxis = CastOscillation.MoveAxis.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+			Rep_VE_CastOscSwingDegrees = CastOscillation.SwingDegrees;
+			Rep_VE_CastOscSwingCycles = CastOscillation.SwingCyclesPerSecond;
+			MulticastCastOscillateISM_Implementation(ISMComponent, CastOscillation.TopOffsetZ, CastOscillation.LowOffsetZ,
+				CastOscillation.CyclesPerSecond, CastOscillation.FollowSpeed, true, CastOscillation.YawDegreesPerSecond);
+		}
+	}
+	else if (CastOscillation.bEnabled)
 	{
 		TInlineComponentArray<UInstancedStaticMeshComponent*> ISMs(this);
 		for (UInstancedStaticMeshComponent* Candidate : ISMs)
@@ -2005,6 +2126,17 @@ const FMassUnitVisualFragment* AMassUnitBase::GetVisualFragment() const
 	if (const_cast<AMassUnitBase*>(this)->GetMassEntityData(EntityManager, EntityHandle))
 	{
 		return EntityManager->GetFragmentDataPtr<FMassUnitVisualFragment>(EntityHandle);
+	}
+	return nullptr;
+}
+
+const FMassVisualEffectFragment* AMassUnitBase::GetEffectFragment() const
+{
+	FMassEntityManager* EntityManager = nullptr;
+	FMassEntityHandle EntityHandle;
+	if (const_cast<AMassUnitBase*>(this)->GetMassEntityData(EntityManager, EntityHandle))
+	{
+		return EntityManager->GetFragmentDataPtr<FMassVisualEffectFragment>(EntityHandle);
 	}
 	return nullptr;
 }
@@ -2492,7 +2624,27 @@ void AMassUnitBase::MulticastRotateISMLinear_Implementation(const FRotator& NewR
 {
 	if (FMassVisualTweenFragment* TweenFrag = GetMutableTweenFragment())
 	{
-		TweenFrag->RotationTween.StartRotation = GetCurrentLocalVisualRotation(InISMComponent);
+		// Start where the mesh is shown right now, in the same (actor-local) space the tween writes into.
+		// A running or finished rotation tween on this ISM still overrides BaseOffset, so continue from its
+		// current value; otherwise GetCurrentLocalVisualRotation. Reading the pooled instance transform
+		// instead (world space, includes the actor yaw) made Siege/UnSiege jump by the unit's heading.
+		UInstancedStaticMeshComponent* RotTarget = InISMComponent ? InISMComponent : ISMComponent;
+		FMassVisualTweenState& Rot = TweenFrag->RotationTween;
+		const bool bTweenShown = (Rot.bActive || Rot.Elapsed > 0.f)
+			&& (!Rot.TargetISM.IsValid() || Rot.TargetISM.Get() == RotTarget);
+		if (bTweenShown)
+		{
+			float Alpha = Rot.Duration > KINDA_SMALL_NUMBER ? FMath::Clamp(Rot.Elapsed / Rot.Duration, 0.f, 1.f) : 1.f;
+			if (!FMath::IsNearlyEqual(Rot.EaseExp, 1.f))
+			{
+				Alpha = FMath::Pow(Alpha, Rot.EaseExp);
+			}
+			TweenFrag->RotationTween.StartRotation = FQuat::Slerp(Rot.StartRotation, Rot.TargetRotation, Alpha).GetNormalized();
+		}
+		else
+		{
+			TweenFrag->RotationTween.StartRotation = GetCurrentLocalVisualRotation(InISMComponent);
+		}
 		TweenFrag->RotationTween.TargetRotation = NewRotation.Quaternion().GetNormalized();
 		TweenFrag->RotationTween.Duration = InRotateDuration;
 		TweenFrag->RotationTween.Elapsed = 0.f;
@@ -2522,18 +2674,8 @@ FQuat AMassUnitBase::GetCurrentLocalVisualRotation(UInstancedStaticMeshComponent
 	// Prioritize Mass Manager Visuals
 	if (TargetISM && TargetInstIndex != INDEX_NONE)
 	{
-		// Try to get current instance rotation if it's not default/zero
-		FTransform InstanceXf;
-		if (TargetISM->GetInstanceTransform(TargetInstIndex, InstanceXf, /*bWorldSpace*/ false))
-		{
-			// We check if the transform is valid/not completely zeroed out by initialization
-			if (!InstanceXf.GetRotation().IsIdentity())
-			{
-				return InstanceXf.GetRotation().GetNormalized();
-			}
-		}
-
-		// If instance transform is not helpful, use the BaseOffset from the fragment
+		// The pooled instance's transform lives in the visual manager's space (actor transform included), so
+		// it is NOT a local rotation - use the BaseOffset (actor-local), which is what the tween replaces.
 		if (const FMassUnitVisualFragment* VisualFrag = GetVisualFragment())
 		{
 			for (const FMassUnitVisualInstance& Instance : VisualFrag->VisualInstances)
@@ -2566,6 +2708,52 @@ FQuat AMassUnitBase::GetCurrentLocalVisualRotation(UInstancedStaticMeshComponent
 	}
 
 	return GetActorQuat().GetNormalized();
+}
+
+void AMassUnitBase::MulticastTweenISMCustomData_Implementation(int32 CustomDataIndex, float TargetValue, float InDuration, float InEaseExponent)
+{
+	if (CustomDataIndex < 0)
+	{
+		return;
+	}
+	FMassVisualTweenFragment* TweenFrag = GetMutableTweenFragment();
+	if (!TweenFrag)
+	{
+		return;
+	}
+	FMassVisualCustomDataTween* Data = nullptr;
+	FMassVisualCustomDataTween* FreeSlot = nullptr;
+	for (FMassVisualCustomDataTween& Slot : TweenFrag->CustomDataTweens)
+	{
+		if (Slot.Index == CustomDataIndex)
+		{
+			Data = &Slot;
+			break;
+		}
+		if (!FreeSlot && Slot.Index == INDEX_NONE)
+		{
+			FreeSlot = &Slot;
+		}
+	}
+	if (!Data)
+	{
+		if (!FreeSlot)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("MulticastTweenISMCustomData: %s already tweens %d custom data floats, index %d ignored."),
+				*GetName(), FMassVisualTweenFragment::MaxCustomDataTweens, CustomDataIndex);
+			return;
+		}
+		Data = FreeSlot;
+		Data->Index = CustomDataIndex;
+		Data->CurrentValue = 0.f;
+	}
+	// Continue from what is shown now, so an UnSiege during the Siege fold reverses smoothly.
+	Data->StartValue = Data->CurrentValue;
+	Data->TargetValue = TargetValue;
+	Data->Duration = FMath::Max(InDuration, 0.f);
+	Data->Elapsed = 0.f;
+	Data->EaseExp = FMath::Max(InEaseExponent, 0.001f);
+	Data->bActive = true;
 }
 
 
@@ -3717,6 +3905,7 @@ void AMassUnitBase::ApplyFollowTargetForUnit(AUnitBase* ThisUnit, AUnitBase* New
 				{
 					AITFrag->FollowRadius = 200.f; // Default for regular units
 				}
+				AITFrag->bFollowLeashBroken = false;
 			}
 			else
 			{

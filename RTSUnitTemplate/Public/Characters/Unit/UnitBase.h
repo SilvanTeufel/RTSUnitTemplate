@@ -11,6 +11,7 @@
 #include "Core/UnitData.h"
 #include "WorkingUnitBase.h"
 #include "Actors/Projectile.h"
+#include "Mass/Flamethrower/FlamethrowerTypes.h"
 #include "Navigation/CrowdFollowingComponent.h"
 #include "NavigationSystem.h"
 #include "AI/Navigation/NavigationTypes.h"
@@ -57,6 +58,16 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Hover", meta = (ClampMin = "0"))
 	float HoverExtraRadius = 0.f;
+
+	/**
+	 * Pixel-accurate hover for large or irregular models (on by default for buildings). After the mouse ray hits one of
+	 * the hover shapes (capsule / box / mesh box), it must also hit a real triangle of the visible mesh - its complex
+	 * collision data, tested directly, no collision settings needed. A ray through an empty corner of the mesh box then
+	 * hovers the unit behind it instead. Meshes without triangle data keep the shape test.
+	 * The click fallback (line traces, only used when hover found nothing) ignores such units: hover covers them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Hover")
+	bool bPreciseHover = false;
 
 	/** Written into custom data slot 0 while the mouse is over this unit (per-instance data on ISMs,
 	 *  custom primitive data on skeletal/static meshes); 0 when not hovered. The hover outline material
@@ -579,6 +590,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|AttackVFX", meta = (ClampMin = "0.05"))
 	float AttackNiagaraHoldSeconds = 0.8f;
 
+	/**
+	 * Flamethrower instead of projectiles (UFlamethrowerProcessor): while attacking, a flame burns towards the target,
+	 * everything hostile in the cone takes damage and catches fire. Needs FlameMaterial (M_Flamethrower_AH).
+	 * Read when the unit's Mass entity is created.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Flamethrower")
+	FFlamethrowerSettings Flamethrower;
+
 	FTimerHandle AttackNiagaraTimer;
 
 	/** Ends an attack speed buff early and restores the unbuffed timing. */
@@ -620,7 +639,51 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio", meta = (ClampMin = "0.0"))
 	float MovementSoundFadeSeconds = 0.4f;
 
+	// --- Roar (bosses) ------------------------------------------------------------------------------------
+
+	/**
+	 * Roar / scream of a boss. Played locally (never on a dedicated server, never in the fog of war): once when
+	 * the local player first sees the unit, then every RoarIntervalMin..Max seconds while it fights. Use a random
+	 * SoundCue with attenuation so the roars vary.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio")
+	USoundBase* RoarSound = nullptr;
+
+	/**
+	 * Optional: the roar when the boss shows up (the first roar the local player hears). After that it joins RoarSound
+	 * now and then (FirstRoarRepeatChance), so it stays one variant among the others.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio")
+	USoundBase* FirstRoarSound = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FirstRoarRepeatChance = 0.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio", meta = (ClampMin = "0.0"))
+	float RoarVolume = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio", meta = (ClampMin = "1.0"))
+	float RoarIntervalMin = 14.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio", meta = (ClampMin = "1.0"))
+	float RoarIntervalMax = 26.f;
+
+	/** Roar when the local player sees the unit for the first time (or again after it was out of sight a while). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Audio")
+	bool bRoarOnSight = true;
+
+	/** Plays the roar now (local, if the player can perceive the unit). */
+	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Audio")
+	void PlayRoar();
+
 private:
+	FTimerHandle RoarTimer;
+	double NextRoarTime = 0.0;
+	double LastPerceivedTime = -1000.0;
+	bool bFirstRoarPlayed = false;
+	static constexpr float RoarPollInterval = 0.5f;
+	void UpdateRoar();
+
 	float AttackSpeedBuffBaseAttack = -1.f;
 	float AttackSpeedBuffBasePause = -1.f;
 	float AttackSpeedBuffMultiplier = 1.f;
@@ -658,12 +721,34 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Projectile")
 	FVector GetProjectileSpawnLocation(const FVector& AdditionalOffset = FVector::ZeroVector) const;
 
+	/** Sideways axis for twin projectiles: the shooter's right axis when the projectile asks for it
+	 *  (AProjectile::bTwinOffsetFollowsShooter), otherwise perpendicular to the 2D line to the target. */
+	FVector GetTwinProjectileRight(const class AProjectile* ProjectileCDO, const FVector& DirToTarget2D) const;
+
 
 	UPROPERTY(EditAnywhere, Replicated, BlueprintReadWrite, meta = (DisplayName = "UseProjectile", Keywords = "RTSUnitTemplate UseProjectile"), Category = RTSUnitTemplate)
 	bool UseProjectile = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (DisplayName = "ProjectileSpawnOffset", Keywords = "RTSUnitTemplate ProjectileSpawnOffset"), Category = RTSUnitTemplate)
 	FVector ProjectileSpawnOffset = FVector(0.f,0.f,0.f);
+
+	/** Turns an actor-space point around the vertex turret's pivot by its current angle
+	 *  (UMassActorBindingComponent::VertexTurret); unchanged without a vertex turret. */
+	FVector ApplyTurretYaw(const FVector& ActorSpacePoint) const;
+
+	/** Ball turrets (UMassActorBindingComponent::VertexTurrets3D): the actor-space muzzle of the turret that fires
+	 *  this shot, turned with its current yaw / pitch. Only turrets aiming at the current target take part, in turn:
+	 *  a call more than MultiTurretShotSpacing after the previous shot moves on to the next turret, so all calls
+	 *  that belong to one shot (spawn, projectile init) get the same one. False = no ball turrets. */
+	bool GetMultiTurretMuzzle(FVector& OutActorSpaceMuzzle) const;
+
+	// Raised / lowered weapon (UMassActorBindingComponent::VertexAim): turns an actor-space point around the
+	// shoulder axis by the current aim pitch, like the material does with arm and weapon.
+	FVector ApplyVertexAimPitch(const FVector& ActorSpacePoint) const;
+
+	mutable int32 MultiTurretShotCounter = -1;
+	mutable double MultiTurretLastShotTime = -1000.0;
+	static constexpr double MultiTurretShotSpacing = 0.05;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (DisplayName = "ProjectileScale", Keywords = "RTSUnitTemplate ProjectileScale"), Category = RTSUnitTemplate)
 	FVector ProjectileScale = FVector(1.f,1.f,1.f);
@@ -800,6 +885,12 @@ public:
 
 	/** bDeathTimeToMaterial: writes the world time of death into custom data 21 of the main mesh (this machine). */
 	void WriteDeathTimeToMaterial();
+
+	/** DeathShockwaveMaterial: spawns the ground shock wave decal at the unit (this machine, after DelayDeadVFX). */
+	void SpawnDeathShockwave();
+
+	/** One explosion from LayeredDeadVFX (legacy DeadVFX / DeadVFXArray if that is empty), at the unit, after DelayDeadVFX. */
+	void SpawnDeathExplosion();
 
 	/** Sets the suppression flag on every machine before the death multicast, so clients skip it too. */
 	UFUNCTION(NetMulticast, Reliable)

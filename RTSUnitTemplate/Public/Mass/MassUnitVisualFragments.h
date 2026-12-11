@@ -50,6 +50,41 @@ struct RTSUNITTEMPLATE_API FMassVisualTweenState
     TWeakObjectPtr<UInstancedStaticMeshComponent> TargetISM;
 };
 
+// Tween of one per-instance custom data float (e.g. a wing fold amount read by the material). The value keeps
+// being written after the tween ends, so a pooled instance handed to another unit does not keep a stale value.
+USTRUCT()
+struct RTSUNITTEMPLATE_API FMassVisualCustomDataTween
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 Index = INDEX_NONE;
+
+    UPROPERTY()
+    float StartValue = 0.f;
+
+    UPROPERTY()
+    float TargetValue = 0.f;
+
+    UPROPERTY()
+    float Duration = 0.f;
+
+    UPROPERTY()
+    float Elapsed = 0.f;
+
+    UPROPERTY()
+    float EaseExp = 1.f;
+
+    UPROPERTY()
+    float CurrentValue = 0.f;
+
+    UPROPERTY()
+    float WrittenValue = -1.e9f;
+
+    UPROPERTY()
+    bool bActive = false;
+};
+
 USTRUCT()
 struct RTSUNITTEMPLATE_API FMassVisualTweenFragment : public FMassFragment
 {
@@ -63,6 +98,12 @@ struct RTSUNITTEMPLATE_API FMassVisualTweenFragment : public FMassFragment
 
     UPROPERTY()
     FMassVisualTweenState ScaleTween;
+
+    // Fixed slots: Mass fragments must stay trivially copyable (no TArray). A slot is free while Index == INDEX_NONE.
+    static constexpr int32 MaxCustomDataTweens = 2;
+
+    UPROPERTY()
+    FMassVisualCustomDataTween CustomDataTweens[MaxCustomDataTweens];
 };
 
 USTRUCT()
@@ -158,6 +199,149 @@ struct RTSUNITTEMPLATE_API FMassVisualEffectFragment : public FMassFragment
 
     UPROPERTY()
     TWeakObjectPtr<UInstancedStaticMeshComponent> YawChaseTargetISM;
+
+    // Vertex turret (UMassActorBindingComponent::VertexTurret), read lazily from the actor by
+    // UMassUnitVisualTweenProcessor on server and client.
+    UPROPERTY()
+    bool bVertexTurretRead = false;
+
+    UPROPERTY()
+    bool bVertexTurretEnabled = false;
+
+    UPROPERTY()
+    FVector VertexTurretPivot = FVector::ZeroVector;
+
+    UPROPERTY()
+    int32 VertexTurretCustomDataIndex = 25;
+
+    UPROPERTY()
+    float VertexTurretDuration = 0.25f;
+
+    UPROPERTY()
+    float VertexTurretEaseExp = 1.f;
+
+    UPROPERTY()
+    float VertexTurretOffset = 0.f;
+    bool bVertexTurretReturnToFront = false;
+
+    // Current angle relative to the hull, degrees.
+    UPROPERTY()
+    float VertexTurretYaw = 0.f;
+
+    UPROPERTY()
+    float VertexTurretYawWritten = -1000.f;
+    float VertexTurretNextDiagTime = 0.f; // [VertexTurretDiag] (RTS.Turret3DDiag)
+
+    // Body sway (UMassActorBindingComponent::BodySway): hover bob / roll, start tilt, terrain wobble - the
+    // material (MF_BodySway_AH) moves the whole mesh, this writes the offsets. Read with the vertex turret.
+    bool bBodySwayEnabled = false;
+    bool bBodySwayHover = true;
+    int32 BodySwayIndex = 40;
+    float BodySwayUnitScale = 1.f;      // actor units -> mesh units
+    float BodySwayStandBob = 0.f, BodySwayMoveBob = 0.f, BodySwayBobCycles = 0.3f;
+    float BodySwayStandRoll = 0.f, BodySwayMoveRoll = 0.f, BodySwayRollCycles = 0.2f;
+    float BodySwayAccelTilt = 0.f, BodySwayMaxTilt = 6.f, BodySwayTerrainWobble = 0.f, BodySwaySpeedForFull = 300.f;
+    float BodySwayDecalStandSpeed = 0.2f, BodySwayDecalMoveSpeed = 0.5f;
+    float BodySwayRecoilDegrees = 0.f, BodySwayRecoilReturn = 6.f;
+    float BodySwayTurnBank = 0.f, BodySwayTurnAngleForFull = 60.f;
+    float BodySwayBank = 0.f;           // smoothed bank angle, degrees (+ = right side down)
+    float BodySwayHeading = 0.f;        // yaw that trails the real yaw; the gap is how hard the unit turns
+    bool bBodySwayYawValid = false;
+    // Pitch / roll are computed in the actor frame; the material tips the mesh in its own frame. Yaw of the
+    // ISM relative to the actor, as cos / sin, to turn one into the other.
+    float BodySwayMeshYawCos = 1.f, BodySwayMeshYawSin = 0.f;
+    FVector2f BodySwayRecoil = FVector2f::ZeroVector;      // current recoil (pitch, roll), degrees
+    FVector2f BodySwayRecoilPending = FVector2f::ZeroVector; // kicks added by the projectile spawn since the last tick
+    float BodySwayClock = 0.f;
+    float BodySwayPhase = 0.f;          // per unit, so a group does not bob in step
+    float BodySwaySpeed = 0.f;          // smoothed ground speed
+    float BodySwayTilt = 0.f;           // smoothed start / stop tilt, degrees
+    float BodySwayDecalPhase = 0.f;
+    FVector BodySwayLastLocation = FVector::ZeroVector;
+    FVector3f BodySwayWritten = FVector3f(-1.e9f);
+    TWeakObjectPtr<class UMaterialInstanceDynamic> BodySwayDecalMID;
+    bool bBodySwayDecalSearched = false;
+
+    // "StateGroundDecal": a ground marker shown while the unit idles or casts (e.g. ShardInterceptor Hover/Fly switch).
+    TWeakObjectPtr<class UDecalComponent> StateDecal;
+    TWeakObjectPtr<class UMaterialInstanceDynamic> StateDecalMID;
+    bool bStateDecalSearched = false;
+    float StateDecalAlpha = 0.f;
+    float StateDecalBaseIntensity = 1.f;
+    /** Material OpacityScale read once (1 when the material has none); faded together with PulseIntensity. */
+    float StateDecalBaseOpacity = 1.f;
+    float StateDecalPhase = 0.f;
+    /** Unit with ATransportUnit::LandingDustMaterial: shock-wave dust at cast start / end instead of the decal. */
+    bool bStateDust = false;
+    bool bStateDustCasting = false;
+
+    // Ball turrets in 3D (UMassActorBindingComponent::VertexTurrets3D), read with the vertex turret above.
+    static constexpr int32 MaxVertexTurrets3D = 4;
+    int32 NumVertexTurrets3D = 0;
+    int32 VertexTurrets3DFirstIndex = 28;
+    float VertexTurrets3DDuration = 0.25f;
+    float VertexTurrets3DHoldAim = 1.5f;
+    bool bVertexTurrets3DReturnToFront = true;
+    FVector VertexTurret3DPivot[MaxVertexTurrets3D] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
+    uint8 VertexTurret3DFilter[MaxVertexTurrets3D] = { 0, 0, 0, 0 }; // EMassTurretTargetFilter
+    FVector2f VertexTurret3DPitchLimits[MaxVertexTurrets3D] = { FVector2f(-89.f, 89.f), FVector2f(-89.f, 89.f), FVector2f(-89.f, 89.f), FVector2f(-89.f, 89.f) };
+    // Current yaw / pitch (degrees, relative to the hull) and what was last written to custom data.
+    FVector2f VertexTurret3DAngles[MaxVertexTurrets3D] = { FVector2f::ZeroVector, FVector2f::ZeroVector, FVector2f::ZeroVector, FVector2f::ZeroVector };
+    FVector2f VertexTurret3DWritten[MaxVertexTurrets3D] = { FVector2f(-1000.f), FVector2f(-1000.f), FVector2f(-1000.f), FVector2f(-1000.f) };
+    // Bit i = turret i aims at the current target (its filter matches it) - the turrets that may fire.
+    uint8 VertexTurrets3DAimMask = 0;
+    // Pool instance the angles were written to - a new one (pool change resets the floats) is written again.
+    const UInstancedStaticMeshComponent* VertexTurrets3DISM = nullptr;
+    int32 VertexTurrets3DInstance = INDEX_NONE;
+    // Last aim point: a target missing for a few frames (between attacks) is held, not dropped.
+    float VertexTurrets3DClock = 0.f;
+    float VertexTurrets3DLastAimTime = -1000.f;
+    FVector VertexTurrets3DLastAimPoint = FVector::ZeroVector;
+    bool bVertexTurrets3DLastTargetFlying = false;
+    float VertexTurrets3DNextDiagTime = 0.f;
+
+    // Arm / weapon pitch (UMassActorBindingComponent::VertexAim), read with the vertex turret above.
+    bool bVertexAimEnabled = false;
+    bool bVertexAimOnlyWhileAttacking = true;
+    FVector VertexAimPivot = FVector::ZeroVector;
+    int32 VertexAimCustomDataIndex = 36;
+    FVector2f VertexAimPitchLimits = FVector2f(-30.f, 60.f);
+    float VertexAimDuration = 0.25f;
+    float VertexAimHold = 1.0f;
+    float VertexAimPitch = 0.f;
+    float VertexAimPitchWritten = -1000.f;
+    float VertexAimClock = 0.f;
+    float VertexAimLastTime = -1000.f;
+    FVector VertexAimLastPoint = FVector::ZeroVector;
+    const UInstancedStaticMeshComponent* VertexAimISM = nullptr;
+    int32 VertexAimInstance = INDEX_NONE;
+    float VertexAimNextDiagTime = 0.f;
+
+    UPROPERTY()
+    bool bDriveValueEnabled = false;
+
+    UPROPERTY()
+    int32 DriveCustomDataIndex = 26;
+
+    UPROPERTY()
+    float DriveSpeedForFull = 300.f;
+
+    UPROPERTY()
+    float DriveValue = 0.f;
+
+    UPROPERTY()
+    float DriveValueWritten = -1.f;
+
+    UPROPERTY()
+    FVector DriveLastLocation = FVector::ZeroVector;
+
+    // Hideable part (AMassUnitBase::bVertexPartVisible, e.g. a shield baked into the VAT), instance custom data 27.
+    // The last written value and the instance it went to: a pool reassign resets 27, so a new instance gets it again.
+    UPROPERTY()
+    float VertexPartWritten = -1.f;
+
+    const UInstancedStaticMeshComponent* VertexPartISM = nullptr;
+    int32 VertexPartInstance = INDEX_NONE;
 
     // Continuous Rotation
     UPROPERTY()
@@ -284,6 +468,15 @@ struct RTSUNITTEMPLATE_API FMassVisualEffectFragment : public FMassFragment
 
     UPROPERTY()
     TWeakObjectPtr<UInstancedStaticMeshComponent> CastOscTargetISM;
+
+    // Cast oscillation of a part baked into the ONE mesh (FCastOscillationSettings::bVertexInMainMesh): the motion
+    // goes into custom data instead of an ISM transform. Read once from the actor with the vertex turret settings.
+    bool bCastOscVertexMode = false;
+    int32 CastOscVertexIndex = 37;
+    float CastOscVertexUnitScale = 1.f; // actor units -> mesh units (1 / ISM scale)
+    FVector3f CastOscVertexWritten = FVector3f(-1.e9f);
+    const UInstancedStaticMeshComponent* CastOscVertexISM = nullptr;
+    int32 CastOscVertexInstance = INDEX_NONE;
 
     // Dish (Random) Rotation
     UPROPERTY()

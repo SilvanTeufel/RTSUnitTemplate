@@ -284,7 +284,9 @@ void FUnitReplicationItem::PostReplicatedChange(const FUnitReplicationArray& InA
 						if (TwinProjectileDistance_Resolved >= 10.f)
 						{
 							FVector DirToTarget = (FinalTargetCenter - BaseSpawnXf.GetLocation()).GetSafeNormal2D();
-							FVector RightVector = DirToTarget.IsNearlyZero() ? BaseSpawnXf.GetRotation().GetRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget);
+							const AProjectile* TwinCDO = ProjectileClass_Resolved ? Cast<AProjectile>(ProjectileClass_Resolved->GetDefaultObject()) : nullptr;
+							FVector RightVector = MyActor ? MyActor->GetTwinProjectileRight(TwinCDO, DirToTarget)
+								: (DirToTarget.IsNearlyZero() ? BaseSpawnXf.GetRotation().GetRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget));
 							FVector RightOffset = RightVector * TwinProjectileDistance_Resolved;
 							SpawnPositions.Add(BaseSpawnXf.GetLocation() - RightOffset); // Left
 							SpawnPositions.Add(BaseSpawnXf.GetLocation() + RightOffset); // Right
