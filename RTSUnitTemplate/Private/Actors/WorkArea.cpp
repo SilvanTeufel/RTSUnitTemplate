@@ -1187,6 +1187,16 @@ void AWorkArea::HandleBuildArea(AWorkingUnitBase* Worker, AUnitBase* UnitBase, A
 		}else if (this == Worker->BuildArea && (Building != nullptr || !StartedBuilding) && CanAffordConstruction)
 		{
 			SwitchBuildArea(Worker, UnitBase, ResourceGameMode);
+		}else if (this == Worker->BuildArea && StartedBuilding && Building == nullptr && !bFinalBuildingSpawned
+			&& !IsExtensionArea && !bConstructionUnitBuildsAlone && AllowAddingWorkers
+			&& (Workers.Contains(Worker) || MaxWorkerCount <= 0 || Workers.Num() < MaxWorkerCount))
+		{
+			// A helper for a site that is already being built: it joins. Its own arrival (GoToBuild -> Build signal)
+			// starts the build cast and the build processor speeds the site up per extra worker. This overlap comes
+			// earlier - at the edge of the area - and the branch below used to throw every helper out again
+			// ("someone else already builds"), so several workers sent to one site ended with one builder
+			// (reported 10.12.2026). Paid already at the start, nothing to charge here.
+			AddWorkerToArray(Worker);
 		}else if(this == Worker->BuildArea &&  Worker->GetUnitState() != UnitData::Build)
 		{
 			UnitBase->SetUEPathfinding = true;
@@ -1290,6 +1300,12 @@ void AWorkArea::AddResourceAmount(float Amount)
 		const float Ratio = MaxAvailableResourceAmount > KINDA_SMALL_NUMBER ? AvailableResourceAmount / MaxAvailableResourceAmount : 0.f;
 		Multicast_SetScale(FVector(FMath::Lerp(0.4f, 1.0f, FMath::Clamp(Ratio, 0.f, 1.f))));
 	}
+}
+
+bool AWorkArea::IsPlacementAllowed_Implementation(FText& OutReason)
+{
+    // Default: no extra rule. Projects override this in a child class.
+    return true;
 }
 
 void AWorkArea::TemporarilyChangeMaterial()
@@ -1398,6 +1414,8 @@ void AWorkArea::SetupMID()
 				WorkAreaMID->SetTextureParameterValue(NormalTexParameterName, NormalTexParameterValue);
 			if (SpecTexParameterValue)
 				WorkAreaMID->SetTextureParameterValue(SpecTexParameterName, SpecTexParameterValue);
+			if (BuildColorTint.A > 0.f)
+				WorkAreaMID->SetVectorParameterValue(ColorTintParameterName, BuildColorTint);
 			if (!GetWorld()->GetTimerManager().IsTimerActive(ChangeMaterialTimerHandle))
 			{
 				Mesh->SetMaterial(0, WorkAreaMID);
@@ -1429,6 +1447,8 @@ void AWorkArea::SetupMID()
 				SlotMID->SetTextureParameterValue(NormalTexParameterName, Tex.Normal);
 			if (Tex.Spec)
 				SlotMID->SetTextureParameterValue(SpecTexParameterName, Tex.Spec);
+			if (BuildColorTint.A > 0.f)
+				SlotMID->SetVectorParameterValue(ColorTintParameterName, BuildColorTint);
 			AdditionalSlotMIDs.Add(SlotMID);
 		}
 	}

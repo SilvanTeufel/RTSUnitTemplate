@@ -337,6 +337,17 @@ private:
 	double FlightVFXLandingSince = -1.0;
 	void UpdateFlightVFX();
 
+	/**
+	 * A base that flies and lands somewhere else (DataCenter "migration", tester 10.12.2026): roads and the
+	 * workers on their way to it still pointed at the old site. Watches IsFlying on the server and, once it
+	 * landed, rebuilds the roads and sends the workers that head for a base to the closest one again.
+	 */
+	FTimerHandle RelocationWatchHandle;
+	bool bRelocationWasFlying = false;
+	FTimerHandle RelocationRedispatchHandle;
+	void WatchBaseRelocation();
+	void OnBaseRelocated();
+
 	FTimerHandle ExtractionTimerHandle;
 
 	/** A resource place was linked at least once - with bDieWhenResourceDepleted losing it kills the building. */
@@ -669,6 +680,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate,
 	          meta = (EditCondition = "bExtensionAutoDistance"))
 	float ExtensionGap = 20.f;
+
+	/**
+	 * An extension whose mesh sits sideways off its actor (ISM relative Y) keeps that offset in the SAME world
+	 * direction on the opposite side of this host. Without it the snap turns the extension by 180 deg there and the
+	 * offset flips to the other end (09.12.2026: CybernaticFactory, Ascension Module fitted on one long side only).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	bool bExtensionMirrorSideOffset = false;
+
+	/**
+	 * Centre-to-centre distance for an extension on each side of this host (+X, -X, +Y, -Y), when
+	 * bExtensionAutoDistance is on: host mesh edge on that side + the extension's extent towards the host + ExtensionGap.
+	 * Both footprints come from the ISM meshes WITH their component offset, yaw and scale (07.12.2026: the
+	 * CybernaticFactory mesh sits 55 uu off-centre, Extension D is turned 90 deg - the old half-width formula
+	 * buried the extension on one side). The extension's inner side is its local -X (the snap turns +X outwards),
+	 * turned by ExtensionRotationOffset. Returns false when a footprint is unknown (then ExtensionOffset applies).
+	 */
+	bool GetExtensionSideDistances(TSubclassOf<class AWorkArea> ExtensionArea, float OutDist[4]) const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool ExtensionMovementAllowed = false;

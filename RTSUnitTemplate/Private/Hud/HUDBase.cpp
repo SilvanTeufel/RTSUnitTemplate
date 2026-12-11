@@ -3,6 +3,8 @@
 
 // HUDBase.h (Corresponding Header)
 #include "Hud/HUDBase.h"
+#include "Components/BuildPlacementPreviewComponent.h"
+#include "Controller/PlayerController/ExtendedControllerBase.h"
 
 // Engine Headers
 #include "Engine/World.h"
@@ -43,6 +45,7 @@
 #include "Actors/WorkArea.h"
 #include "Actors/FogActor.h"   // resource worker counts must not read through the fog
 #include "Actors/Waypoint.h"
+#include "Mass/FollowedUnitMarkerProcessor.h"
 
 
 void AHUDBase::DrawDashedLine3D(const FVector& InStart, const FVector& InEnd, float DashLen, float GapLen, FColor Color, float Thickness, float ZOffset)
@@ -1406,11 +1409,78 @@ void AHUDBase::DrawMaterialWall(const FVector& Start, const FVector& End, float 
 	Canvas->DrawItem(TriItem);
 }
 
+void AHUDBase::DrawFollowedLeaders()
+{
+	const UWorld* World = GetWorld();
+	const TArray<FFollowedLeaderMark>& Marks = UFollowedUnitMarkerProcessor::GetMarks(World);
+	if (Marks.Num() == 0 || !Canvas)
+	{
+		return;
+	}
+	const float Thickness = GetDefault<UFollowedUnitMarkerProcessor>()->LineThickness;
+	const float MarkerZOffset = GetDefault<UFollowedUnitMarkerProcessor>()->MarkerZOffset;
+	const float T = World->GetTimeSeconds();
+	constexpr int32 Segments = 40;
+	for (const FFollowedLeaderMark& Mark : Marks)
+	{
+		const AUnitBase* Unit = Mark.Unit.Get();
+		if (!Unit)
+		{
+			continue;
+		}
+		float CapsuleRadius = 0.f, HalfHeight = 0.f;
+		Unit->GetSimpleCollisionCylinder(CapsuleRadius, HalfHeight);
+		FVector Centre = Unit->GetMassActorLocation() - FVector(0.f, 0.f, HalfHeight);
+		// Lower than the capsule bottom (reported 10.12.2026: "a bit lower"; measured: the capsule bottom of ground
+		// units is already at ground height, so a plain offset is what moves it down on screen).
+		Centre.Z += MarkerZOffset;
+		const float R = Mark.Radius;
+		auto ToScreen = [this](const FVector& P, FVector2D& Out)
+		{
+			const FVector S = Project(P, true);
+			Out = FVector2D(S.X, S.Y);
+			return S.Z > 0.f;
+		};
+		// Ring
+		FVector2D Prev;
+		bool bPrev = ToScreen(Centre + FVector(R, 0.f, 0.f), Prev);
+		for (int32 i = 1; i <= Segments; ++i)
+		{
+			const float A = 2.f * PI * i / Segments;
+			FVector2D Cur;
+			const bool bCur = ToScreen(Centre + FVector(FMath::Cos(A) * R, FMath::Sin(A) * R, 0.f), Cur);
+			if (bPrev && bCur)
+			{
+				DrawLine(Prev.X, Prev.Y, Cur.X, Cur.Y, Mark.Colour, Thickness);
+			}
+			Prev = Cur;
+			bPrev = bCur;
+		}
+		// Three chevrons outside the ring, turning slowly and nudging inwards: "these units follow this one".
+		const float Nudge = 0.06f * R * (0.5f + 0.5f * FMath::Sin(T * 3.f));
+		for (int32 k = 0; k < 3; ++k)
+		{
+			const float A = T * 0.6f + k * 2.f * PI / 3.f;
+			const FVector Dir(FMath::Cos(A), FMath::Sin(A), 0.f);
+			const FVector Side(-Dir.Y, Dir.X, 0.f);
+			const FVector Tip = Centre + Dir * (R * 1.08f - Nudge);
+			const FVector Back = Centre + Dir * (R * 1.3f - Nudge);
+			FVector2D TipS, LeftS, RightS;
+			if (ToScreen(Tip, TipS) && ToScreen(Back + Side * R * 0.14f, LeftS) && ToScreen(Back - Side * R * 0.14f, RightS))
+			{
+				DrawLine(TipS.X, TipS.Y, LeftS.X, LeftS.Y, Mark.Colour, Thickness);
+				DrawLine(TipS.X, TipS.Y, RightS.X, RightS.Y, Mark.Colour, Thickness);
+			}
+		}
+	}
+}
+
 void AHUDBase::DrawHUD()
 {
 	Super::DrawHUD();
 
 	DrawAllSelectedUnitsIndicators();
+	DrawFollowedLeaders();
 	DrawAllHealthBars();
 	DrawAllResourceCounts();
 	DrawLogisticsAmounts();
@@ -1473,8 +1543,66 @@ void AHUDBase::DrawHUD()
 	// Before HandleSelectionRectangle: that call can rebuild SelectedUnits (and empties it every
 	// frame while bSelectFriendly is true), so anything reading the selection must run first.
 	DrawFormationLinePreview();
+	DrawBuildPlacementArrow();
 
 	HandleSelectionRectangle();
+}
+
+void AHUDBase::DrawBuildPlacementArrow()
+{
+	const AExtendedControllerBase* PC = Cast<AExtendedControllerBase>(GetOwningPlayerController());
+	const UBuildPlacementPreviewComponent* Preview = PC ? PC->BuildPlacementPreview.Get() : nullptr;
+	FVector From, To;
+	if (!Preview || !Canvas || !Preview->GetOffsetArrow(From, To))
+	{
+		return;
+	}
+
+	FVector2D S, E;
+	if (!PC->ProjectWorldLocationToScreen(From, S) || !PC->ProjectWorldLocationToScreen(To, E))
+	{
+		return;
+	}
+	const FVector2D Delta = E - S;
+	const float Len = Delta.Size();
+	const float Head = Preview->ArrowHeadSize;
+	if (Len < Head * 1.5f)
+	{
+		return;
+	}
+	const FVector2D Dir = Delta / Len;
+	const FVector2D Side(-Dir.Y, Dir.X);
+	const FVector2D HeadBase = E - Dir * Head;
+
+	const FLinearColor Color = Preview->ArrowColor;
+	const FLinearColor Shadow(0.f, 0.f, 0.f, 0.55f * Color.A);
+	const float Thick = Preview->ArrowThickness;
+	const float Dash = FMath::Max(1.f, Preview->ArrowDashLength);
+	const float Gap = FMath::Max(0.f, Preview->ArrowGapLength);
+	const float LineLen = Len - Head;
+
+	// Dark under-stroke first so the line stays readable on bright sand.
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		const FLinearColor& C = Pass == 0 ? Shadow : Color;
+		const float T = Pass == 0 ? Thick + 2.f : Thick;
+		int32 Guard = 0;
+		for (float Pos = 0.f; Pos < LineLen && Guard < 512; Pos += Dash + Gap, ++Guard)
+		{
+			const FVector2D A = S + Dir * Pos;
+			const FVector2D B = S + Dir * FMath::Min(Pos + Dash, LineLen);
+			DrawLine(A.X, A.Y, B.X, B.Y, C, T);
+		}
+
+		const float Grow = Pass == 0 ? 1.5f : 0.f;
+		const FVector2D Tip = E + Dir * Grow;
+		const FVector2D L = HeadBase - Dir * Grow + Side * (Head * 0.55f + Grow);
+		const FVector2D R = HeadBase - Dir * Grow - Side * (Head * 0.55f + Grow);
+		FCanvasTriangleItem TriItem(Tip, L, R, GWhiteTexture);
+		TriItem.SetColor(C);
+		TriItem.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(TriItem);
+	}
 }
 
 void AHUDBase::UpdateFormationPath(const TArray<FVector>& Path, const TArray<FVector>& SlotPositions)
@@ -3105,12 +3233,26 @@ void AHUDBase::DrawDamageNumbers()
 		const float Pop = (Age < PopDuration)
 			? FMath::Lerp(1.25f, 1.f, Age / PopDuration)
 			: 1.f;
-		const float FinalScale = (TextSize * Pop) / Font->LegacyFontSize;
-
+		// A runtime-cached font is rasterised at its font info size and Scale only magnifies the finished glyph
+		// bitmap - at LegacyFontSize 24 a 50 pt number with pop was a 2.6x upscale and looked pixelated (most of
+		// all in big fights, where the high-damage numbers are the big ones). So the size goes into the font info
+		// instead and the glyphs are rasterised at the size they are drawn. Whole points keep the glyph cache small.
+		const float DrawSize = TextSize * Pop;
+		const bool bRuntimeFont = Font->FontCacheType == EFontCacheType::Runtime;
 		FCanvasTextItem TextItem(FVector2D(ScreenPos.X, ScreenPos.Y), Label, Font, Color);
 		TextItem.bCentreX = true;
 		TextItem.bCentreY = true;
-		TextItem.Scale = FVector2D(FinalScale, FinalScale);
+		if (bRuntimeFont)
+		{
+			FSlateFontInfo SizedFont = Font->GetLegacySlateFontInfo();
+			SizedFont.Size = FMath::Max(1.f, FMath::RoundToFloat(DrawSize));
+			TextItem.SlateFontInfo = SizedFont;
+		}
+		else
+		{
+			const float FinalScale = DrawSize / Font->LegacyFontSize;
+			TextItem.Scale = FVector2D(FinalScale, FinalScale);
+		}
 		TextItem.BlendMode = SE_BLEND_Translucent;
 
 		// Dunkle Kontur. Ohne sie verschwindet eine helle Zahl ueber hellem Boden und eine

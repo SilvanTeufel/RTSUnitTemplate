@@ -67,6 +67,7 @@ static TAutoConsoleVariable<float> CVarRTS_WallPreviewInterpSpeed(
 #include "Actors/AIExpansionSite.h"
 #include "Subsystems/UnitVisualManager.h"
 #include "Core/UnitData.h"
+#include "Components/BuildPlacementPreviewComponent.h"
 #include "Core/RTSUnitUtils.h"
 #include "Core/RTSUnitGeometry.h"
 
@@ -223,6 +224,85 @@ namespace
 static void GatherBlockersByBounds(UWorld* World, const FVector& TestCenter, const FVector& TestExtent,
                                    const TArray<AActor*>& ActorsToIgnore, TArray<AActor*>& OutActors);
 
+namespace WallSpan
+{
+	/** One obstacle of the wall span test: the actor and its footprint shapes. */
+	struct FObstacle
+	{
+		const AActor* Actor = nullptr;
+		RTSUnitGeometry::FShapeSet Shapes;
+	};
+
+	/** Does the wall A-B come closer than Grenze to the footprint? (cheap circle pre-filter first) */
+	static bool Hits(const RTSUnitGeometry::FShapeSet& Formen, const FVector2D& A, const FVector2D& B, float Grenze)
+	{
+		if (!Formen.bValid)
+		{
+			return false;
+		}
+		const FVector2D Achse(Formen.BroadStart.X, Formen.BroadStart.Y);
+		const FVector2D AB = B - A;
+		const float Len2 = AB.SizeSquared();
+		const float T = Len2 > KINDA_SMALL_NUMBER ? FMath::Clamp(FVector2D::DotProduct(Achse - A, AB) / Len2, 0.f, 1.f) : 0.f;
+		if ((Achse - (A + AB * T)).Size() > Formen.BroadRadius + Grenze)
+		{
+			return false;
+		}
+		return RTSUnitGeometry::SegmentDistanceToFootprint2D(Formen, A, B) <= Grenze;
+	}
+
+	/** Everything that can block a wall: living buildings (not of the towers' own kind) and build areas. */
+	static void Collect(UWorld* World, const TArray<AActor*>& ActorsToIgnore, UClass* BauartDerEndpunkte, TArray<FObstacle>& Out)
+	{
+		for (TActorIterator<ABuildingBase> It(World); It; ++It)
+		{
+			ABuildingBase* Kandidat = *It;
+			if (!IsValid(Kandidat) || ActorsToIgnore.Contains(Kandidat) || IsDeadForPlacement(Kandidat))
+			{
+				continue;
+			}
+
+			// ANDERE TUERME DERSELBEN ART SIND KEINE SPERRE (22.09.2026): WallTower stehen bauartbedingt
+			// in einer Reihe, ein dritter Turm zwischen zweien ist der Normalfall.
+			if (BauartDerEndpunkte && Kandidat->GetClass() == BauartDerEndpunkte)
+			{
+				continue;
+			}
+
+			FObstacle Entry;
+			Entry.Actor = Kandidat;
+			if (RTSUnitGeometry::BuildForUnit(Kandidat, Entry.Shapes))
+			{
+				Out.Add(MoveTemp(Entry));
+			}
+		}
+
+		// Nur Bauplaetze blockieren; Ressourcenstellen sind keine Hindernisse - dieselbe Regel wie
+		// bei der Ablagepruefung, sonst koennte die KI neben Ressourcen gar nicht mehr bauen.
+		for (TActorIterator<AWorkArea> It(World); It; ++It)
+		{
+			AWorkArea* Flaeche = *It;
+			if (!IsValid(Flaeche) || ActorsToIgnore.Contains(Flaeche) || Flaeche->Type != WorkAreaData::BuildArea || !Flaeche->Mesh)
+			{
+				continue;
+			}
+			const FBoxSphereBounds Bounds = Flaeche->Mesh->Bounds;
+			FObstacle Entry;
+			Entry.Actor = Flaeche;
+			RTSUnitGeometry::FShapeSet& Formen = Entry.Shapes;
+			Formen.bBox = true;
+			Formen.BoxCenter = Bounds.Origin;
+			Formen.BoxRotation = FQuat::Identity;
+			Formen.BoxExtent = Bounds.BoxExtent;
+			Formen.BroadStart = FVector(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z - Bounds.BoxExtent.Z);
+			Formen.BroadEnd = FVector(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z + Bounds.BoxExtent.Z);
+			Formen.BroadRadius = FVector2D(Bounds.BoxExtent.X, Bounds.BoxExtent.Y).Size();
+			Formen.bValid = true;
+			Out.Add(MoveTemp(Entry));
+		}
+	}
+}
+
 /**
  * Liegt etwas auf der STRECKE zwischen zwei Tuermen, das die Energiewand blockiert?
  *
@@ -256,75 +336,20 @@ static const AActor* FindBlockerAlongWallSpan(UWorld* World, const FVector& VonO
 	//
 	// Jetzt: Strecke gegen Kapsel, BoxCollision-Box und Mesh-Box (RTSUnitGeometry), jede als
 	// gedrehter Grundriss, verankert an der Mass-Entitaet. Breite = Wandbreite, nicht Flaechenbreite.
+	// The obstacle list is shared with the placement preview (WallSpan::Collect), which tests many spans at once.
 	const FVector2D A(VonOrt.X, VonOrt.Y);
 	const FVector2D B(BisOrt.X, BisOrt.Y);
 	const float Grenze = FMath::Max(0.f, SpannBreite * 0.5f + Spielraum);
 
-	auto Blockiert = [&](const RTSUnitGeometry::FShapeSet& Formen) -> bool
+	TArray<WallSpan::FObstacle> Obstacles;
+	WallSpan::Collect(World, ActorsToIgnore, BauartDerEndpunkte, Obstacles);
+	for (const WallSpan::FObstacle& Obstacle : Obstacles)
 	{
-		if (!Formen.bValid)
+		if (WallSpan::Hits(Obstacle.Shapes, A, B, Grenze))
 		{
-			return false;
-		}
-		// Billiger Vorfilter ueber den Umkreis.
-		const FVector2D Achse(Formen.BroadStart.X, Formen.BroadStart.Y);
-		const FVector2D AB = B - A;
-		const float Len2 = AB.SizeSquared();
-		const float T = Len2 > KINDA_SMALL_NUMBER ? FMath::Clamp(FVector2D::DotProduct(Achse - A, AB) / Len2, 0.f, 1.f) : 0.f;
-		if ((Achse - (A + AB * T)).Size() > Formen.BroadRadius + Grenze)
-		{
-			return false;
-		}
-		return RTSUnitGeometry::SegmentDistanceToFootprint2D(Formen, A, B) <= Grenze;
-	};
-
-	for (TActorIterator<ABuildingBase> It(World); It; ++It)
-	{
-		ABuildingBase* Kandidat = *It;
-		if (!IsValid(Kandidat) || ActorsToIgnore.Contains(Kandidat) || IsDeadForPlacement(Kandidat))
-		{
-			continue;
-		}
-
-		// ANDERE TUERME DERSELBEN ART SIND KEINE SPERRE (22.09.2026): WallTower stehen bauartbedingt
-		// in einer Reihe, ein dritter Turm zwischen zweien ist der Normalfall.
-		if (BauartDerEndpunkte && Kandidat->GetClass() == BauartDerEndpunkte)
-		{
-			continue;
-		}
-
-		RTSUnitGeometry::FShapeSet Formen;
-		if (RTSUnitGeometry::BuildForUnit(Kandidat, Formen) && Blockiert(Formen))
-		{
-			return Kandidat;
+			return Obstacle.Actor;
 		}
 	}
-
-	// Nur Bauplaetze blockieren; Ressourcenstellen sind keine Hindernisse - dieselbe Regel wie
-	// bei der Ablagepruefung, sonst koennte die KI neben Ressourcen gar nicht mehr bauen.
-	for (TActorIterator<AWorkArea> It(World); It; ++It)
-	{
-		AWorkArea* Flaeche = *It;
-		if (!IsValid(Flaeche) || ActorsToIgnore.Contains(Flaeche) || Flaeche->Type != WorkAreaData::BuildArea || !Flaeche->Mesh)
-		{
-			continue;
-		}
-		const FBoxSphereBounds Bounds = Flaeche->Mesh->Bounds;
-		RTSUnitGeometry::FShapeSet Formen;
-		Formen.bBox = true;
-		Formen.BoxCenter = Bounds.Origin;
-		Formen.BoxRotation = FQuat::Identity;
-		Formen.BoxExtent = Bounds.BoxExtent;
-		Formen.BroadStart = FVector(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z - Bounds.BoxExtent.Z);
-		Formen.BroadEnd = FVector(Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z + Bounds.BoxExtent.Z);
-		Formen.BroadRadius = FVector2D(Bounds.BoxExtent.X, Bounds.BoxExtent.Y).Size();
-		Formen.bValid = true;
-		if (Blockiert(Formen))
-		{
-			return Flaeche;
-		}
-	}
-
 	return nullptr;
 }
 
@@ -467,6 +492,14 @@ void AExtendedControllerBase::BeginPlay()
 			ExtractionSignalHandle = SignalSubsystem->GetSignalDelegateByName(UnitSignals::ResourceExtraction)
 				.AddUFunction(this, GET_FUNCTION_NAME_CHECKED(AExtendedControllerBase, HandleExtractionSignal));
 		}
+
+		// Placement preview only for the player in front of this screen - never for a remote controller.
+		if (bShowBuildPlacementPreview && !BuildPlacementPreview)
+		{
+			UClass* PreviewClass = BuildPlacementPreviewClass ? *BuildPlacementPreviewClass : UBuildPlacementPreviewComponent::StaticClass();
+			BuildPlacementPreview = NewObject<UBuildPlacementPreviewComponent>(this, PreviewClass, TEXT("BuildPlacementPreview"));
+			BuildPlacementPreview->RegisterComponent();
+		}
 	}
 
 
@@ -480,6 +513,7 @@ void AExtendedControllerBase::Tick(float DeltaSeconds)
 
 	MoveDraggedUnit_Implementation(DeltaSeconds);
 	MoveWorkArea_Local(DeltaSeconds);
+	ShowWorkAreaPlacementHookFeedback();
 
 	if (IsLocalController())
 	{
@@ -1128,30 +1162,74 @@ void AExtendedControllerBase::AddAbilityIndex(int Add)
 }
 
 
+// Hotkey without a selection picks a worker near the camera. Busy workers only come second: a worker that is
+// repairing (or on its way to) would be pulled off the repair by the build key. Preferred are workers that
+// gather (or walk to a resource / back to base with cargo) and idle ones; within a tier the closest wins.
+static AUnitBase* PickWorkerForHotkey(UWorld* World, const TArray<AActor*>& AllUnits, const FVector& Position, int32 PlayerTeamId)
+{
+	const FMassEntityManager* EM = nullptr;
+	if (UMassEntitySubsystem* MassSubsystem = World ? World->GetSubsystem<UMassEntitySubsystem>() : nullptr)
+	{
+		EM = &MassSubsystem->GetEntityManager();
+	}
+	auto HasTag = [EM](const AUnitBase* Unit, const UScriptStruct* Tag)
+	{
+		if (!EM || !Unit->MassActorBindingComponent)
+		{
+			return false;
+		}
+		const FMassEntityHandle H = Unit->MassActorBindingComponent->GetMassEntityHandle();
+		return EM->IsEntityValid(H) && DoesEntityHaveTag(*EM, H, Tag);
+	};
+
+	AUnitBase* Best = nullptr;
+	int32 BestTier = MAX_int32;
+	float BestDistSq = FLT_MAX;
+	for (AActor* UnitActor : AllUnits)
+	{
+		AUnitBase* Unit = Cast<AUnitBase>(UnitActor);
+		// cargo in a transporter is not selectable
+		if (!Unit || !Unit->IsWorker || Unit->TeamId != PlayerTeamId || Unit->BuildArea || !Unit->CanBeSelected
+			|| Unit->IsInsideTransport || Unit->GetUnitState() == UnitData::Dead)
+		{
+			continue;
+		}
+		const UnitData::EState S = Unit->GetUnitState();
+		int32 Tier = 1; // idle or anything else
+		if (S == UnitData::Build || S == UnitData::GoToBuild || Unit->CurrentDraggedWorkArea
+			|| HasTag(Unit, FMassStateBuildTag::StaticStruct()) || HasTag(Unit, FMassStateGoToBuildTag::StaticStruct()))
+		{
+			Tier = 3;
+		}
+		else if (S == UnitData::Repair || S == UnitData::GoToRepair
+			|| HasTag(Unit, FMassStateRepairTag::StaticStruct()) || HasTag(Unit, FMassStateGoToRepairTag::StaticStruct()))
+		{
+			Tier = 2;
+		}
+		else if (S == UnitData::ResourceExtraction || S == UnitData::GoToResourceExtraction || S == UnitData::GoToBase
+			|| HasTag(Unit, FMassStateResourceExtractionTag::StaticStruct())
+			|| HasTag(Unit, FMassStateGoToResourceExtractionTag::StaticStruct())
+			|| HasTag(Unit, FMassStateGoToBaseTag::StaticStruct()))
+		{
+			Tier = 0;
+		}
+		const float DistSq = FVector::DistSquared(Position, Unit->GetMassActorLocation());
+		if (Tier < BestTier || (Tier == BestTier && DistSq < BestDistSq))
+		{
+			Best = Unit;
+			BestTier = Tier;
+			BestDistSq = DistSq;
+		}
+	}
+	return Best;
+}
+
 void AExtendedControllerBase::GetClosestUnitTo(FVector Position, int PlayerTeamId, EGASAbilityInputID InputID)
 {
 		if(!RTSGameMode || !RTSGameMode->AllUnits.Num()) return;
-	
-		AUnitBase* ClosestUnit = nullptr;
-		float ClosestDistanceSquared = FLT_MAX;
-		// If we are on the server, run the logic directly.
-		for (AActor* UnitActor  : RTSGameMode->AllUnits)
-		{
- 			// Cast to AGASUnit to make sure it's of the correct type
-			AUnitBase* Unit = Cast<AUnitBase>(UnitActor);
-			// Check if the unit is valid and has the same TeamId as the camera and is eligible for selection
-			if (Unit && Unit->IsWorker && Unit->TeamId == PlayerTeamId && !Unit->BuildArea && Unit->CanBeSelected && !Unit->IsInsideTransport) // cargo in a transporter is not selectable
-			{
-				float DistanceSquared = FVector::DistSquared(Position, Unit->GetMassActorLocation());
-				// Check if this unit is closer than the currently tracked closest unit
-				if (DistanceSquared < ClosestDistanceSquared)
-				{
-					ClosestDistanceSquared = DistanceSquared;
-					ClosestUnit = Unit;
-				}
-			}
-		}
-		
+
+		AUnitBase* ClosestUnit = PickWorkerForHotkey(GetWorld(), RTSGameMode->AllUnits, Position, PlayerTeamId);
+
 		if (ClosestUnit)
 		{
 	
@@ -1164,28 +1242,9 @@ void AExtendedControllerBase::GetClosestUnitTo(FVector Position, int PlayerTeamI
 
 void AExtendedControllerBase::ServerGetClosestUnitTo_Implementation(FVector Position, int PlayerTeamId, EGASAbilityInputID InputID)
 {
-
 	if(!RTSGameMode || !RTSGameMode->AllUnits.Num()) return;
-	
-	AUnitBase* ClosestUnit = nullptr;
-	float ClosestDistanceSquared = FLT_MAX;
 
-	for (AActor* UnitActor : RTSGameMode->AllUnits)
-	{
-		// Cast to AUnitBase to make sure it's of the correct type
-		AUnitBase* Unit = Cast<AUnitBase>(UnitActor);
-		// Check if the unit is valid, belongs to the player, is a worker, not building, and is selectable
-		if (Unit && Unit->IsWorker && Unit->TeamId == PlayerTeamId && !Unit->BuildArea && Unit->CanBeSelected && !Unit->IsInsideTransport) // cargo in a transporter is not selectable
-		{
-			float DistanceSquared = FVector::DistSquared(Position, Unit->GetMassActorLocation());
-			// Check if this unit is closer than the currently tracked closest unit
-			if (DistanceSquared < ClosestDistanceSquared)
-			{
-				ClosestDistanceSquared = DistanceSquared;
-				ClosestUnit = Unit;
-			}
-		}
-	}
+	AUnitBase* ClosestUnit = PickWorkerForHotkey(GetWorld(), RTSGameMode->AllUnits, Position, PlayerTeamId);
 
 	// After finding the closest unit, notify the client
 	ClientReceiveClosestUnit(ClosestUnit, InputID);
@@ -1419,7 +1478,16 @@ void AExtendedControllerBase::ActivateKeyboardAbilitiesOnMultipleUnits(EGASAbili
 	// Zuschauer duerfen anwaehlen, aber nicht befehlen (siehe IsSpectatorController).
 	if (IsSpectatorController()) return;
 
-	if (AltIsPressed || IsCtrlPressed) return;
+	if (AltIsPressed || IsCtrlPressed)
+	{
+		// DIAGNOSE Hotkey-Klemmer (28.11.2026, bleibt bis abbestellt): eine Zahl-Taste, die wegen eines
+		// Modifikator-Flags nichts tut. Siehe LogHotkeyNoEffect.
+		if (IsLocalController() && !bIsAi)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[HotkeyDiag] Key %d blocked: Alt=%d Ctrl=%d"), static_cast<int32>(InputID), AltIsPressed ? 1 : 0, IsCtrlPressed ? 1 : 0);
+		}
+		return;
+	}
 
 	// 1. Identify the ability class from the current selection and InputID
 	int32 AbilityIndex = static_cast<int32>(InputID) - static_cast<int32>(EGASAbilityInputID::AbilityOne);
@@ -1486,6 +1554,68 @@ void AExtendedControllerBase::ActivateKeyboardAbilitiesOnMultipleUnits(EGASAbili
 
 				CurrentUnit = Candidate;
 				break;
+			}
+		}
+		else if (CurrentUnit && CurrentUnit->IsWorker && SelectedUnits.Num() > 1)
+		{
+			// A player with several workers selected: the build key goes to the focused worker - unless that
+			// one is busy building (it would leave its site) or repairing. Then take a free worker of the
+			// selection, a repairing one only when no free one is there.
+			// The Mass state tag is the truth: a worker sent to repair while a placeholder state ran gets the
+			// GoToRepair TAG at once, but its actor UnitState keeps the old value for a while - it then looked
+			// free, was picked first and the build key pulled it off the repair. Check both.
+			UMassEntitySubsystem* StateMassSubsystem = GetWorld() ? GetWorld()->GetSubsystem<UMassEntitySubsystem>() : nullptr;
+			auto HasStateTag = [StateMassSubsystem](const AUnitBase* W, const UScriptStruct* Tag)
+			{
+				if (!StateMassSubsystem || !W->MassActorBindingComponent)
+				{
+					return false;
+				}
+				const FMassEntityManager& EM = StateMassSubsystem->GetEntityManager();
+				const FMassEntityHandle H = W->MassActorBindingComponent->GetMassEntityHandle();
+				return EM.IsEntityValid(H) && DoesEntityHaveTag(EM, H, Tag);
+			};
+			auto IsBuilding = [&HasStateTag](const AUnitBase* W)
+			{
+				const UnitData::EState S = W->GetUnitState();
+				return W->CurrentDraggedWorkArea || W->BuildArea || S == UnitData::Build || S == UnitData::GoToBuild
+					|| HasStateTag(W, FMassStateBuildTag::StaticStruct()) || HasStateTag(W, FMassStateGoToBuildTag::StaticStruct());
+			};
+			auto IsRepairing = [&HasStateTag](const AUnitBase* W)
+			{
+				const UnitData::EState S = W->GetUnitState();
+				return S == UnitData::Repair || S == UnitData::GoToRepair
+					|| HasStateTag(W, FMassStateRepairTag::StaticStruct()) || HasStateTag(W, FMassStateGoToRepairTag::StaticStruct());
+			};
+			if (IsBuilding(CurrentUnit) || IsRepairing(CurrentUnit))
+			{
+				AUnitBase* Repairing = nullptr;
+				AUnitBase* Free = nullptr;
+				for (AUnitBase* Candidate : SelectedUnits)
+				{
+					if (!IsValid(Candidate) || !Candidate->IsWorker || !Candidate->CanActivateAbilities
+						|| Candidate->GetUnitState() == UnitData::Dead || IsBuilding(Candidate))
+					{
+						continue;
+					}
+					if (!IsRepairing(Candidate))
+					{
+						Free = Candidate;
+						break;
+					}
+					if (!Repairing)
+					{
+						Repairing = Candidate;
+					}
+				}
+				if (Free)
+				{
+					CurrentUnit = Free;
+				}
+				else if (Repairing && IsBuilding(CurrentUnit))
+				{
+					CurrentUnit = Repairing;
+				}
 			}
 		}
 
@@ -1585,7 +1715,7 @@ void AExtendedControllerBase::ActivateKeyboardAbilitiesOnMultipleUnits(EGASAbili
 
 			// A player fired a combat unit's ability: from now on the page may move on to the next group
 			// as soon as this one has nothing left to fire (TickAutoAbilityScroll, every widget update).
-			if (bActivatedAny && bAutoAbilityScroll && IsLocalController() && CurrentUnit && !CurrentUnit->IsWorker)
+			if (bActivatedAny && bAutoAbilityScroll && IsLocalController() && CurrentUnit && !CurrentUnit->IsWorker && !CurrentUnit->bIsBuilding)
 			{
 				AutoAbilityScrollArmedUntil = GetWorld()->GetTimeSeconds() + AutoAbilityScrollWindow;
 				AutoAbilityScrollFrom = CurrentUnit;
@@ -1636,6 +1766,25 @@ void AExtendedControllerBase::ActivateKeyboardAbilitiesOnMultipleUnits(EGASAbili
 	{
 		bUsedKeyboardAbilityBeforeClick = true;
 	}
+	else if (IsLocalController() && !bIsAi)
+	{
+		LogHotkeyNoEffect(InputID, AbilityClass);
+	}
+}
+
+void AExtendedControllerBase::LogHotkeyNoEffect(EGASAbilityInputID InputID, TSubclassOf<UGameplayAbilityBase> AbilityClass) const
+{
+	// DIAGNOSE Hotkey-Klemmer (28.11.2026, Nutzer: "1,2,3,4 haengt manchmal, Tab repariert es"). Bleibt stehen
+	// bis abbestellt. Schreibt nur, wenn eine Zahl-Taste NICHTS ausgeloest hat - zusammen mit der Tab-Zeile
+	// ([HotkeyDiag] Tab ...) zeigt das, welcher Zustand klemmt: Auswahl Controller gegen HUD, Seite, Fokus.
+	const AUnitBase* Focused = SelectedUnits.IsValidIndex(CurrentUnitWidgetIndex) ? SelectedUnits[CurrentUnitWidgetIndex] : nullptr;
+	UE_LOG(LogTemp, Warning,
+		TEXT("[HotkeyDiag] Key %d no effect: Ability=%s Sel=%d HudSel=%d WidgetIdx=%d Page=%d Unit=%s Worker=%d CanAct=%d State=%d Shift=%d"),
+		static_cast<int32>(InputID), AbilityClass ? *AbilityClass->GetName() : TEXT("none"),
+		SelectedUnits.Num(), HUDBase ? HUDBase->SelectedUnits.Num() : -1, CurrentUnitWidgetIndex, AbilityArrayIndex,
+		Focused ? *Focused->GetName() : TEXT("none"), Focused && Focused->IsWorker ? 1 : 0,
+		Focused && Focused->CanActivateAbilities ? 1 : 0, Focused ? static_cast<int32>(Focused->GetUnitState()) : -1,
+		IsShiftPressed ? 1 : 0);
 }
 
 void AExtendedControllerBase::SetAbilityInputHeld(EGASAbilityInputID InputID, bool bIsHeld)
@@ -3084,7 +3233,21 @@ void AExtendedControllerBase::PerformWorkAreaDistanceResolution(AWorkArea* Dragg
 
 // ------------------------------------------------------------------------------------------
 
-void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, const FVector& MouseLocation, FVector& OutLocation, FRotator& OutRotation)
+// The snap math of GetSnappedExtensionTransform with the host's location and bounds passed in, so the
+// placement preview can evaluate thousands of cursor cells without fetching the bounds for each one.
+static void ComputeSnappedExtension(const ABuildingBase* Unit, const FVector& UnitLoc, float AbsX, float AbsY,
+	const FVector& MouseLocation, FVector& OutLocation, FRotator& OutRotation, const float* SideDist = nullptr,
+	float MirrorSideOffsetY = 0.f);
+
+// Sideways mesh offset (ISM relative Y) of the extension an area builds - for ABuildingBase::bExtensionMirrorSideOffset.
+static float ExtensionMeshSideOffset(TSubclassOf<AWorkArea> ExtensionArea)
+{
+	const AWorkArea* AreaCDO = ExtensionArea ? ExtensionArea->GetDefaultObject<AWorkArea>() : nullptr;
+	const AMassUnitBase* Ext = AreaCDO && AreaCDO->BuildingClass ? Cast<AMassUnitBase>(AreaCDO->BuildingClass->GetDefaultObject()) : nullptr;
+	return Ext && Ext->ISMComponent ? static_cast<float>(Ext->ISMComponent->GetRelativeLocation().Y) : 0.f;
+}
+
+void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, const FVector& MouseLocation, FVector& OutLocation, FRotator& OutRotation, TSubclassOf<AWorkArea> ExtensionArea)
 {
     if (!Unit) return;
     const FVector UnitLoc = Unit->GetMassActorLocation();
@@ -3093,6 +3256,20 @@ void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, 
 
     const float AbsX = Unit->ExtensionOffset.X + UnitExtentBounds.X;
     const float AbsY = Unit->ExtensionOffset.Y + UnitExtentBounds.Y;
+    // bExtensionAutoDistance: distance per side from the real meshes (ABuildingBase::GetExtensionSideDistances).
+    float SideDist[4];
+    const bool bSides = Unit->bExtensionAutoDistance && Unit->GetExtensionSideDistances(ExtensionArea, SideDist);
+    ComputeSnappedExtension(Unit, UnitLoc, AbsX, AbsY, MouseLocation, OutLocation, OutRotation, bSides ? SideDist : nullptr,
+        Unit->bExtensionMirrorSideOffset ? ExtensionMeshSideOffset(ExtensionArea) : 0.f);
+}
+
+static void ComputeSnappedExtension(const ABuildingBase* Unit, const FVector& UnitLoc, float AbsX, float AbsY,
+	const FVector& MouseLocation, FVector& OutLocation, FRotator& OutRotation, const float* SideDist,
+	float MirrorSideOffsetY)
+{
+    // Per side (+X, -X, +Y, -Y) when the host computes it from the meshes, else the one value per axis.
+    auto DistX = [&](float Sign) { return SideDist ? (Sign >= 0.f ? SideDist[0] : SideDist[1]) : AbsX; };
+    auto DistY = [&](float Sign) { return SideDist ? (Sign >= 0.f ? SideDist[2] : SideDist[3]) : AbsY; };
     FVector2D Delta2D(MouseLocation.X - UnitLoc.X, MouseLocation.Y - UnitLoc.Y);
     const float MouseDist = Delta2D.Size();
 
@@ -3111,8 +3288,8 @@ void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, 
                 
                 float SnappedRad = FMath::DegreesToRadians(DesiredYaw);
                 float CosA = FMath::Cos(SnappedRad), SinA = FMath::Sin(SnappedRad);
-                float TargetX = (FMath::Abs(CosA) > 0.1f) ? (FMath::Sign(CosA) * AbsX) : 0.f;
-                float TargetY = (FMath::Abs(SinA) > 0.1f) ? (FMath::Sign(SinA) * AbsY) : 0.f;
+                float TargetX = (FMath::Abs(CosA) > 0.1f) ? (FMath::Sign(CosA) * DistX(CosA)) : 0.f;
+                float TargetY = (FMath::Abs(SinA) > 0.1f) ? (FMath::Sign(SinA) * DistY(SinA)) : 0.f;
 
                 float Dist = Unit->ExtensionMovementAllowed ? FMath::Min(MouseDist, FVector2D(TargetX, TargetY).Size()) : FVector2D(TargetX, TargetY).Size();
                 Offset = FVector(CosA * Dist, SinA * Dist, 0.f);
@@ -3123,11 +3300,11 @@ void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, 
             // 4-Wege (90°) Logik
             if (FMath::Abs(Delta2D.X) >= FMath::Abs(Delta2D.Y)) {
                 float SignX = (Delta2D.X >= 0.f) ? 1.f : -1.f;
-                Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), AbsX) : AbsX);
+                Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), DistX(SignX)) : DistX(SignX));
                 DesiredYaw = (SignX > 0.f) ? 0.f : 180.f;
             } else {
                 float SignY = (Delta2D.Y >= 0.f) ? 1.f : -1.f;
-                Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), AbsY) : AbsY);
+                Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), DistY(SignY)) : DistY(SignY));
                 DesiredYaw = (SignY > 0.f) ? 90.f : 270.f;
             }
             break;
@@ -3142,14 +3319,14 @@ void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, 
                         ? FMath::Sign(Unit->ExtensionOffset.X) 
                         : ((Delta2D.X >= 0.f) ? 1.f : -1.f);
                     if (SignX == 0.f) SignX = 1.f;
-                    Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), AbsX) : AbsX);
+                    Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), DistX(SignX)) : DistX(SignX));
                     DesiredYaw = (SignX > 0.f) ? 0.f : 180.f;
                 } else {
                     float SignY = (Unit->ExtensionSnapMethod == EExtensionSnapMethod::Snap1Way) 
                         ? FMath::Sign(Unit->ExtensionOffset.Y) 
                         : ((Delta2D.Y >= 0.f) ? 1.f : -1.f);
                     if (SignY == 0.f) SignY = 1.f;
-                    Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), AbsY) : AbsY);
+                    Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), DistY(SignY)) : DistY(SignY));
                     DesiredYaw = (SignY > 0.f) ? 90.f : 270.f;
                 }
             }
@@ -3173,6 +3350,17 @@ void AExtendedControllerBase::GetSnappedExtensionTransform(ABuildingBase* Unit, 
     OutLocation = UnitLoc + Offset;
     OutRotation = FRotator(0.f, DesiredYaw, 0.f);
 
+    // bExtensionMirrorSideOffset: on the turned sides (-X, -Y) the mesh's sideways offset would point the other way -
+    // move the extension back by twice that offset, so it lies in the same world direction on both sides.
+    if (!FMath::IsNearlyZero(MirrorSideOffsetY))
+    {
+        const float Side = FRotator::NormalizeAxis(DesiredYaw - Unit->ExtensionRotationOffset);
+        const bool bTurnedSide = FMath::Abs(Side) > 135.f || (Side < -45.f && Side > -135.f);
+        if (bTurnedSide)
+        {
+            OutLocation -= OutRotation.RotateVector(FVector::RightVector) * (2.f * MirrorSideOffsetY);
+        }
+    }
 }
 
 void AExtendedControllerBase::UpdateExtensionWorkAreaPosition(AWorkArea* DraggedWorkArea, ABuildingBase* Unit, float DeltaSeconds)
@@ -3321,7 +3509,7 @@ void AExtendedControllerBase::UpdateExtensionWorkAreaPosition(AWorkArea* Dragged
 
 	FVector TargetLoc;
 	FRotator TargetRot;
-	GetSnappedExtensionTransform(Unit, StableMouseLocation, TargetLoc, TargetRot);
+	GetSnappedExtensionTransform(Unit, StableMouseLocation, TargetLoc, TargetRot, DraggedWorkArea->GetClass());
 
 	// Woher stammt die Hoehe in DIESEM Bild?
 	//
@@ -3342,8 +3530,16 @@ void AExtendedControllerBase::UpdateExtensionWorkAreaPosition(AWorkArea* Dragged
 	// Reach limit check helper
 	FVector UnitCenterBounds, UnitExtentBounds(100.f, 100.f, 100.f);
 	GetActorBoundsForSnap(Unit, UnitCenterBounds, UnitExtentBounds);
-	const float AbsX = Unit->ExtensionOffset.X + UnitExtentBounds.X;
-	const float AbsY = Unit->ExtensionOffset.Y + UnitExtentBounds.Y;
+	float AbsX = Unit->ExtensionOffset.X + UnitExtentBounds.X;
+	float AbsY = Unit->ExtensionOffset.Y + UnitExtentBounds.Y;
+	{
+		float SideDist[4];
+		if (Unit->bExtensionAutoDistance && Unit->GetExtensionSideDistances(DraggedWorkArea->GetClass(), SideDist))
+		{
+			AbsX = FMath::Max(SideDist[0], SideDist[1]);
+			AbsY = FMath::Max(SideDist[2], SideDist[3]);
+		}
+	}
 	const float SnapBuffer = 200.f;
 
 	auto IsWithinSnapReach = [&](ABuildingBase* Target) -> bool
@@ -3960,6 +4156,26 @@ void AExtendedControllerBase::UpdateExtensionWorkAreaPosition(AWorkArea* Dragged
 		{
 			SperreVorschau();
 		}
+	}
+}
+
+void AExtendedControllerBase::ShowWorkAreaPlacementHookFeedback()
+{
+	// Only feedback: a project rule (AWorkArea::IsPlacementAllowed) that says "no" flashes the area like
+	// the built-in rules. Position, snapping and the drop itself are untouched; the drop asks again.
+	if (!IsLocalController() || SelectedUnits.Num() == 0 || !SelectedUnits[0])
+	{
+		return;
+	}
+	AWorkArea* DraggedWorkArea = SelectedUnits[0]->CurrentDraggedWorkArea;
+	if (!DraggedWorkArea || DraggedWorkArea->AreaDropped || DraggedWorkArea->PlannedBuilding || !DraggedWorkArea->TemporaryHighlightMaterial)
+	{
+		return;
+	}
+	FText Reason;
+	if (!DraggedWorkArea->IsPlacementAllowed(Reason))
+	{
+		DraggedWorkArea->TemporarilyChangeMaterial();
 	}
 }
 
@@ -5789,6 +6005,562 @@ static const AActor* FindPlacementIntruder(UWorld* World, AWorkArea* Area, const
 	return nullptr;
 }
 
+bool AExtendedControllerBase::GetBuildCliffRule(const AWorkArea* DraggedWorkArea, FVector2D& OutBoundsOffset,
+	FVector2D& OutReach, TArray<FBox2D>& OutObstacles) const
+{
+	OutObstacles.Reset();
+	AWorkArea* Dragged = const_cast<AWorkArea*>(DraggedWorkArea);
+	UWorld* World = GetWorld();
+	if (!Dragged || !World || PlayerCliffClearance <= 0.f || BuildCliffCellSize <= 0.f
+		|| Dragged->IsExtensionArea || Dragged->bPlaceOnResource)
+	{
+		return false;
+	}
+
+	FVector DragC, DragE;
+	if (!GetActorBoundsForSnap(Dragged, DragC, DragE))
+	{
+		DragC = Dragged->GetActorLocation();
+		DragE = FVector(100.f);
+	}
+	OutBoundsOffset = FVector2D(DragC.X - Dragged->GetActorLocation().X, DragC.Y - Dragged->GetActorLocation().Y);
+	OutReach = FVector2D(DragE.X + PlayerCliffClearance, DragE.Y + PlayerCliffClearance);
+
+	// Buildings and work areas cut their own holes into the navmesh; building next to them stays allowed.
+	auto AddObstacle = [&](AActor* Other)
+	{
+		FVector OC, OE;
+		if (!GetActorBoundsForSnap(Other, OC, OE))
+		{
+			return;
+		}
+		const FVector2D Half(OE.X + BuildCliffObstacleMargin, OE.Y + BuildCliffObstacleMargin);
+		OutObstacles.Add(FBox2D(FVector2D(OC.X, OC.Y) - Half, FVector2D(OC.X, OC.Y) + Half));
+	};
+	for (TActorIterator<ABuildingBase> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			AddObstacle(*It);
+		}
+	}
+	for (TActorIterator<AWorkArea> It(World); It; ++It)
+	{
+		if (IsValid(*It) && *It != Dragged)
+		{
+			AddObstacle(*It);
+		}
+	}
+	return true;
+}
+
+bool AExtendedControllerBase::IsTooCloseToBuildCliff(const AWorkArea* DraggedWorkArea) const
+{
+	FVector2D Offset, Reach;
+	TArray<FBox2D> Obstacles;
+	if (!GetBuildCliffRule(DraggedWorkArea, Offset, Reach, Obstacles))
+	{
+		return false;
+	}
+	UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (!NavSys)
+	{
+		return false;
+	}
+
+	// Same lattice and the same probe as the placement grid (UBuildPlacementPreviewComponent::ProbeNavigation):
+	// every lattice point whose centre lies in footprint + clearance must be on the navmesh.
+	const float S = BuildCliffCellSize;
+	const FVector Loc = DraggedWorkArea->GetActorLocation();
+	const FVector2D C(Loc.X + Offset.X, Loc.Y + Offset.Y);
+	const int32 X0 = FMath::CeilToInt((C.X - Reach.X) / S - 0.5f);
+	const int32 X1 = FMath::FloorToInt((C.X + Reach.X) / S - 0.5f);
+	const int32 Y0 = FMath::CeilToInt((C.Y - Reach.Y) / S - 0.5f);
+	const int32 Y1 = FMath::FloorToInt((C.Y + Reach.Y) / S - 0.5f);
+	const FVector Extent(S * 0.5f, S * 0.5f, 1000.f);
+
+	for (int32 Y = Y0; Y <= Y1; ++Y)
+	{
+		for (int32 X = X0; X <= X1; ++X)
+		{
+			const FVector2D P((X + 0.5f) * S, (Y + 0.5f) * S);
+			bool bObstacle = false;
+			for (const FBox2D& Box : Obstacles)
+			{
+				if (Box.IsInside(P))
+				{
+					bObstacle = true;
+					break;
+				}
+			}
+			if (bObstacle)
+			{
+				continue;
+			}
+			FNavLocation NavLoc;
+			if (!NavSys->ProjectPointToNavigation(FVector(P.X, P.Y, Loc.Z), NavLoc, Extent))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool AExtendedControllerBase::ComputeBuildPlacementMask(const AWorkArea* InDragged, const AUnitBase* Initiator,
+	const FVector2D& GridOrigin, int32 Cells, float CellSize, TArray<uint8>& OutMask, bool& bOutResourceOnly,
+	bool& bOutNavIncluded) const
+{
+	// Read-only mirror of the rules in DropWorkAreaForUnit for a HUMAN drop (the player cliff margin is applied by
+	// UBuildPlacementPreviewComponent::UploadMask from its nav cache; the slope/cliff tests there are
+	// agent-only). Obstacles are stamped into the mask instead of testing every cell against every actor:
+	// cost = obstacles x cells they cover. Keep this in step with DropWorkAreaForUnit / EvaluatePlacement.
+	bOutResourceOnly = false;
+	bOutNavIncluded = false;
+	AWorkArea* Dragged = const_cast<AWorkArea*>(InDragged);
+	UWorld* World = GetWorld();
+	if (!Dragged || !World || Cells <= 0 || CellSize <= 0.f)
+	{
+		return false;
+	}
+
+	const int32 Num = Cells * Cells;
+	OutMask.SetNumUninitialized(Num);
+
+	// Fog: only what the local player sees or has seen (IsVisibleEnemy keeps buildings once seen).
+	const int32 LocalTeam = SelectableTeamId;
+	auto IsKnownBuilding = [LocalTeam](const ABuildingBase* B)
+	{
+		return !B->EnableFog || B->IsMyTeam || B->IsVisibleEnemy || B->TeamId == LocalTeam;
+	};
+	auto IsKnownArea = [LocalTeam](const AWorkArea* A)
+	{
+		if (A->TeamId == LocalTeam || A->IsNoBuildZone || A->IsResourcePlace())
+		{
+			return true;
+		}
+		return A->Mesh && !A->Mesh->bHiddenInGame;
+	};
+
+	if (Dragged->IsExtensionArea)
+	{
+		return ComputeExtensionPlacementMask(Dragged, Initiator, GridOrigin, Cells, CellSize, OutMask, bOutNavIncluded);
+	}
+
+	// Cell (X, Y) has its centre at GridOrigin + (X + 0.5, Y + 0.5) * CellSize.
+	auto CellRange = [&](float Min, float Max, float Orig, int32& OutA, int32& OutB)
+	{
+		OutA = FMath::Max(0, FMath::CeilToInt((Min - Orig) / CellSize - 0.5f));
+		OutB = FMath::Min(Cells - 1, FMath::FloorToInt((Max - Orig) / CellSize - 0.5f));
+	};
+	auto StampBox = [&](const FVector2D& Centre, const FVector2D& Half, uint8 Value)
+	{
+		if (Half.X <= 0.f || Half.Y <= 0.f) return;
+		int32 X0, X1, Y0, Y1;
+		CellRange(Centre.X - Half.X, Centre.X + Half.X, GridOrigin.X, X0, X1);
+		CellRange(Centre.Y - Half.Y, Centre.Y + Half.Y, GridOrigin.Y, Y0, Y1);
+		if (X1 < X0) return;
+		for (int32 Y = Y0; Y <= Y1; ++Y)
+		{
+			FMemory::Memset(OutMask.GetData() + Y * Cells + X0, Value, X1 - X0 + 1);
+		}
+	};
+	auto StampCircle = [&](const FVector2D& Centre, float Radius, uint8 Value)
+	{
+		if (Radius <= 0.f) return;
+		int32 X0, X1, Y0, Y1;
+		CellRange(Centre.X - Radius, Centre.X + Radius, GridOrigin.X, X0, X1);
+		CellRange(Centre.Y - Radius, Centre.Y + Radius, GridOrigin.Y, Y0, Y1);
+		const float RadiusSq = Radius * Radius;
+		for (int32 Y = Y0; Y <= Y1; ++Y)
+		{
+			const float DY = GridOrigin.Y + (Y + 0.5f) * CellSize - Centre.Y;
+			for (int32 X = X0; X <= X1; ++X)
+			{
+				const float DX = GridOrigin.X + (X + 0.5f) * CellSize - Centre.X;
+				if (DX * DX + DY * DY < RadiusSq)
+				{
+					OutMask[Y * Cells + X] = Value;
+				}
+			}
+		}
+	};
+
+	// Resource-bound areas: only free places of the required type are green, nothing else applies
+	// (DropWorkAreaForUnit puts the area on the place and skips the spacing rules).
+	if (Dragged->bPlaceOnResource)
+	{
+		bOutResourceOnly = true;
+		FMemory::Memset(OutMask.GetData(), 0, Num);
+		FVector PlaceC, PlaceE;
+		const float PlaceRadius = GetActorBoundsForSnap(Dragged, PlaceC, PlaceE)
+			? FMath::Max(150.f, FMath::Max(PlaceE.X, PlaceE.Y)) : 150.f;
+		for (TActorIterator<AWorkArea> It(World); It; ++It)
+		{
+			AWorkArea* Place = *It;
+			if (!IsValid(Place) || !Place->IsResourcePlace() || ConvertToResourceType(Place->Type) != Dragged->RequiredResourceType
+				|| Place->AvailableResourceAmount <= 0.f)
+			{
+				continue;
+			}
+			const bool bOccupiedByOther = Place->IsOccupiedByBuilding()
+				&& !(Place->OccupyingBuildArea == Dragged && !IsValid(Place->OccupyingBuilding));
+			if (!bOccupiedByOther)
+			{
+				StampCircle(FVector2D(Place->GetActorLocation()), PlaceRadius, 1);
+			}
+		}
+		return true;
+	}
+
+	FMemory::Memset(OutMask.GetData(), 1, Num);
+
+	FVector DragC, DragE;
+	if (!GetActorBoundsForSnap(Dragged, DragC, DragE))
+	{
+		DragC = Dragged->GetActorLocation();
+		DragE = FVector(100.f);
+	}
+	const float DragR = FMath::Max(DragE.X, DragE.Y);
+	// The rules measure from the bounds centre, a cell stands for the actor location.
+	const FVector2D BoundsOffset(DragC.X - Dragged->GetActorLocation().X, DragC.Y - Dragged->GetActorLocation().Y);
+	const FVector2D Window0 = GridOrigin;
+	const FVector2D Window1 = GridOrigin + FVector2D(Cells * CellSize);
+	auto NearWindow = [&](const FVector& C, float Reach)
+	{
+		return C.X + Reach >= Window0.X && C.X - Reach <= Window1.X && C.Y + Reach >= Window0.Y && C.Y - Reach <= Window1.Y;
+	};
+
+	// Would GetOverlappingActors report Other against the dragged area at all (EvaluatePlacement)?
+	const UPrimitiveComponent* DragPrim = Dragged->Mesh;
+	auto CanOverlap = [DragPrim](AActor* Other)
+	{
+		if (!DragPrim)
+		{
+			return true;
+		}
+		for (UActorComponent* Comp : Other->GetComponents())
+		{
+			const UPrimitiveComponent* Prim = Cast<UPrimitiveComponent>(Comp);
+			if (!Prim || !Prim->GetGenerateOverlapEvents() || !Prim->IsQueryCollisionEnabled())
+			{
+				continue;
+			}
+			if (Prim->GetCollisionResponseToChannel(DragPrim->GetCollisionObjectType()) == ECR_Ignore
+				|| DragPrim->GetCollisionResponseToChannel(Prim->GetCollisionObjectType()) == ECR_Ignore)
+			{
+				continue;
+			}
+			return true;
+		}
+		return false;
+	};
+
+	// Footprints may not interpenetrate by more than PlacementOverlapTolerance on both axes
+	// (RestBlocker in DropWorkAreaForUnit, overlap test in EvaluatePlacement).
+	auto StampFootprint = [&](AActor* Other, float Tolerance)
+	{
+		FVector OC, OE;
+		if (!GetActorBoundsForSnap(Other, OC, OE)) return;
+		const FVector2D Half(DragE.X + OE.X - Tolerance, DragE.Y + OE.Y - Tolerance);
+		if (!NearWindow(OC, FMath::Max(Half.X, Half.Y))) return;
+		StampBox(FVector2D(OC.X, OC.Y) - BoundsOffset, Half, 0);
+	};
+	// Centre distance rules (resource spacing, converter/stock spacing).
+	auto StampSpacing = [&](AActor* Other, bool bResource, bool bStock)
+	{
+		FVector OC, OE;
+		if (!GetActorBoundsForSnap(Other, OC, OE)) return;
+		const float OtherR = FMath::Max(OE.X, OE.Y);
+		float Required = 0.f;
+		if (bResource) Required = FMath::Max(Required, ResourceSpacing(Dragged, Other, DragR, OtherR));
+		if (bStock) Required = FMath::Max(Required, ConverterStockSpacing(Dragged, Other, DragR, OtherR));
+		Required -= PlacementSpacingTolerance;
+		if (Required <= 0.f || !NearWindow(OC, Required)) return;
+		StampCircle(FVector2D(OC.X, OC.Y) - BoundsOffset, Required, 0);
+	};
+
+	const bool bResourceRule = Dragged->DenyPlacementCloseToResources;
+	const bool bStockRule = (Dragged->ConverterStockGap > 0.f || Dragged->StockCollectorGap > 0.f)
+		&& PlacementBaseType(Dragged) != EBaseType::None;
+
+	for (TActorIterator<ABuildingBase> It(World); It; ++It)
+	{
+		ABuildingBase* Building = *It;
+		if (!IsValid(Building) || !IsKnownBuilding(Building))
+		{
+			continue;
+		}
+		if (!IsDeadForPlacement(Building))
+		{
+			StampFootprint(Building, PlacementOverlapTolerance);
+		}
+		if (bStockRule)
+		{
+			StampSpacing(Building, false, true);
+		}
+	}
+
+	for (TActorIterator<AWorkArea> It(World); It; ++It)
+	{
+		AWorkArea* Other = *It;
+		if (!IsValid(Other) || Other == Dragged || !IsKnownArea(Other))
+		{
+			continue;
+		}
+		if (Other->IsNoBuildZone)
+		{
+			// No-Build zones are strict: touching the edge already counts.
+			FVector OC, OE;
+			if (GetActorBoundsForSnap(Other, OC, OE))
+			{
+				StampBox(FVector2D(OC.X, OC.Y) - BoundsOffset, FVector2D(DragE.X + OE.X, DragE.Y + OE.Y), 0);
+			}
+			continue;
+		}
+		if (Other->Type == WorkAreaData::BuildArea || CanOverlap(Other))
+		{
+			StampFootprint(Other, PlacementOverlapTolerance);
+		}
+		const bool bIsResource = IsResourcePlace(Other);
+		if ((bResourceRule && bIsResource) || bStockRule)
+		{
+			StampSpacing(Other, bResourceRule && bIsResource, bStockRule);
+		}
+	}
+
+	if (Dragged->NeedsBeacon)
+	{
+		if (const URTSBeaconSubsystem* Beacons = World->GetSubsystem<URTSBeaconSubsystem>())
+		{
+			for (int32 Y = 0; Y < Cells; ++Y)
+			{
+				for (int32 X = 0; X < Cells; ++X)
+				{
+					uint8& Cell = OutMask[Y * Cells + X];
+					if (Cell && !Beacons->IsLocationInBeaconRange(FVector(GridOrigin.X + (X + 0.5f) * CellSize,
+						GridOrigin.Y + (Y + 0.5f) * CellSize, 0.f)))
+					{
+						Cell = 0;
+					}
+				}
+			}
+		}
+		else
+		{
+			FMemory::Memset(OutMask.GetData(), 0, Num);
+		}
+	}
+
+	return true;
+}
+
+bool AExtendedControllerBase::ComputeExtensionPlacementMask(AWorkArea* Dragged, const AUnitBase* Initiator,
+	const FVector2D& GridOrigin, int32 Cells, float CellSize, TArray<uint8>& OutMask, bool& bOutNavIncluded) const
+{
+	// The host the extension snaps to - the same resolution as MoveWorkArea_Local.
+	ABuildingBase* Host = Cast<ABuildingBase>(const_cast<AUnitBase*>(Initiator));
+	if (!Host)
+	{
+		if (const AWorkingUnitBase* Worker = Cast<AWorkingUnitBase>(Initiator))
+		{
+			Host = Worker->Base;
+		}
+	}
+	UWorld* World = GetWorld();
+	if (!IsValid(Host) || !World)
+	{
+		return false;
+	}
+	bOutNavIncluded = true;
+
+	const int32 LocalTeam = SelectableTeamId;
+	auto IsKnownBuilding = [LocalTeam](const ABuildingBase* B)
+	{
+		return !B->EnableFog || B->IsMyTeam || B->IsVisibleEnemy || B->TeamId == LocalTeam;
+	};
+
+	// Everything per host and per pass is fetched once; per spot only arithmetic, one trace and one nav query.
+	const FVector HostLoc = Host->GetMassActorLocation();
+	FVector HostC, HostE;
+	if (!GetActorBoundsForSnap(Host, HostC, HostE))
+	{
+		HostE = FVector(100.f);
+	}
+	float AbsX = Host->ExtensionOffset.X + HostE.X;
+	float AbsY = Host->ExtensionOffset.Y + HostE.Y;
+	float HostSideDist[4];
+	const bool bHostSides = Host->bExtensionAutoDistance && Host->GetExtensionSideDistances(Dragged->GetClass(), HostSideDist);
+	if (bHostSides)
+	{
+		AbsX = FMath::Max(HostSideDist[0], HostSideDist[1]);
+		AbsY = FMath::Max(HostSideDist[2], HostSideDist[3]);
+	}
+	FVector DragC, DragE;
+	if (!GetActorBoundsForSnap(Dragged, DragC, DragE))
+	{
+		DragE = FVector(100.f);
+	}
+	// Farthest any snapped spot can be from the host, plus the footprint - obstacles beyond do not matter.
+	const float Reach = FVector2D(AbsX, AbsY).Size() + FMath::Max(DragE.X, DragE.Y) + 600.f;
+	auto NearHost = [&](const FVector& C, float R)
+	{
+		return FVector2D::DistSquared(FVector2D(C.X, C.Y), FVector2D(HostLoc.X, HostLoc.Y)) <= FMath::Square(Reach + R);
+	};
+
+	// Ground under the host, measured like DropWorkAreaForUnit (corpses are not ground).
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(BuildPreviewExtensionGround), false);
+	TraceParams.AddIgnoredActor(Host);
+	TraceParams.AddIgnoredActor(Dragged);
+	for (TActorIterator<ABuildingBase> ItDead(World); ItDead; ++ItDead)
+	{
+		if (IsDeadForPlacement(*ItDead)) TraceParams.AddIgnoredActor(*ItDead);
+	}
+	auto GroundZAt = [&](const FVector& At, float Fallback)
+	{
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, At + FVector(0.f, 0.f, 1000.f), At - FVector(0.f, 0.f, 2000.f),
+			ECC_WorldStatic, TraceParams))
+		{
+			return (float)Hit.Location.Z;
+		}
+		return Fallback;
+	};
+	const float HostGroundZ = GroundZAt(HostLoc, HostLoc.Z);
+	const float ZThreshold = GetEffectiveExtensionGroundZThreshold(Host);
+	const float CurrentYaw = Dragged->GetActorRotation().Yaw;
+	const FVector2D BoundsOffset(DragC.X - Dragged->GetActorLocation().X, DragC.Y - Dragged->GetActorLocation().Y);
+
+	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+	const bool bHaveNav = NavSys && NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
+	const FVector NavExtent(CellSize * 0.5f, CellSize * 0.5f, 1000.f);
+
+	// Footprints for the FindPlacementIntruder test (host and its origin excluded, fog respected).
+	struct FFootprint { FVector2D C; FVector2D E; };
+	TArray<FFootprint> Footprints;
+	for (TActorIterator<ABuildingBase> It(World); It; ++It)
+	{
+		ABuildingBase* Other = *It;
+		if (!IsValid(Other) || IsDeadForPlacement(Other) || Other == Host || Other == Host->Origin || !IsKnownBuilding(Other))
+		{
+			continue;
+		}
+		FVector OC, OE;
+		if (GetActorBoundsForSnap(Other, OC, OE) && NearHost(OC, FMath::Max(OE.X, OE.Y)))
+		{
+			Footprints.Add({ FVector2D(OC.X, OC.Y), FVector2D(OE.X, OE.Y) });
+		}
+	}
+	for (TActorIterator<AWorkArea> It(World); It; ++It)
+	{
+		AWorkArea* Other = *It;
+		if (!IsValid(Other) || Other == Dragged || (Other->Type != WorkAreaData::BuildArea && !IsResourcePlace(Other)))
+		{
+			continue;
+		}
+		if (Other->TeamId != LocalTeam && !IsResourcePlace(Other) && !(Other->Mesh && !Other->Mesh->bHiddenInGame))
+		{
+			continue;
+		}
+		FVector OC, OE;
+		if (GetActorBoundsForSnap(Other, OC, OE) && NearHost(OC, FMath::Max(OE.X, OE.Y)))
+		{
+			Footprints.Add({ FVector2D(OC.X, OC.Y), FVector2D(OE.X, OE.Y) });
+		}
+	}
+	auto Intrudes = [&](const FVector2D& Centre, const FVector2D& Half) -> bool
+	{
+		for (const FFootprint& F : Footprints)
+		{
+			const float X = (Half.X + F.E.X) - FMath::Abs(Centre.X - F.C.X);
+			const float Y = (Half.Y + F.E.Y) - FMath::Abs(Centre.Y - F.C.Y);
+			const float Kleinere = FMath::Min(FMath::Min(Half.X, Half.Y), FMath::Min(F.E.X, F.E.Y));
+			if (FMath::Min(X, Y) > FMath::Max(PlacementOverlapTolerance, 0.5f * Kleinere))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	// Wall towers: the wall from the host to the spot may not run through a building (FindBlockerAlongWallSpan).
+	TArray<WallSpan::FObstacle> WallObstacles;
+	const float WallGrenze = FMath::Max(0.f, WallPathHalfWidth + WallSpanClearance);
+	if (Host->ExtensionMovementAllowed)
+	{
+		TArray<AActor*> SpanIgnore;
+		SpanIgnore.Add(Dragged);
+		SpanIgnore.Add(Host);
+		WallSpan::Collect(World, SpanIgnore, Host->GetClass(), WallObstacles);
+		WallObstacles.RemoveAllSwap([&](const WallSpan::FObstacle& O)
+		{
+			return !O.Shapes.bValid || !NearHost(O.Shapes.BroadStart, O.Shapes.BroadRadius);
+		});
+	}
+
+	// A cell stands for the cursor. Every cursor cell maps to a snapped spot; the snap methods only reach a
+	// few rays around the host, so the spots repeat - evaluate each spot cell once per pass.
+	TMap<FIntPoint, uint8> SpotVerdict;
+	const FVector2D WallStart(HostLoc.X, HostLoc.Y);
+	for (int32 Y = 0; Y < Cells; ++Y)
+	{
+		for (int32 X = 0; X < Cells; ++X)
+		{
+			const FVector Cursor(GridOrigin.X + (X + 0.5f) * CellSize, GridOrigin.Y + (Y + 0.5f) * CellSize, HostGroundZ);
+			FVector Spot;
+			FRotator SpotRot;
+			ComputeSnappedExtension(Host, HostLoc, AbsX, AbsY, Cursor, Spot, SpotRot, bHostSides ? HostSideDist : nullptr);
+			const FIntPoint SpotCell(FMath::FloorToInt(Spot.X / CellSize), FMath::FloorToInt(Spot.Y / CellSize));
+			if (const uint8* Known = SpotVerdict.Find(SpotCell))
+			{
+				OutMask[Y * Cells + X] = *Known;
+				continue;
+			}
+
+			bool bFree = true;
+			FVector Ground(Spot.X, Spot.Y, HostGroundZ);
+			if (bHaveNav)
+			{
+				FNavLocation NavLoc;
+				bFree = NavSys->ProjectPointToNavigation(Ground, NavLoc, NavExtent);
+				if (bFree)
+				{
+					Ground.Z = NavLoc.Location.Z;
+				}
+			}
+			if (bFree)
+			{
+				Ground.Z = GroundZAt(Ground, Ground.Z);
+				bFree = FMath::Abs(HostGroundZ - Ground.Z) <= ZThreshold;
+			}
+			if (bFree)
+			{
+				const float YawDelta = FMath::Abs(FRotator::NormalizeAxis(SpotRot.Yaw - CurrentYaw));
+				const bool bSwap = YawDelta > 45.f && YawDelta < 135.f;
+				const FVector2D Half = bSwap ? FVector2D(DragE.Y, DragE.X) : FVector2D(DragE.X, DragE.Y);
+				const FVector2D Off = bSwap ? FVector2D(BoundsOffset.Y, BoundsOffset.X) : BoundsOffset;
+				bFree = !Intrudes(FVector2D(Spot.X, Spot.Y) + Off, Half);
+			}
+			if (bFree)
+			{
+				const FVector2D WallEnd(Ground.X, Ground.Y);
+				for (const WallSpan::FObstacle& O : WallObstacles)
+				{
+					if (WallSpan::Hits(O.Shapes, WallStart, WallEnd, WallGrenze))
+					{
+						bFree = false;
+						break;
+					}
+				}
+			}
+			const uint8 Verdict = bFree ? 1 : 0;
+			SpotVerdict.Add(SpotCell, Verdict);
+			OutMask[Y * Cells + X] = Verdict;
+		}
+	}
+	return true;
+}
+
 bool AExtendedControllerBase::DropWorkAreaForUnit(AUnitBase* UnitBase, bool bWorkAreaIsSnapped, USoundBase* InDropWorkAreaFailedSound)
 {
 	if (!UnitBase)
@@ -5819,6 +6591,25 @@ bool AExtendedControllerBase::DropWorkAreaForUnit(AUnitBase* UnitBase, bool bWor
 
 	if (DraggedWorkArea && DraggedWorkArea->PlannedBuilding == false)
 	{
+		// Project placement rules (AWorkArea::IsPlacementAllowed, default true = no effect). A "no"
+		// is rejected exactly like the built-in rules further down.
+		FText PlacementDeniedReason;
+		if (!DraggedWorkArea->IsPlacementAllowed(PlacementDeniedReason))
+		{
+			UE_LOG(LogTemp, Log, TEXT("DropWorkAreaForUnit: rejected by IsPlacementAllowed of %s: %s"),
+			       *DraggedWorkArea->GetName(), *PlacementDeniedReason.ToString());
+			if (InDropWorkAreaFailedSound)
+			{
+				Client_PlaySound2D(InDropWorkAreaFailedSound);
+			}
+			DraggedWorkArea->Destroy();
+			UnitBase->BuildArea = nullptr;
+			UnitBase->CurrentDraggedWorkArea = nullptr;
+			CancelCurrentAbility(UnitBase);
+			SendWorkerToBase(UnitBase);
+			return true;
+		}
+
 		const bool bIsExtensionArea = DraggedWorkArea->IsExtensionArea;
 
 		// Defense areas belong at the FRONT of the base. The AI drops buildings under its camera, and the
@@ -6331,6 +7122,12 @@ bool AExtendedControllerBase::DropWorkAreaForUnit(AUnitBase* UnitBase, bool bWor
 					{
 						bOnSlope = true;
 					}
+				}
+
+				// Player: keep a margin to cliff edges (the agent has its own test above). Mirrored in the grid.
+				if (!bIsAi && !bOffNavMesh && IsTooCloseToBuildCliff(DraggedWorkArea))
+				{
+					bTooCloseToCliff = true;
 				}
 
 				return !((bIsOverlappingWithValidArea && !bWorkAreaIsSnapped) || bIsNoBuildZone
@@ -7092,7 +7889,7 @@ bool AExtendedControllerBase::DropWorkAreaForUnit(AUnitBase* UnitBase, bool bWor
 				FVector SnappedLoc;
 				FRotator SnappedRot;
 				// Erzwungener Snap basierend auf der aktuellen Geister-Position
-				GetSnappedExtensionTransform(InitiatingBuilding, DraggedWorkArea->GetActorLocation(), SnappedLoc, SnappedRot);
+				GetSnappedExtensionTransform(InitiatingBuilding, DraggedWorkArea->GetActorLocation(), SnappedLoc, SnappedRot, DraggedWorkArea->GetClass());
 				
 				SnappedLoc.Z = SavedZ; // Behalte die Bodenhöhe bei
 				DraggedWorkArea->SetActorLocation(SnappedLoc);
@@ -7928,10 +8725,60 @@ void AExtendedControllerBase::SelectUnitsWithTag_Implementation(FGameplayTag Tag
 	// Update the controller's selected units on the server immediately
 	// so that subsequent actions in the same frame/sequence (like Ability execution) can see it.
 	SelectedUnits = NewSelection;
-	CurrentUnitWidgetIndex = 0;
+	// First page: a unit with a usable ability (see GetHighestPriorityWidgetIndex), not blindly the first one.
+	CurrentUnitWidgetIndex = GetHighestPriorityWidgetIndex();
 
 	// Update the HUD with the sorted selection
 	// Call this on Server to sync to Client
+	Client_UpdateHUDSelection(NewSelection, TeamId);
+}
+
+void AExtendedControllerBase::SelectAllCombatUnits_Implementation(int TeamId)
+{
+	if (!RTSGameMode || !RTSGameMode->AllUnits.Num()) return;
+
+	AbilityArrayIndex = 0;
+
+	static const FGameplayTag CameraUnitRoot =
+		FGameplayTag::RequestGameplayTag(FName("Character.CameraUnit"), /*ErrorIfNotFound=*/false);
+
+	TArray<AUnitBase*> NewSelection;
+	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
+	{
+		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
+		if (!Unit || Unit->TeamId != TeamId || !Unit->CanBeSelected || Unit->GetUnitState() == UnitData::Dead)
+		{
+			continue;
+		}
+		if (Unit->IsWorker || Unit->bIsBuilding || Unit->IsA(AConstructionUnit::StaticClass()))
+		{
+			continue;
+		}
+		// Logistics units haul cargo and must not be sent into a fight with the army.
+		if (Unit->IsLogisticsUnit())
+		{
+			continue;
+		}
+		if (CameraUnitRoot.IsValid() && Unit->UnitTags.HasTag(CameraUnitRoot))
+		{
+			continue;
+		}
+		NewSelection.Add(Unit);
+	}
+
+	if (NewSelection.Num() > 1)
+	{
+		// Same order as the control groups: tier first, then the name (see SelectUnitsWithTag).
+		NewSelection.Sort([](const AUnitBase& A, const AUnitBase& B) -> bool
+		{
+			return ASpawnerUnit::IsBeforeInSelection(A, B);
+		});
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[SelectAllCombat] %d units of team %d."), NewSelection.Num(), TeamId);
+
+	SelectedUnits = NewSelection;
+	CurrentUnitWidgetIndex = GetHighestPriorityWidgetIndex();
 	Client_UpdateHUDSelection(NewSelection, TeamId);
 }
 
@@ -7977,8 +8824,8 @@ void AExtendedControllerBase::Client_UpdateHUDSelection_Implementation(const TAr
 		HUDBase->SelectedUnits.Emplace(NewUnit);
 		HUDBase->SelectedUnitsSet.Add(NewUnit);
 	}
-	CurrentUnitWidgetIndex = 0;
 	SelectedUnits = HUDBase->SelectedUnits;
+	CurrentUnitWidgetIndex = GetHighestPriorityWidgetIndex();
 }
 
 void AExtendedControllerBase::Client_DeselectSingleUnit_Implementation(AUnitBase* UnitToDeselect)
@@ -8104,13 +8951,14 @@ bool AExtendedControllerBase::IsDefaultAbilityReady(AUnitBase* Unit, TSubclassOf
 
 int32 AExtendedControllerBase::FindAutoAbilityScrollTarget(const TArray<AUnitBase*>& Units, int32 CurrentIndex) const
 {
-	if (!Units.IsValidIndex(CurrentIndex) || !IsValid(Units[CurrentIndex]) || Units[CurrentIndex]->IsWorker)
+	// Workers and buildings never take part: neither as the page we leave nor as a target.
+	if (!Units.IsValidIndex(CurrentIndex) || !IsValid(Units[CurrentIndex]) || Units[CurrentIndex]->IsWorker || Units[CurrentIndex]->bIsBuilding)
 	{
 		return INDEX_NONE;
 	}
 	auto IsCandidate = [](const AUnitBase* U)
 	{
-		return IsValid(U) && !U->IsWorker && U->CanActivateAbilities
+		return IsValid(U) && !U->IsWorker && !U->bIsBuilding && U->CanActivateAbilities
 			&& U->GetUnitState() != UnitData::Dead && U->DefaultAbilities.Num() > 0;
 	};
 	// A group is what one page shows: all units with the same AbilitySelectionTag (AddToCurrentUnitWidgetIndex
@@ -8307,7 +9155,7 @@ void AExtendedControllerBase::LoadUnits_Implementation(const TArray<AUnitBase*>&
 					float Distance = FVector::Dist2D(UnitsToLoad[i]->GetActorLocation(), Transporter->GetActorLocation());
 
 					// If the unit is within 250 units, load it instantly.
-					if (Distance <= Transporter->InstantLoadRange)
+					if (Distance <= Transporter->InstantLoadRange && !Transporter->LandsToLoad())
 					{
 						Transporter->LoadUnit(UnitsToLoad[i]);
 					}
@@ -8336,6 +9184,7 @@ void AExtendedControllerBase::LoadUnits_Implementation(const TArray<AUnitBase*>&
 			}
 			
 			SetUnitState_Replication(Transporter,0);
+				Transporter->BeginLandForLoad(UnitsToLoad);
 
 		}else
 		{
@@ -8441,6 +9290,38 @@ bool AExtendedControllerBase::CheckClickOnWorkArea(FHitResult Hit_Pawn)
 			if (ConstructionUnit && ConstructionUnit->WorkArea && !ConstructionUnit->WorkArea->IsExtensionArea)
 			{
 				WorkArea = ConstructionUnit->WorkArea;
+			}
+		}
+
+		// Fallback over the footprint: once a site has started, its mesh is hidden (bHideMeshOnBuildStart) and a
+		// trace goes straight through to the ground - measured 10.12.2026: 49 of 49 traces over a running
+		// Singularian site hit only the Landscape. The workers then got a plain move order and stood next to the
+		// site. A click inside the footprint of an own, unfinished build site counts as a click on that site.
+		if (!WorkArea && !Base)
+		{
+			const FVector ClickPoint = Hit_Pawn.ImpactPoint;
+			float BestDistSq = TNumericLimits<float>::Max();
+			for (TActorIterator<AWorkArea> It(GetWorld()); It; ++It)
+			{
+				AWorkArea* Candidate = *It;
+				if (!IsValid(Candidate) || Candidate->Type != WorkAreaData::BuildArea || Candidate->IsExtensionArea
+					|| Candidate->Building || Candidate->bFinalBuildingSpawned
+					|| (Candidate->TeamId != 0 && Candidate->TeamId != SelectableTeamId))
+				{
+					continue;
+				}
+				float Half = 150.f;
+				if (const UStaticMeshComponent* FlaechenMesh = Candidate->Mesh)
+				{
+					const FVector Extent = FlaechenMesh->Bounds.BoxExtent;
+					Half = FMath::Max(Half, FMath::Max(Extent.X, Extent.Y));
+				}
+				const float DistSq = FVector::DistSquared2D(ClickPoint, Candidate->GetActorLocation());
+				if (DistSq <= FMath::Square(Half) && DistSq < BestDistSq)
+				{
+					BestDistSq = DistSq;
+					WorkArea = Candidate;
+				}
 			}
 		}
 

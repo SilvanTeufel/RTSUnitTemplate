@@ -9,6 +9,7 @@ class USoundBase;
 class AUnitBase;
 class AAbilityIndicator;
 class UGameplayAbilityBase;
+class UBuildPlacementPreviewComponent;
 
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
@@ -358,6 +359,24 @@ public:
 	float PlacementOverlapTolerance = 60.f;
 
 	/**
+	 * Player placement only (the agent has AICliffClearance). How far past its footprint the navmesh must
+	 * still be there in every direction, so a building no longer sits right on a cliff edge. Measured on a
+	 * fixed world lattice of BuildCliffCellSize: every lattice point inside footprint + clearance must
+	 * project onto the navmesh. Gaps that a building or work area cuts into the navmesh do not count (see
+	 * BuildCliffObstacleMargin). Only affects placing buildings, not movement. 0 = off.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap, meta = (ClampMin = "0.0", ClampMax = "2000.0"))
+	float PlayerCliffClearance = 250.f;
+
+	/** Lattice of the player cliff test; keep it equal to the CellSize of the placement grid, then grid and drop agree exactly. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap, meta = (ClampMin = "25.0"))
+	float BuildCliffCellSize = 100.f;
+
+	/** A navmesh gap within this distance of a building / work area footprint is that obstacle, not a cliff. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap, meta = (ClampMin = "0.0"))
+	float BuildCliffObstacleMargin = 450.f;
+
+	/**
 	 * Groesster Hoehenunterschied (Sockel zu Sockel), bei dem zwei Gebaeude noch eine Energiewand
 	 * bilden duerfen.
 	 *
@@ -593,9 +612,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void MoveWorkArea_Local(float DeltaSeconds);
 
+	/** While dragging: flashes the area when AWorkArea::IsPlacementAllowed says no (feedback only). */
+	void ShowWorkAreaPlacementHookFeedback();
+
 	void UpdateExtensionWorkAreaPosition(class AWorkArea* DraggedWorkArea, class ABuildingBase* Unit, float DeltaSeconds);
 
-	void GetSnappedExtensionTransform(class ABuildingBase* Unit, const FVector& MouseLocation, FVector& OutLocation, FRotator& OutRotation);
+	void GetSnappedExtensionTransform(class ABuildingBase* Unit, const FVector& MouseLocation, FVector& OutLocation, FRotator& OutRotation, TSubclassOf<class AWorkArea> ExtensionArea = nullptr);
 	
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void Server_FinalizeWorkAreaPosition(AWorkArea* DraggedArea, FTransform NewActorTransform, AUnitBase* UnitBase);
@@ -615,6 +637,54 @@ public:
 
 	// Internal helpers to simplify MoveWorkArea_Local logic (non-UFUNCTION)
 	bool TraceMouseToGround(FVector& OutMouseGround, FHitResult& OutHit) const;
+
+	/**
+	 * Placement preview (visual only): fills OutMask (Cells x Cells, row = world Y, column = world X, first
+	 * cell at GridOrigin) with 1 where the dragged area's actor location may stand and 0 where one of the
+	 * rules of DropWorkAreaForUnit forbids it - footprint overlap with buildings and work areas, No-Build
+	 * zones, resource spacing, converter/stock spacing, beacon range. The navmesh is left to the caller
+	 * (cached per cell). Only what the local player can see or knows counts as an obstacle, so the grid
+	 * does not reveal buildings hidden in the fog. bOutResourceOnly: the area may only stand on a free
+	 * resource place; those are the only free cells.
+	 * Extension areas (Initiator = the selected unit that drags them): a cell stands for the CURSOR - it is
+	 * green when releasing the mouse there drops the extension where GetSnappedExtensionTransform puts it:
+	 * navmesh, ground height against the host, footprint, wall span. bOutNavIncluded: the mask already
+	 * contains the navmesh test, the caller must not apply its per-cell cache. Returns false when no grid
+	 * applies (extension without host). Changes nothing.
+	 */
+	bool ComputeBuildPlacementMask(const AWorkArea* DraggedWorkArea, const AUnitBase* Initiator, const FVector2D& GridOrigin,
+		int32 Cells, float CellSize, TArray<uint8>& OutMask, bool& bOutResourceOnly, bool& bOutNavIncluded) const;
+
+	/**
+	 * Player cliff rule, shared by DropWorkAreaForUnit and the placement grid. OutBoundsOffset = bounds centre
+	 * minus actor location, OutReach = half size of the tested rectangle (footprint + PlayerCliffClearance),
+	 * OutObstacles = footprints (+ BuildCliffObstacleMargin) whose navmesh gaps are not cliffs.
+	 * Returns false when the rule does not apply to this area (off, extension, resource-bound).
+	 */
+	bool GetBuildCliffRule(const AWorkArea* DraggedWorkArea, FVector2D& OutBoundsOffset, FVector2D& OutReach,
+		TArray<FBox2D>& OutObstacles) const;
+
+	/** Player cliff rule at the area's current location (navmesh queries on the BuildCliffCellSize lattice). */
+	bool IsTooCloseToBuildCliff(const AWorkArea* DraggedWorkArea) const;
+
+	/** Diagnostics: a number key that triggered nothing (see ActivateKeyboardAbilitiesOnMultipleUnits). */
+	void LogHotkeyNoEffect(EGASAbilityInputID InputID, TSubclassOf<UGameplayAbilityBase> AbilityClass) const;
+
+	/** Extension branch of ComputeBuildPlacementMask: cells are cursor positions, see there. */
+	bool ComputeExtensionPlacementMask(AWorkArea* Dragged, const AUnitBase* Initiator, const FVector2D& GridOrigin,
+		int32 Cells, float CellSize, TArray<uint8>& OutMask, bool& bOutNavIncluded) const;
+
+	/** Local red/green grid and offset arrow while dragging a build area. Created only on the local controller. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category = "RTS|Building")
+	TObjectPtr<UBuildPlacementPreviewComponent> BuildPlacementPreview;
+
+	/** Show the placement preview (grid + offset arrow) for the local player. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTS|Building")
+	bool bShowBuildPlacementPreview = true;
+
+	/** Class of the placement preview (subclass it to change colours, cell size or the material). None = UBuildPlacementPreviewComponent. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTS|Building")
+	TSubclassOf<UBuildPlacementPreviewComponent> BuildPlacementPreviewClass;
 
 	/** Zieht einen Punkt senkrecht auf die Landschaft herunter. Liefert false, wenn unter dem Punkt
 	 *  keine Landschaft liegt - dann bleibt der Aufrufer beim urspruenglichen Treffer. */
@@ -734,6 +804,11 @@ public:
 
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void SelectUnitsWithTag(FGameplayTag Tag, int TeamId);
+
+	/** Selects every own combat unit: alive and selectable, no workers, buildings, construction sites or camera units.
+	 * Bound to a button in the TaggedUnitSelector and to ERTSKeyAction::SelectAllCombat. */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
+	void SelectAllCombatUnits(int TeamId);
 
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void Server_AssignTagToSelectedUnits(FGameplayTag Tag, const TArray<AUnitBase*>& Units, int TeamId);

@@ -309,6 +309,9 @@ private:
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Selection")
 	int32 SelectionVeryCoarseThreshold = 350;
 	void DrawAllSelectedUnitsIndicators();
+
+	/** Thin ring + three turning chevrons under units others follow (UFollowedUnitMarkerProcessor). */
+	void DrawFollowedLeaders();
 	void DrawAllHealthBars();
 	void DrawStackedHealthBar(AUnitBase* Unit, const FVector& BaseLoc, const FVector2D& ScreenPos, float WorldRadius, const FHealthBarSettings& Settings, const FVector& RightV);
 	void DrawLevelText(AUnitBase* Unit, const FVector2D& ScreenPos, const FHealthBarSettings& Settings);
@@ -814,6 +817,9 @@ public:
 	void DrawMaterialBar(const FVector2D& Pos, const FVector2D& Size, float FillPct, const FLinearColor& FillColor, bool bVertical);
 
 	void DrawDashedLine3D(const FVector& Start, const FVector& End, float DashLen, float GapLen, FColor Color, float Thickness, float ZOffset);
+
+	/** Orange dashed arrow cursor -> dragged build area (UBuildPlacementPreviewComponent::GetOffsetArrow). */
+	void DrawBuildPlacementArrow();
 
 	// High-level: project a world polyline and draw it as one continuous material ribbon.
 	void DrawRibbonLine3D(const TArray<FVector>& WorldPoints, UMaterialInterface* Material,

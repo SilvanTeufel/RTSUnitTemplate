@@ -166,6 +166,18 @@ public:
 
 	UFUNCTION()
 	void OnRep_CurrentDraggedWorkArea();
+
+	/** Last ability activated on this unit (set in UGameplayAbilityBase::ActivateAbility, server and predicting client). */
+	UPROPERTY(Transient)
+	TSubclassOf<class UGameplayAbilityBase> LastActivatedAbilityClass;
+
+	/**
+	 * The ability that spawned CurrentDraggedWorkArea (copied from LastActivatedAbilityClass when the area is spawned).
+	 * Server_HandleAbilityUnderCursor reads its bKeepSelectionAfterAbility on the drop click - the unit has no
+	 * CurrentSnapshot while dragging, and the ability index sent with the click is the PAGE, not the slot.
+	 */
+	UPROPERTY(Transient)
+	TSubclassOf<class UGameplayAbilityBase> DraggedWorkAreaAbilityClass;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	UNiagaraComponent* Niagara_Build;
