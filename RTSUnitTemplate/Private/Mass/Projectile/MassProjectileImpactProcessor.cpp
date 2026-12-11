@@ -154,7 +154,10 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 						if (AProjectile* ProjCDO = Projectile.ProjectileClass->GetDefaultObject<AProjectile>())
 						{
 							UObject* WorldCtx = Projectile.WorldContext.IsValid() ? Projectile.WorldContext.Get() : (UObject*)Context.GetWorld();
+							ProjCDO->BeginGroundHitMeshState(VisualList[i].ISMComponent.Get(), VisualList[i].InstanceIndex,
+								VisualList[i].VisualRelativeTransform * TransformList[i].GetTransform(), Projectile.FlightDirection * Projectile.Speed * 10.f);
 							ProjCDO->GroundHit(Projectile.LandscapeImpactLocation, WorldCtx, Projectile.AreaInfo, Projectile.TeamId);
+							ProjCDO->EndGroundHitMeshState();
 						}
 					}
 
@@ -288,6 +291,41 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 					if (Projectile.PiercedTargets >= Projectile.MaxPiercedTargets)
 					{
 						ProjContext.Defer().DestroyEntity(ProjEntity);
+
+						// Used up on a unit: area shells still explode on the ground below (see bGroundHitOnUnitImpact).
+						if (Projectile.bEnableLandscapeHit && Projectile.ProjectileClass && Context.GetWorld()->GetNetMode() != NM_Client)
+						{
+							AProjectile* ProjCDO = Projectile.ProjectileClass->GetDefaultObject<AProjectile>();
+							if (ProjCDO && ProjCDO->bGroundHitOnUnitImpact)
+							{
+								UWorld* HitWorld = Context.GetWorld();
+								// Fallback: straight below the hit unit. NOT LandscapeImpactLocation - that is where the shot
+								// would have met the ground behind the unit (measured: 1400 uu past the target).
+								FVector GroundPoint = UnitLocations[j];
+								FCollisionQueryParams DownParams(SCENE_QUERY_STAT(ProjectileGroundBelowUnit), false);
+								// Unit ISMs block WorldStatic and end a trace early, so they are ignored one by one.
+								for (int32 Try = 0; Try < 8; ++Try)
+								{
+									FHitResult Down;
+									if (!HitWorld->LineTraceSingleByChannel(Down, ProjPos + FVector(0.f, 0.f, 500.f), ProjPos - FVector(0.f, 0.f, 20000.f), ECC_WorldStatic, DownParams))
+									{
+										break;
+									}
+									if (Down.GetActor() && Down.GetActor()->IsA(AUnitBase::StaticClass()))
+									{
+										DownParams.AddIgnoredActor(Down.GetActor()); // a unit is no ground
+										continue;
+									}
+									GroundPoint = Down.ImpactPoint;
+									break;
+								}
+								UObject* WorldCtx = Projectile.WorldContext.IsValid() ? Projectile.WorldContext.Get() : (UObject*)HitWorld;
+								ProjCDO->BeginGroundHitMeshState(VisualList[i].ISMComponent.Get(), VisualList[i].InstanceIndex,
+									VisualList[i].VisualRelativeTransform * TransformList[i].GetTransform(), Projectile.FlightDirection * Projectile.Speed * 10.f);
+								ProjCDO->GroundHit(GroundPoint, WorldCtx, Projectile.AreaInfo, Projectile.TeamId);
+								ProjCDO->EndGroundHitMeshState();
+							}
+						}
 						
 						FMassProjectileVisualFragment& Visual = VisualList[i];
 						if (Visual.ISMComponent.IsValid() && Visual.InstanceIndex != INDEX_NONE)

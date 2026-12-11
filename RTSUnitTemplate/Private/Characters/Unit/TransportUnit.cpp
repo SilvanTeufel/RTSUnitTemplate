@@ -15,6 +15,16 @@
 #include "Mass/MassUnitVisualFragments.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "Subsystems/UnitVisualManager.h"
+#include "Actors/Waypoint.h"
+#include "Characters/Unit/UnitBase.h"
+#include "Engine/DataTable.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/DecalComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "NiagaraComponent.h"
+#include "MassSignalSubsystem.h"
+#include "Mass/Signals/MySignals.h"
 
 void ATransportUnit::BindTransportOverlap()
 {
@@ -87,6 +97,11 @@ void ATransportUnit::LoadUnit(AUnitBase* UnitToLoad)
 {
 	if (!IsATransporter || UnitToLoad == this || !UnitToLoad) return;
 	if (UnitToLoad->TeamId != TeamId) return;
+	// No transporter inside a transporter (reported 10.12.2026: a RelayIFV loaded another RelayIFV). TransportId only
+	// pairs a unit with its kind of transporter; it does not say "this one carries others itself".
+	if (UnitToLoad->IsATransporter) return;
+	// CanBeTransported was only checked by the callers (LoadUnits, auto-load) - a direct LoadUnit took anything.
+	if (!UnitToLoad->CanBeTransported) return;
 
 	if (LoadedUnits.Contains(UnitToLoad)) return;
 
@@ -137,6 +152,14 @@ void ATransportUnit::LoadUnit(AUnitBase* UnitToLoad)
 void ATransportUnit::UnloadAllUnits()
 {
 	if (!IsATransporter) return;
+
+	// A flying dropship lands first and unloads on the ground (TickLandForLoad), then waits for a move order.
+	if (LandsToLoad() && HasAuthority() && LoadedUnits.Num() > 0 && !bLandedForLoad)
+	{
+		bUnloadWhenLanded = true;
+		StartLandingForLoad();
+		return;
+	}
     
 	// Start the gradual unload process.
 	UnloadNextUnit();
@@ -162,6 +185,22 @@ void ATransportUnit::UnloadNextUnit()
 			float YOffset = FMath::RandRange(UnloadVariationMin, UnloadVariatioMax) * (FMath::RandBool() ? 1 : -1);
             
 			FVector UnloadLocation = BaseLocation  + FVector(XOffset, YOffset, 0.f);
+
+			// With a waypoint (rally point) the units come out on that side: same distance as the random
+			// offset above, along the direction to the waypoint, spread sideways. Without one, as before.
+			const AUnitBase* AsUnit = Cast<AUnitBase>(this);
+			const AWaypoint* Rally = AsUnit ? AsUnit->NextWaypoint : nullptr;
+			if (IsValid(Rally))
+			{
+				const FVector ToWaypoint = (Rally->GetActorLocation() - BaseLocation).GetSafeNormal2D();
+				if (!ToWaypoint.IsNearlyZero())
+				{
+					const FVector Side(-ToWaypoint.Y, ToWaypoint.X, 0.f);
+					const float Distance = FVector2D(XOffset, YOffset).Size();
+					const float Spread = FMath::RandRange(-UnloadVariationMin, UnloadVariationMin);
+					UnloadLocation = BaseLocation + ToWaypoint * Distance + Side * Spread;
+				}
+			}
 			
 			FVector TraceStart = UnloadLocation + FVector(0.f, 0.f, 1000.f);
 			FVector TraceEnd = UnloadLocation - FVector(0.f, 0.f, 2000.f);
@@ -225,6 +264,7 @@ void ATransportUnit::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 
 	DOREPLIFETIME(ATransportUnit, UnloadInterval);
 	DOREPLIFETIME(ATransportUnit, TransportId);
+	DOREPLIFETIME(ATransportUnit, bLockedOnGround);
 }
 
 void ATransportUnit::OnCapsuleOverlapBegin(
@@ -252,8 +292,11 @@ void ATransportUnit::OnCapsuleOverlapBegin(
 			// Check if the overlapping unit is ready for transport and matches this transporter's ID.
 			if (OverlappingUnit->RdyForTransport && (TransportId == 0 || OverlappingUnit->TransportId == 0 || OverlappingUnit->TransportId == TransportId))
 			{
-				// Load the overlapping unit.
-				LoadUnit(OverlappingUnit);
+				// Load the overlapping unit - a landing dropship only once it is on the ground.
+				if (!WantsToLandForLoad())
+				{
+					LoadUnit(OverlappingUnit);
+				}
 			}
 		}
 	}
@@ -349,4 +392,353 @@ void ATransportUnit::MulticastApplyLoadEffects_Implementation(AUnitBase* UnitToL
 	// Zeilen oben nicht, wenn sie andersherum stuenden (IsOrderLocked sperrt SetUnitState und
 	// SwitchEntityTagByState). Deshalb wird das Kennzeichen erst gesetzt, wenn alles gewirkt hat.
 	UnitToLoad->IsInsideTransport = true;
+}
+
+// ---- Land to load (dropship) -------------------------------------------------------------------------------
+
+bool ATransportUnit::WantsToLandForLoad() const
+{
+	return LandsToLoad() && (IsFlying || (bLandingForLoad && !bLandedForLoad));
+}
+
+void ATransportUnit::PostLoad()
+{
+	Super::PostLoad();
+	// Assets saved with the old bool: it meant "land and stay down" - now LandAndHold.
+	if (bLandToLoad && LandingMode == ETransportLandingMode::None)
+	{
+		LandingMode = ETransportLandingMode::LandAndHold;
+	}
+	bLandToLoad = false;
+}
+
+bool ATransportUnit::ReleaseLandedForMoveOrder(AUnitBase* Unit)
+{
+	ATransportUnit* Transport = Cast<ATransportUnit>(Unit);
+	if (!Transport || !Transport->HasAuthority() || !Transport->bLockedOnGround)
+	{
+		return false;
+	}
+	Transport->TakeOffAfterLoad();
+	return true;
+}
+
+bool ATransportUnit::IsHeldOnGround(const AUnitBase* Unit)
+{
+	const ATransportUnit* Transport = Cast<ATransportUnit>(Unit);
+	return Transport && Transport->bLockedOnGround;
+}
+
+void ATransportUnit::SetGroundLock(bool bLock)
+{
+	if (bLockedOnGround == bLock)
+	{
+		return;
+	}
+	// CanMove sits on AUnitBase, below this class.
+	AUnitBase* Self = Cast<AUnitBase>(this);
+	if (!Self)
+	{
+		return;
+	}
+	bLockedOnGround = bLock;
+	Self->CanMove = !bLock;
+	if (bLock)
+	{
+		Self->AddStopMovementTagToEntity();
+	}
+	ForceNetUpdate();
+	// SyncUnitBase: the state processor adds / removes the stop tag from CanMove right away (as StartBuildingFlight).
+	FMassEntityManager* EntityManager = nullptr;
+	FMassEntityHandle EntityHandle;
+	if (Self->GetMassEntityData(EntityManager, EntityHandle))
+	{
+		if (UMassSignalSubsystem* SignalSubsystem = GetWorld() ? GetWorld()->GetSubsystem<UMassSignalSubsystem>() : nullptr)
+		{
+			SignalSubsystem->SignalEntity(UnitSignals::SyncUnitBase, EntityHandle);
+		}
+	}
+}
+
+void ATransportUnit::MulticastSetEnginesActive_Implementation(bool bActive)
+{
+	if (EngineComponentTag.IsNone() || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	TInlineComponentArray<UNiagaraComponent*> Engines(this);
+	int32 Switched = 0;
+	for (UNiagaraComponent* Engine : Engines)
+	{
+		if (Engine && Engine->ComponentHasTag(EngineComponentTag))
+		{
+			// HiddenInGame as well: the fog of war owns Visibility; a deactivated trail could still be drawing out.
+			Engine->SetHiddenInGame(!bActive);
+			if (bActive)
+			{
+				Engine->Activate(true);
+			}
+			else
+			{
+				Engine->Deactivate();
+			}
+			++Switched;
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Dropship] %s: engines %s (%d)."), *GetName(), bActive ? TEXT("on") : TEXT("off"), Switched);
+}
+
+float ATransportUnit::GetHeightAboveGround() const
+{
+	const FVector Location = GetMassActorLocation();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TransportLandGround));
+	Params.AddIgnoredActor(this);
+	FHitResult Hit;
+	if (!GetWorld() || !GetWorld()->LineTraceSingleByObjectType(Hit, Location, Location - FVector(0.f, 0.f, 20000.f),
+		FCollisionObjectQueryParams(ECC_WorldStatic), Params))
+	{
+		return 0.f;
+	}
+	const float HalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.f;
+	return FMath::Max(0.f, Location.Z - HalfHeight - Hit.ImpactPoint.Z);
+}
+
+void ATransportUnit::BeginLandForLoad(const TArray<AUnitBase*>& Units)
+{
+	if (!HasAuthority() || !LandsToLoad() || !IsATransporter)
+	{
+		return;
+	}
+	for (AUnitBase* Unit : Units)
+	{
+		if (Unit && Unit != this && Unit->CanBeTransported && Unit->UnitState != UnitData::Dead)
+		{
+			PendingLoaders.AddUnique(Unit);
+		}
+	}
+	if (PendingLoaders.Num() == 0)
+	{
+		return;
+	}
+	StartLandingForLoad();
+}
+
+void ATransportUnit::StartLandingForLoad()
+{
+	if (!bLandingForLoad)
+	{
+		// Same as the logistics drone: IsFlying = false lets the Mass height update interp it down to the ground.
+		bLandingForLoad = true;
+		bLandedForLoad = false;
+		LandStartZ = GetMassActorLocation().Z;
+		LastLandZ = LandStartZ;
+		LandStartTime = LandZStableSince = GetWorld()->GetTimeSeconds();
+		bHeldStillForLoad = false;
+		IsFlying = false;
+		ForceNetUpdate();
+		// Stop where it is: the state alone (SetUnitState_Replication) keeps the old Mass move target, the dropship
+		// would roll on on the ground. A later move order removes the stop tag again - and lifts it off.
+		if (AMassUnitBase* Self = Cast<AMassUnitBase>(this))
+		{
+			Self->AddStopMovementTagToEntity();
+			// Gear out and dust right away with IsFlying = false (not only once it touched down).
+			if (LandedAnimationTable)
+			{
+				Self->MulticastSetISMAnimationTable(LandedAnimationTable);
+			}
+		}
+		// The dust is on the ground below it (SpawnLandingDustLocal traces down) - the hull is still at fly height.
+		MulticastLandingDust(GetMassActorLocation(), 1.f);
+	}
+	if (!GetWorld()->GetTimerManager().IsTimerActive(LandForLoadTimer))
+	{
+		GetWorld()->GetTimerManager().SetTimer(LandForLoadTimer, this, &ATransportUnit::TickLandForLoad, 0.1f, true);
+	}
+}
+
+void ATransportUnit::TickLandForLoad()
+{
+	UWorld* World = GetWorld();
+	if (!World || UnitState == UnitData::Dead)
+	{
+		if (World) World->GetTimerManager().ClearTimer(LandForLoadTimer);
+		return;
+	}
+	if (!bLandedForLoad)
+	{
+		// Landed = sunk by at least half the fly height and the height has stopped changing. Measured on the
+		// descent itself - a ground trace hits the transporter's own pooled visual mesh (WorldStatic).
+		const float Z = GetMassActorLocation().Z;
+		const float Now = World->GetTimeSeconds();
+		if (FMath::Abs(Z - LastLandZ) > 2.f)
+		{
+			LastLandZ = Z;
+			LandZStableSince = Now;
+		}
+		const bool bSunk = LandStartZ - Z >= FMath::Max(50.f, FlyHeight * 0.5f) - LandedHeightTolerance;
+		// Or it is down on the ground the Mass side knows (ground + capsule half height): a landing that starts low
+		// (terrain, just took off) does not sink by half the fly height and would otherwise wait for bGaveUp.
+		bool bOnGround = false;
+		if (AUnitBase* Self = Cast<AUnitBase>(this))
+		{
+			FMassEntityManager* EntityManager = nullptr;
+			FMassEntityHandle EntityHandle;
+			if (Self->GetMassEntityData(EntityManager, EntityHandle) && EntityManager)
+			{
+				if (const FMassAgentCharacteristicsFragment* Char = EntityManager->GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(EntityHandle))
+				{
+					bOnGround = !Char->bIsFlying && FMath::Abs(Z - (Char->LastGroundLocation + Char->CapsuleHeight)) <= LandedHeightTolerance;
+				}
+			}
+		}
+		const bool bAtRest = Now - LandZStableSince >= 0.3f;
+		const bool bGaveUp = Now - LandStartTime > 15.f; // could not descend (blocked) - load where it is
+		if (!(((bSunk || bOnGround) && bAtRest) || bGaveUp))
+		{
+			return;
+		}
+		bLandedForLoad = true;
+		LandedSince = World->GetTimeSeconds();
+		// Down: engines off, and LandAndHold locks it in place until it is sent off (nothing pushes it while units
+		// get in or out).
+		MulticastSetEnginesActive(false);
+		if (LandingMode == ETransportLandingMode::LandAndHold)
+		{
+			SetGroundLock(true);
+		}
+	}
+
+	if (bUnloadWhenLanded)
+	{
+		bUnloadWhenLanded = false;
+		UnloadAllUnits();
+	}
+
+	// Who is still on the way? Units that got another order, died or boarded drop out.
+	const FVector Here = GetMassActorLocation();
+	for (int32 i = PendingLoaders.Num() - 1; i >= 0; --i)
+	{
+		AUnitBase* Unit = PendingLoaders[i].Get();
+		// Still on its way = ordered in via RdyForTransport (LoadUnits) or following this transporter (Mass follow).
+		const bool bStillComing = Unit && (Unit->RdyForTransport || Unit->FollowUnit == this);
+		if (!Unit || Unit->UnitState == UnitData::Dead || Unit->IsInsideTransport || !bStillComing)
+		{
+			PendingLoaders.RemoveAt(i);
+			continue;
+		}
+		// Arrived next to the landed transporter (no overlap needed). Followers stop at the edge of the transporter's
+		// capsule, so a big dropship needs its own and the unit's radius on top of the load range.
+		const float OwnRadius = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+		const float UnitRadius = Unit->GetCapsuleComponent() ? Unit->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+		if (FVector::Dist2D(Unit->GetMassActorLocation(), Here) <= InstantLoadRange + OwnRadius + UnitRadius)
+		{
+			LoadUnit(Unit);
+			if (Unit->IsInsideTransport || LoadedUnits.Contains(Cast<ATransportUnit>(Unit)))
+			{
+				PendingLoaders.RemoveAt(i);
+			}
+		}
+	}
+
+	// It stays on the ground until it is sent off: a move order (Run & co.) lifts it again (IsFlying = true).
+	// With bTakeOffWhenLoaded it also lifts off by itself once everybody is on board (or it is full / timed out).
+	// Only a move order that comes AFTER it stood still counts - not the movement it still had when the units were
+	// sent into it.
+	const bool bMoving = UnitState == UnitData::Run || UnitState == UnitData::Chase || UnitState == UnitData::Patrol
+		|| UnitState == UnitData::PatrolRandom || UnitState == UnitData::GoToBase || UnitState == UnitData::Evasion
+		|| UnitState == UnitData::EvasionChase;
+	if (!bMoving)
+	{
+		bHeldStillForLoad = true;
+	}
+	const bool bSentOff = bMoving && bHeldStillForLoad;
+	const bool bFull = CurrentUnitsLoaded >= MaxTransportUnits;
+	const bool bTimedOut = LandedMaxWaitSeconds > 0.f && World->GetTimeSeconds() - LandedSince > LandedMaxWaitSeconds;
+	const bool bGearDown = World->GetTimeSeconds() - LandedSince >= LandedMinSeconds;
+	const bool bAutoTakeOff = bTakeOffWhenLoaded && bGearDown && (PendingLoaders.Num() == 0 || bFull || bTimedOut);
+	if (bSentOff || bAutoTakeOff)
+	{
+		TakeOffAfterLoad();
+	}
+}
+
+void ATransportUnit::MulticastLandingDust_Implementation(FVector Location, float Scale)
+{
+	SpawnLandingDustLocal(Location, Scale);
+}
+
+void ATransportUnit::SpawnLandingDustLocal(FVector Location, float Scale)
+{
+	UWorld* World = GetWorld();
+	if (!World || !LandingDustMaterial || GetNetMode() == NM_DedicatedServer || Scale <= 0.f)
+	{
+		return;
+	}
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LandingDustGround), false, this);
+		if (World->LineTraceSingleByObjectType(Hit, Location + FVector(0.f, 0.f, 1000.f), Location - FVector(0.f, 0.f, 20000.f),
+			FCollisionObjectQueryParams(ECC_WorldStatic), Params))
+		{
+			Location = Hit.ImpactPoint;
+		}
+	}
+	const float Radius = LandingDustRadius * Scale;
+	// Decal X is the projection axis (pointing down), Y/Z span the ground; deep enough to reach the ground below the
+	// hull, a little margin for the ring's soft edge (same as the death shock wave).
+	const float Depth = 300.f + (GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() * 2.f : 0.f);
+	UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(World, LandingDustMaterial, FVector(Depth, Radius * 1.1f, Radius * 1.1f),
+		Location, FRotator(-90.f, 0.f, 0.f), LandingDustDuration + 0.2f);
+	if (!Decal)
+	{
+		return;
+	}
+	Decal->SetFadeScreenSize(0.f);
+	if (UMaterialInstanceDynamic* MID = Decal->CreateDynamicMaterialInstance())
+	{
+		MID->SetVectorParameterValue(TEXT("Center"), FLinearColor(Location.X, Location.Y, Location.Z, 0.f));
+		MID->SetScalarParameterValue(TEXT("StartTime"), World->GetTimeSeconds());
+		MID->SetScalarParameterValue(TEXT("Duration"), LandingDustDuration);
+		MID->SetScalarParameterValue(TEXT("MaxRadius"), Radius);
+		MID->SetScalarParameterValue(TEXT("Strength"), LandingDustStrength * Scale);
+		MID->SetScalarParameterValue(TEXT("RingWidth"), LandingDustRingWidth * Scale);
+	}
+}
+
+void ATransportUnit::TakeOffAfterLoad()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LandForLoadTimer);
+	}
+	for (const TWeakObjectPtr<AUnitBase>& Weak : PendingLoaders)
+	{
+		AUnitBase* Unit = Weak.Get();
+		if (Unit && !Unit->IsInsideTransport)
+		{
+			Unit->SetRdyForTransport(false);
+		}
+	}
+	PendingLoaders.Reset();
+	if (bLandedForLoad && TakeOffDustScale > 0.f)
+	{
+		MulticastLandingDust(GetMassActorLocation(), TakeOffDustScale);
+	}
+	const bool bWasDown = bLandedForLoad;
+	bLandingForLoad = false;
+	bLandedForLoad = false;
+	SetGroundLock(false);
+	IsFlying = true;
+	ForceNetUpdate();
+	if (bWasDown)
+	{
+		MulticastSetEnginesActive(true);
+	}
+	if (AMassUnitBase* Self = Cast<AMassUnitBase>(this))
+	{
+		if (TakeOffAnimationTable)
+		{
+			Self->MulticastSetISMAnimationTable(TakeOffAnimationTable);
+		}
+	}
 }

@@ -57,6 +57,9 @@ public class RTSUnitTemplate : ModuleRules
             "Json", "JsonUtilities", "RenderCore", "RHI", "Landscape",
             "NNE",
 
+            // Precise hover: ray against the mesh's triangle collision data (UMassUnitHoverProcessor)
+            "Chaos", "PhysicsCore",
+
             // Runtime-built meshes (ALogisticsPipeline)
             "MeshDescription", "StaticMeshDescription"
         });

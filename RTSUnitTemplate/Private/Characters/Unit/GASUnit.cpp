@@ -1,6 +1,7 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Unit/GASUnit.h"
+#include "EngineUtils.h"
 #include "GameModes/RTSGameModeBase.h"
 #include "GAS/AttributeSetBase.h"
 #include "GAS/AbilitySystemComponentBase.h"
@@ -476,6 +477,35 @@ bool AGASUnit::ReleaseStrandedStartAbility(bool bPlayerWaiting)
 	return true;
 }
 
+bool AGASUnit::IsAbilityPendingInTeam(TSubclassOf<UGameplayAbility> AbilityClass) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !AbilityClass)
+	{
+		return false;
+	}
+	for (TActorIterator<AGASUnit> It(World); It; ++It)
+	{
+		const AGASUnit* Unit = *It;
+		if (!Unit || Unit->TeamId != TeamId)
+		{
+			continue;
+		}
+		if (Unit->ActivatedAbilityInstance && Unit->ActivatedAbilityInstance->GetClass() == AbilityClass)
+		{
+			return true;
+		}
+		for (const FQueuedAbility& Queued : Unit->QueSnapshot)
+		{
+			if (Queued.AbilityClass == AbilityClass)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool AGASUnit::ActivateAbilityByInputID(
 	EGASAbilityInputID InputID,
 	const TArray<TSubclassOf<UGameplayAbilityBase>>& AbilitiesArray,
@@ -515,6 +545,13 @@ bool AGASUnit::ActivateAbilityByInputID(
 	else
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: %s ist keine UGameplayAbilityBase"),
+			*GetName(), TeamId, (int32)InputID, *GetNameSafe(AbilityToActivate));
+		return false;
+	}
+
+	if (Ability->bQueueOnlyOnce && IsAbilityPendingInTeam(AbilityToActivate))
+	{
+		UE_LOG(LogTemp, Log, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: %s laeuft oder wartet schon (einmalig)"),
 			*GetName(), TeamId, (int32)InputID, *GetNameSafe(AbilityToActivate));
 		return false;
 	}

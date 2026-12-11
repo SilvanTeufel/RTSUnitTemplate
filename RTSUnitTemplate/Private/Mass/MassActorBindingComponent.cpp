@@ -602,6 +602,11 @@ bool UMassActorBindingComponent::BuildArchetypeAndSharedValues(FMassArchetypeHan
 	{
 		FragmentsAndTags.Add(FMassWorkerStatsFragment::StaticStruct());
 	}
+	// Flamethrower units (UFlamethrowerProcessor) - same on server and clients, the flame is drawn everywhere.
+	if (UnitBase->Flamethrower.bEnabled)
+	{
+		FragmentsAndTags.Add(FMassFlamethrowerFragment::StaticStruct());
+	}
 	// Workers and logistics units show what they carry (WorkResourceVisuals, MassResourcePlacementProcessor).
 	if (UnitBase->IsWorker || UnitBase->IsLogisticsUnit())
 	{

@@ -136,6 +136,10 @@ struct RTSUNITTEMPLATE_API FUnitAnimationFragment : public FMassFragment
 
     UPROPERTY(Transient)
     class UDataTable* ISMAnimationDataTable = nullptr;
+
+    /** > 0: every clip of the current table plays in exactly this many seconds (AMassUnitBase::MulticastSetISMAnimationTable). */
+    UPROPERTY(Transient)
+    float ClipDurationOverride = 0.f;
 };
 
 /**

@@ -11,6 +11,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Mass/MassActorBindingComponent.h"
+#include "Mass/MassUnitVisualFragments.h"
 #include "MassCommonFragments.h"
 #include "UObject/UObjectIterator.h"
 #include "LandscapeProxy.h"
@@ -825,6 +826,25 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 		const float SpawnVFXScale = PerfShooter ? PerfShooter->SpawnVFXScaleMultiplier : 1.f;
 		const float DistanceToTarget = TargetLocation.IsNearlyZero() ? -1.f : FVector::Dist(TargetLocation, SpawnFXTransform.GetLocation());
 		FireSpawnEffects(CDO, SpawnFXTransform, bSpawnFXUnfogged && bSpawnFXOnScreen, SpawnVFXScale, DistanceToTarget, TargetLocation);
+
+		// Recoil of the shooter (FMassBodySwaySettings::RecoilDegrees), in the frame the projectile spawns: the body
+		// tips away from the shot. Runs on server and clients alike (both spawn the projectile visual here).
+		if (EntityManager->IsEntityActive(ResolvedShooterEntity))
+		{
+			FMassVisualEffectFragment* ShooterEffect = EntityManager->GetFragmentDataPtr<FMassVisualEffectFragment>(ResolvedShooterEntity);
+			const FTransformFragment* ShooterXf = EntityManager->GetFragmentDataPtr<FTransformFragment>(ResolvedShooterEntity);
+			if (ShooterEffect && ShooterXf && ShooterEffect->bBodySwayEnabled && ShooterEffect->BodySwayRecoilDegrees > 0.f)
+			{
+				FVector ShotLocal = ShooterXf->GetTransform().GetRotation().UnrotateVector(ScaledTransform.GetRotation().GetForwardVector());
+				ShotLocal.Z = 0.f;
+				if (ShotLocal.Normalize())
+				{
+					// Pitch + = nose down (MF_BodySway_AH): a shot forward lifts the nose; roll + lifts the +Y side.
+					const float K = ShooterEffect->BodySwayRecoilDegrees;
+					ShooterEffect->BodySwayRecoilPending += FVector2f(-K * ShotLocal.X, K * ShotLocal.Y);
+				}
+			}
+		}
 	}
 
     // Apply fragments

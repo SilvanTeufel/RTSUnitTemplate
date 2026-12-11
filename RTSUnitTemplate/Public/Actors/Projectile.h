@@ -66,6 +66,12 @@ public:
 	UPROPERTY(EditAnywhere, Replicated, BlueprintReadWrite, Category = "RTSUnitTemplate|Projectile")
 	float TwinProjectileDistance = 0.f;
 
+	/** Twin shots: offset the two spawn points sideways along the SHOOTER's right axis instead of across the line
+	 *  to the target. For guns fixed to the hull (ShardInterceptor): the barrels do not turn toward an off-axis
+	 *  target, so the target-based offset put both shots beside the barrel ends. Leave off for turret weapons. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Projectile", meta = (EditCondition = "TwinProjectileDistance >= 10"))
+	bool bTwinOffsetFollowsShooter = false;
+
 	/** Climbing shots (air units, tall buildings): the weapon cannot pitch up, so the trail behind a fresh
 	 *  projectile would hang below the barrel. The projectile starts this far further along its flight
 	 *  direction, scaled from 0 (level shot) to 1 (about 20 degrees up or steeper). Mass projectiles only. */
@@ -323,6 +329,13 @@ public:
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	bool bEnableLandscapeHit = false;
 
+	/** With bEnableLandscapeHit: a shot that is used up on a UNIT fires GroundHit too, on the ground below the hit.
+	 * Without it, an area shell aimed at enemies hit the first of them just before the ground and never
+	 * spawned its area (Sovereign Strike: no explosion, no damage numbers). Off by default - most shells
+	 * do their damage in ImpactEvent and would hit twice. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate", meta = (EditCondition = "bEnableLandscapeHit"))
+	bool bGroundHitOnUnitImpact = false;
+
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	bool IsBouncingBack = false;
 
@@ -391,8 +404,29 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "RTSUnitTemplate")
 	void GroundHit(FVector ImpactLocation, UObject* WorldContext, FEffectAreaInfo AreaInfo, int32 InTeamId);
 
+	/** Inside GroundHit (server): where the visible mesh was and how fast it flew when the shot reached the ground.
+	 * The Mass processors set this on the CDO right before they fire GroundHit, so a follow-up actor (e.g. a crash
+	 * wreck) can take over in exactly that pose - same place, angle, size and speed. bOutValid is false outside GroundHit. */
+	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate")
+	void GetGroundHitMeshState(FTransform& OutMeshTransform, FVector& OutVelocity, bool& bOutValid) const;
+
+	/** Called by the Mass processors before GroundHit: reads the ISM instance as it is drawn (Fallback if there is none). */
+	void BeginGroundHitMeshState(UInstancedStaticMeshComponent* InISM, int32 InInstanceIndex, const FTransform& FallbackMeshTransform, const FVector& InVelocity);
+	void EndGroundHitMeshState();
+
+	/** C++ callers inside a GroundHit (any projectile class): the mesh state of the hit that is running right now. */
+	static bool GetActiveGroundHitMeshState(FTransform& OutMeshTransform, FVector& OutVelocity);
+
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate")
 	void DestroyWhenMaxPierced();
+
+private:
+	FTransform GroundHitMeshTransform = FTransform::Identity;
+	FVector GroundHitVelocity = FVector::ZeroVector;
+	bool bHasGroundHitMeshState = false;
+	static const AProjectile* ActiveGroundHitProjectile;
+
+public:
 
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate")
 	void DestroyProjectileWithDelay();

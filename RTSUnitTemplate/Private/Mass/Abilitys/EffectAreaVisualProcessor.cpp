@@ -205,7 +205,7 @@ void UMassEffectAreaVisualProcessor::Execute(FMassEntityManager& EntityManager, 
 				    if (EffectArea->SpawnVFX)
 				    {
 					    // Tracked: a looping SpawnVFX used to stay on the ground forever after the area was gone.
-					    EffectArea->TrackSpawnedEffect(UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, EffectArea->SpawnVFX, BaseTransform.GetLocation()));
+					    EffectArea->TrackSpawnedEffect(UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, EffectArea->SpawnVFX, BaseTransform.GetLocation(), FRotator::ZeroRotator, EffectArea->SpawnVFXScale));
 				    }
 				    if (EffectArea->SpawnSound)
 				    {

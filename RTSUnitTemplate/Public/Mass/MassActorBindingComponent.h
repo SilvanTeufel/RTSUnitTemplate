@@ -47,6 +47,248 @@ struct FRuinMeshEntry
 	FVector StretchFactor = FVector::OneVector;
 };
 
+// A turret that is part of the unit's ONE mesh and is turned by the material (vertex offset), not a second
+// ISM. Same aiming as AMassUnitBase::YawChaseISMName (UMassUnitVisualTweenProcessor), but the angle goes into
+// per-instance custom data CustomDataIndex (degrees, relative to the hull) instead of an ISM transform. The
+// "ProjectileSpawn" muzzle is turned around Pivot by the same angle (AUnitBase::GetProjectileSpawnLocation).
+// The two-ISM turret (YawChaseISMName) is unaffected and still works on its own.
+USTRUCT(BlueprintType)
+struct FMassVertexTurretSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	bool bEnabled = false;
+
+	// Turret pivot in actor space (the space of the "ProjectileSpawn" component's position).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled"))
+	FVector Pivot = FVector::ZeroVector;
+
+	// Per-instance custom data float the turret material reads.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	int32 CustomDataIndex = 25;
+
+	// Like YawChaseDuration / YawChaseEaseExponent / YawChaseOffsetDegrees.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float TurnDuration = 0.25f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0.1"))
+	float EaseExponent = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled"))
+	float YawOffsetDegrees = 0.f;
+
+	// Without a target the turret turns back to the front (0 degrees) instead of holding its last angle.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled"))
+	bool bReturnToFrontWithoutTarget = false;
+
+	// Drive value for the material (e.g. emissive pulse while driving): 0 = stands, 1 = DriveSpeedForFull or
+	// faster, smoothed, into custom data DriveCustomDataIndex. Measured from the position change, so it also
+	// works on clients. Independent of bEnabled.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	bool bWriteDriveValue = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bWriteDriveValue", ClampMin = "0"))
+	int32 DriveCustomDataIndex = 26;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bWriteDriveValue", ClampMin = "1"))
+	float DriveSpeedForFull = 300.f;
+};
+
+// Which targets a turret of FMassVertexTurrets3DSettings aims at and fires on.
+UENUM(BlueprintType)
+enum class EMassTurretTargetFilter : uint8
+{
+	Any,
+	// Only targets with CanFly / bIsFlying = true.
+	FlyingOnly,
+	// Only targets that do not fly.
+	GroundOnly
+};
+
+// One turret of FMassVertexTurrets3DSettings: a ball turret of the ONE unit mesh, turned by the material around
+// Pivot with yaw AND pitch, so its barrel points at the target in all three directions.
+USTRUCT(BlueprintType)
+struct FMassVertexTurret3D
+{
+	GENERATED_BODY()
+
+	// Turret pivot (ball center) in actor space.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	FVector Pivot = FVector::ZeroVector;
+
+	// Barrel tip in actor space with the turret at rest (yaw 0, pitch 0) - the projectile spawns here, turned
+	// with the turret.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	FVector Muzzle = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	EMassTurretTargetFilter TargetFilter = EMassTurretTargetFilter::Any;
+
+	// Pitch limits in degrees (positive = up), e.g. so a turret under the hull does not aim into it.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (ClampMin = "-90", ClampMax = "90"))
+	float MinPitch = -89.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (ClampMin = "-90", ClampMax = "90"))
+	float MaxPitch = 89.f;
+};
+
+// Several turrets in the ONE unit mesh that turn in 3D (yaw + pitch), each in its own material slot
+// (Mat_Master_Skin_VAT: UseVertexTurret3D, TurretPivot = ball center in mesh units, TurretIndex = position in
+// Turrets). Turret i writes its yaw / pitch (degrees, relative to the hull) into custom data
+// FirstCustomDataIndex + 2 * i / + 2 * i + 1. Only turrets whose TargetFilter matches the unit's current target
+// aim at it; the shots alternate between them (AUnitBase::GetProjectileSpawnLocation), never two at once.
+// Independent of VertexTurret (the single yaw-only turret).
+USTRUCT(BlueprintType)
+struct FMassVertexTurrets3DSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	bool bEnabled = false;
+
+	// At most 4 (MaxVertexTurrets3D) - the material reads 8 custom data floats.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled"))
+	TArray<FMassVertexTurret3D> Turrets;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	int32 FirstCustomDataIndex = 28;
+
+	// Time to close most of the gap to the wanted angle, like VertexTurret.TurnDuration.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float TurnDuration = 0.25f;
+
+	// Turrets without a matching target turn back to the front (yaw 0, pitch 0) instead of holding their angle.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled"))
+	bool bReturnToFrontWithoutTarget = true;
+
+	// Seconds the last aim point is kept when the target is missing (between attacks, short target switches).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float HoldAimSeconds = 1.5f;
+};
+
+// Arm and weapon of a vertex-animated unit raise / lower toward the target (pitch only - the unit itself turns
+// to face it). The material (UseVertexAim in Mat_Master_Skin_VAT and the Wraith VAT masters) turns the masked
+// vertices (arm capsule / whole weapon slot) around the shoulder axis by the angle in custom data
+// CustomDataIndex. Only for units with UseProjectile = true and CanOnlyAttackGround = false.
+/**
+ * The whole unit mesh sways in the material (MF_BodySway_AH, switch UseBodySway in M_Default_Master and
+ * Mat_Master_Skin_VAT): hover vehicles bob and roll gently while standing and driving and tip back when they
+ * start, tracked vehicles wobble with their speed (rough ground). Written per unit into custom data
+ * CustomDataIndex (+0 height in mesh units, +1 pitch degrees, +2 roll degrees); the ISM needs index + 3 floats.
+ * A DecalComponent named "HoverPodDecal" gets its pulse phase ("PulsePhase") from here: all pads in step,
+ * slower while standing.
+ */
+USTRUCT(BlueprintType)
+struct FMassBodySwaySettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway")
+	bool bEnabled = false;
+
+	/** Hover: bob and roll also while standing. Off (tracks): only the terrain wobble while driving. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	bool bHover = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	int32 CustomDataIndex = 40;
+
+	/** Up / down amplitude in actor units. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float StandBobHeight = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float MoveBobHeight = 2.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float BobCyclesPerSecond = 0.3f;
+
+	/** Left / right roll amplitude, degrees. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float StandRollDegrees = 1.2f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float MoveRollDegrees = 1.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float RollCyclesPerSecond = 0.21f;
+
+	/** Tip back on acceleration (forward on braking), degrees at an acceleration of SpeedForFull per second. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float AccelTiltDegrees = 4.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float MaxTiltDegrees = 6.f;
+
+	/** Pitch / roll jitter at full speed, degrees (tracked vehicles over rough ground). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float TerrainWobbleDegrees = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float SpeedForFull = 300.f;
+
+	/**
+	 * Recoil when a projectile of this unit spawns: the body tips away from the shot direction (shot forward =
+	 * nose up, shot to the side = that side up) by this many degrees and springs back. 0 = off.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float RecoilDegrees = 0.f;
+
+	/** How fast the recoil springs back (interp speed; 6 = roughly 0.4 s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled", ClampMin = "0.1"))
+	float RecoilReturnSpeed = 6.f;
+
+	/**
+	 * Banking into turns (flyers): the body rolls toward the inside of a turn by up to this many degrees,
+	 * scaled by the turn rate and the speed. 0 = off.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float TurnBankDegrees = 0.f;
+
+	/** Heading change (degrees, the turn not yet "flown through") that gives the full TurnBankDegrees. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled", ClampMin = "1"))
+	float TurnAngleForFullBank = 60.f;
+
+	/** Pulse cycles per second of the "HoverPodDecal" rings, standing / at full speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float DecalPulseStand = 0.2f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway", meta = (EditCondition = "bEnabled"))
+	float DecalPulseMove = 0.5f;
+};
+
+USTRUCT(BlueprintType)
+struct FMassVertexAimSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
+	bool bEnabled = false;
+
+	// Shoulder (rotation axis point) in actor space, in the attack pose. The axis runs along the actor's right
+	// vector; the projectile spawn point turns around it with the weapon.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled"))
+	FVector Pivot = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	int32 CustomDataIndex = 36;
+
+	// Pitch limits in degrees (positive = up).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled", ClampMin = "-90", ClampMax = "90"))
+	float MinPitch = -30.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled", ClampMin = "-90", ClampMax = "90"))
+	float MaxPitch = 60.f;
+
+	// Time to close most of the gap to the wanted angle.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float TurnDuration = 0.25f;
+
+	// Seconds the last aim point is kept when the target is missing (between attacks).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float HoldAimSeconds = 1.0f;
+
+	// Aim only in the Attack / Pause states (the attack pose); in every other state (run, chase, idle) the arm
+	// goes back to 0, so a walk cycle is never bent.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim", meta = (EditCondition = "bEnabled"))
+	bool bOnlyWhileAttacking = true;
+};
+
 // Delegate-Definition
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnMassArchetypeBuilding, AActor* /*Owner*/, TArray<const UScriptStruct*>& /*FragmentsAndTags*/);
 
@@ -244,6 +486,22 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	float RotationSpeed = 15.f;
+
+	/** Turret turned in the material (one mesh, vertex offset) - see FMassVertexTurretSettings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Turret")
+	FMassVertexTurretSettings VertexTurret;
+
+	/** Several ball turrets in the material, yaw + pitch, filtered by flying / ground target - see FMassVertexTurrets3DSettings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Turret")
+	FMassVertexTurrets3DSettings VertexTurrets3D;
+
+	/** Arm + weapon raise / lower toward the target in the material - see FMassVertexAimSettings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Turret")
+	FMassVertexAimSettings VertexAim;
+
+	/** Hover bob / start tilt / terrain wobble of the whole mesh in the material - see FMassBodySwaySettings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Sway")
+	FMassBodySwaySettings BodySway;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	float MinRange = 0.f;

@@ -1,6 +1,11 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Unit/UnitBase.h"
+#include "System/DeathVFXBudgetSubsystem.h"
+#include "Actors/LevelVFXSettingsActor.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Components/DecalComponent.h"
 #include "Core/RTSSupplyMessung.h"
 #include "GameModes/ResourceGameMode.h"
 #include "Actors/EffectArea.h"
@@ -325,6 +330,12 @@ void AUnitBase::BeginPlay()
 		MovementSoundLastLocation = GetActorLocation();
 		GetWorldTimerManager().SetTimer(MovementSoundTimer, this, &AUnitBase::UpdateMovementSound,
 			MovementSoundInterval, true, FMath::FRandRange(0.05f, MovementSoundInterval));
+	}
+	// Boss roar: local only, polled like the movement sound.
+	if (RoarSound && GetNetMode() != NM_DedicatedServer)
+	{
+		GetWorldTimerManager().SetTimer(RoarTimer, this, &AUnitBase::UpdateRoar, RoarPollInterval, true,
+			FMath::FRandRange(0.1f, RoarPollInterval));
 	}
 	// The attack flame starts hidden (shown by MultiCastStartAttackEvent).
 	if (bShowNiagaraAWhileAttacking && Niagara_A)
@@ -1102,30 +1113,6 @@ void AUnitBase::DeadMultiCast_Implementation()
 	SetUnitState(UnitData::Dead);
 	SwitchEntityTagByState(UnitData::Dead, UnitData::Dead);
 
-	// Death VFX pool: DeadVFXArray entries + the legacy single DeadVFX (kept so existing assignments
-	// still fire and need no re-doing). One is picked at random. Empty pool -> null (DeadSound still
-	// plays). Cosmetic only, so the pick is local per machine (A: simple variant).
-	UNiagaraSystem* ChosenDeadVFX = DeadVFX;
-	{
-		TArray<UNiagaraSystem*> Pool;
-		Pool.Reserve(DeadVFXArray.Num() + 1);
-		for (UNiagaraSystem* VFX : DeadVFXArray)
-		{
-			if (VFX)
-			{
-				Pool.Add(VFX);
-			}
-		}
-		if (DeadVFX && !Pool.Contains(DeadVFX))
-		{
-			Pool.Add(DeadVFX);
-		}
-		if (Pool.Num() > 0)
-		{
-			ChosenDeadVFX = Pool[FMath::RandRange(0, Pool.Num() - 1)];
-		}
-	}
-
 	// A death that is only bookkeeping (the Xeno worker becoming its building) must not play the
 	// explosion - the unit is hidden at that point, so the effect appears out of nowhere.
 	if (bSuppressDeathEffects)
@@ -1138,7 +1125,287 @@ void AUnitBase::DeadMultiCast_Implementation()
 		WriteDeathTimeToMaterial();
 	}
 
-	FireEffects_Implementation(ChosenDeadVFX, DeadSound, ScaleDeadVFX, ScaleDeadSound, DelayDeadVFX, DelayDeadSound, -1);
+	// The sound alone through the usual path; the explosion below.
+	FireEffectsInternal(nullptr, DeadSound, ScaleDeadVFX, ScaleDeadSound, DelayDeadVFX, DelayDeadSound, -1, DeathVFXMaxDuration);
+
+	SpawnDeathShockwave();
+	SpawnDeathExplosion();
+}
+
+namespace DeathEffectPlacement
+{
+	/**
+	 * Where a delayed death effect goes off: where the dead unit is NOW, not where it died. A flying unit sinks after
+	 * its death (The Sovereign drops ~550 uu in half a second), so the death location leaves the explosion hanging in
+	 * the air above the wreck. Falls back to the death location once the unit is gone or reused (no longer dead) or
+	 * has no Mass entity any more (its actor location would be stale).
+	 */
+	static FVector Current(const TWeakObjectPtr<AUnitBase>& WeakUnit, const FVector& DeathLocation)
+	{
+		AUnitBase* Unit = WeakUnit.Get();
+		if (!Unit || Unit->GetUnitState() != UnitData::Dead)
+		{
+			return DeathLocation;
+		}
+		const FMassEntityManager* EntityManager = nullptr;
+		FMassEntityHandle Entity;
+		if (!Unit->GetMassEntityData(EntityManager, Entity))
+		{
+			return DeathLocation;
+		}
+		const FVector Now = Unit->GetMassActorLocation();
+		// Guard against a unit that was moved far away (teleported, pooled under a new identity).
+		return FVector::DistSquared(Now, DeathLocation) < FMath::Square(3000.f) ? Now : DeathLocation;
+	}
+}
+
+void AUnitBase::SpawnDeathExplosion()
+{
+	UWorld* World = GetWorld();
+	if (!World || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	// ONE death explosion, picked at random from LayeredDeadVFX ("Death VFX"). The legacy DeadVFX / DeadVFXArray only
+	// count while that list is empty (units not converted yet), at scale 1 - so no unit plays two explosion systems.
+	TArray<FLayeredDeathVFX, TInlineAllocator<12>> Pool;
+	for (const FLayeredDeathVFX& Entry : LayeredDeadVFX)
+	{
+		if (Entry.System)
+		{
+			Pool.Add(Entry);
+		}
+	}
+	if (Pool.Num() == 0)
+	{
+		for (UNiagaraSystem* VFX : DeadVFXArray)
+		{
+			if (VFX)
+			{
+				FLayeredDeathVFX& Entry = Pool.AddDefaulted_GetRef();
+				Entry.System = VFX;
+			}
+		}
+		if (DeadVFX && !DeadVFXArray.Contains(DeadVFX))
+		{
+			FLayeredDeathVFX& Entry = Pool.AddDefaulted_GetRef();
+			Entry.System = DeadVFX;
+		}
+	}
+	const FVector Location = GetMassActorLocation();
+	if (Pool.Num() == 0 || !CanLocalPlayerPerceiveEffect(Location))
+	{
+		return;
+	}
+	// Mass deaths (a nuke): only so many explosions per window, the rest keep their sound and shock wave.
+	UDeathVFXBudgetSubsystem* Budget = World->GetSubsystem<UDeathVFXBudgetSubsystem>();
+	if (Budget && !Budget->TryConsume())
+	{
+		return;
+	}
+	const FLayeredDeathVFX& Chosen = Pool[FMath::RandRange(0, Pool.Num() - 1)];
+	TWeakObjectPtr<UWorld> WeakWorld = World;
+	TWeakObjectPtr<UNiagaraSystem> System = Chosen.System.Get();
+	const FRotator Rotation = GetMassActorRotation();
+	const FVector Scale = ScaleDeadVFX * Chosen.Scale;
+	const bool bScaleUserParameters = Chosen.bScaleUserParameters;
+	const float MaxDuration = DeathVFXMaxDuration;
+	// The unit may already be gone (despawned, pooled) when the explosion is due - that used to drop the explosion of
+	// exactly those buildings - so the death location is kept as a fallback (DeathEffectPlacement::Current).
+	TWeakObjectPtr<AUnitBase> WeakUnit = this;
+	auto Spawn = [WeakWorld, WeakUnit, System, Location, Rotation, Scale, MaxDuration, bScaleUserParameters]()
+	{
+		UWorld* W = WeakWorld.Get();
+		UNiagaraSystem* S = System.Get();
+		if (!W || !S)
+		{
+			return;
+		}
+		const FVector Where = DeathEffectPlacement::Current(WeakUnit, Location);
+		// Spawned inactive: the size goes in before the first burst.
+		if (UNiagaraComponent* Comp = UNiagaraFunctionLibrary::SpawnSystemAtLocation(W, S, Where, Rotation, Scale, true, false))
+		{
+			// Explosions that simulate in world space ignore the component scale (the Pyro ones do); they have their
+			// own size and speed knobs. Only for entries that ask for it (FLayeredDeathVFX::bScaleUserParameters).
+			const float Factor = Scale.GetMax();
+			if (bScaleUserParameters && !FMath::IsNearlyEqual(Factor, 1.f))
+			{
+				const FNiagaraUserRedirectionParameterStore& Defaults = S->GetExposedParameters();
+				static const FName Knobs[] = { TEXT("scale"), TEXT("Scale"), TEXT("Velocity"), TEXT("velocity") };
+				for (const FName& Knob : Knobs)
+				{
+					const FNiagaraVariable Var(FNiagaraTypeDefinition::GetFloatDef(), FName(*(TEXT("User.") + Knob.ToString())));
+					if (Defaults.FindParameterOffset(Var))
+					{
+						Comp->SetVariableFloat(Knob, Defaults.GetParameterValue<float>(Var) * Factor);
+					}
+				}
+			}
+			ALevelVFXSettingsActor::ApplyToNiagaraComponent(Comp);
+			Comp->Activate(true);
+			APerformanceUnit::CapNiagaraDuration(Comp, MaxDuration);
+		}
+	};
+	if (DelayDeadVFX <= 0.f)
+	{
+		Spawn();
+		return;
+	}
+	FTimerHandle Handle;
+	World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda(Spawn), DelayDeadVFX, false);
+}
+
+static TAutoConsoleVariable<int32> CVarRTS_DeathShockwaveMax(
+	TEXT("rts.DeathShockwave.Max"),
+	6,
+	TEXT("Most ground shock wave decals (DeathShockwaveMaterial) alive at once on this machine; further deaths skip theirs. 0 = off."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarRTS_DeathShockwaveRadiusScale(
+	TEXT("rts.DeathShockwave.RadiusScale"),
+	0.75f,
+	TEXT("Multiplies the reach of every death shock wave (DeathShockwaveRadius)."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarRTS_DeathShockwaveFullScale(
+	TEXT("rts.DeathShockwave.FullSizeScale"),
+	2.2f,
+	TEXT("ScaleDeadVFX (largest axis) at which the death shock wave runs at full size; smaller units get a smaller, fainter, shorter wave."),
+	ECVF_Default);
+
+namespace DeathShockwave
+{
+	/** Default RingWidth of M_DeathShockwave_AH, scaled down with the unit. */
+	static constexpr float FullRingWidth = 450.f;
+
+	/** Decals alive right now (all worlds; stale entries drop out when their component dies). */
+	static TArray<TWeakObjectPtr<UDecalComponent>> Live;
+
+	/**
+	 * Size of the wave from the size of the unit: ScaleDeadVFX already fits the explosion to the unit, so it is the
+	 * measure. 1 at rts.DeathShockwave.FullSizeScale and above (large buildings, The Sovereign), towards 0 for small units.
+	 */
+	static float SizeAlpha(const FVector& ScaleDeadVFX)
+	{
+		const float Full = FMath::Max(0.1f, CVarRTS_DeathShockwaveFullScale.GetValueOnGameThread());
+		return FMath::Clamp(ScaleDeadVFX.GetMax() / Full, 0.f, 1.f);
+	}
+
+	static void Spawn(UWorld* World, UMaterialInterface* Material, const FVector& Location, float FullRadius, float FullDuration, float Depth, float UnitSize)
+	{
+		if (!World || !Material)
+		{
+			return;
+		}
+		Live.RemoveAll([](const TWeakObjectPtr<UDecalComponent>& Decal) { return !Decal.IsValid(); });
+		if (Live.Num() >= CVarRTS_DeathShockwaveMax.GetValueOnGameThread())
+		{
+			return;
+		}
+		// The smaller the unit, the shorter the reach, the fainter and narrower the dust and the quicker it is over.
+		const float Radius = FMath::Max(100.f, FullRadius * FMath::Max(0.05f, CVarRTS_DeathShockwaveRadiusScale.GetValueOnGameThread())
+			* FMath::Lerp(0.12f, 1.f, FMath::Pow(UnitSize, 1.3f)));
+		const float Duration = FullDuration * FMath::Lerp(0.55f, 1.f, UnitSize);
+		const float Strength = FMath::Lerp(0.3f, 1.f, UnitSize);
+		const float RingWidth = FullRingWidth * FMath::Lerp(0.3f, 1.f, UnitSize);
+		// Decal X is the projection axis (pointing down), Y/Z span the ground; a little margin for the ring's soft edge.
+		const FVector Size(Depth, Radius * 1.1f, Radius * 1.1f);
+		UDecalComponent* Decal = UGameplayStatics::SpawnDecalAtLocation(World, Material, Size, Location, FRotator(-90.f, 0.f, 0.f), Duration + 0.2f);
+		if (!Decal)
+		{
+			return;
+		}
+		Decal->SetFadeScreenSize(0.f);
+		if (UMaterialInstanceDynamic* MID = Decal->CreateDynamicMaterialInstance())
+		{
+			MID->SetVectorParameterValue(TEXT("Center"), FLinearColor(Location.X, Location.Y, Location.Z, 0.f));
+			MID->SetScalarParameterValue(TEXT("StartTime"), World->GetTimeSeconds());
+			MID->SetScalarParameterValue(TEXT("Duration"), Duration);
+			MID->SetScalarParameterValue(TEXT("MaxRadius"), Radius);
+			MID->SetScalarParameterValue(TEXT("Strength"), Strength);
+			MID->SetScalarParameterValue(TEXT("RingWidth"), RingWidth);
+		}
+		Live.Add(Decal);
+	}
+}
+
+void AUnitBase::SpawnDeathShockwave()
+{
+	UWorld* World = GetWorld();
+	if (!DeathShockwaveMaterial || !World || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	const FVector Location = GetMassActorLocation();
+	if (!CanLocalPlayerPerceiveEffect(Location))
+	{
+		return;
+	}
+	// The unit may be gone when the delay runs out: the death location is the fallback (DeathEffectPlacement::Current).
+	TWeakObjectPtr<UWorld> WeakWorld = World;
+	TWeakObjectPtr<AUnitBase> WeakUnit = this;
+	TWeakObjectPtr<UMaterialInterface> Material = DeathShockwaveMaterial.Get();
+	const float Radius = DeathShockwaveRadius;
+	const float Duration = DeathShockwaveDuration;
+	const float Depth = DeathShockwaveDepth;
+	const float Size = DeathShockwave::SizeAlpha(ScaleDeadVFX);
+	float Delay = DeathShockwaveDelay;
+	if (Delay < 0.f)
+	{
+		Delay = MassActorBindingComponent ? MassActorBindingComponent->HideActorTime : DelayDeadVFX;
+	}
+
+	// The blast core: DeathBlastLeadTime before the wave, on top of the other death effects.
+	if (DeathBlastVFX)
+	{
+		UDeathVFXBudgetSubsystem* Budget = World->GetSubsystem<UDeathVFXBudgetSubsystem>();
+		if (!Budget || Budget->TryConsume())
+		{
+			TWeakObjectPtr<UNiagaraSystem> Blast = DeathBlastVFX.Get();
+			const float UnitSize = FMath::Max(0.01f, ScaleDeadVFX.GetMax());
+			const FVector BlastScale(DeathBlastScale * FMath::Pow(UnitSize, DeathBlastSizeExponent));
+			const FRotator BlastRotation = GetMassActorRotation();
+			const float BlastMaxDuration = DeathVFXMaxDuration;
+			auto SpawnBlast = [WeakWorld, WeakUnit, Blast, Location, BlastRotation, BlastScale, BlastMaxDuration]()
+			{
+				UWorld* W = WeakWorld.Get();
+				UNiagaraSystem* S = Blast.Get();
+				if (!W || !S)
+				{
+					return;
+				}
+				const FVector Where = DeathEffectPlacement::Current(WeakUnit, Location);
+				if (UNiagaraComponent* Comp = UNiagaraFunctionLibrary::SpawnSystemAtLocation(W, S, Where, BlastRotation, BlastScale, true, false))
+				{
+					Comp->SetTranslucentSortPriority(10);
+					ALevelVFXSettingsActor::ApplyToNiagaraComponent(Comp);
+					Comp->Activate(true);
+					APerformanceUnit::CapNiagaraDuration(Comp, BlastMaxDuration);
+				}
+			};
+			const float BlastDelay = FMath::Max(0.f, Delay - DeathBlastLeadTime);
+			if (BlastDelay <= 0.f)
+			{
+				SpawnBlast();
+			}
+			else
+			{
+				FTimerHandle BlastHandle;
+				World->GetTimerManager().SetTimer(BlastHandle, FTimerDelegate::CreateLambda(SpawnBlast), BlastDelay, false);
+			}
+		}
+	}
+
+	if (Delay <= 0.f)
+	{
+		DeathShockwave::Spawn(World, Material.Get(), Location, Radius, Duration, Depth, Size);
+		return;
+	}
+	FTimerHandle Handle;
+	World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakWorld, WeakUnit, Material, Location, Radius, Duration, Depth, Size]()
+	{
+		DeathShockwave::Spawn(WeakWorld.Get(), Material.Get(), DeathEffectPlacement::Current(WeakUnit, Location), Radius, Duration, Depth, Size);
+	}), Delay, false);
 }
 
 void AUnitBase::WriteDeathTimeToMaterial()
@@ -1649,6 +1916,73 @@ void AUnitBase::SetTimerWidgetCastingColor(FLinearColor Color)
 
 
 
+FVector AUnitBase::ApplyTurretYaw(const FVector& ActorSpacePoint) const
+{
+	// Only the vertex turret (one mesh, material turns the turret). A two-ISM turret (YawChaseISMName) already
+	// turns its ISM instance, and the muzzle attached to it follows through CurrentRelativeTransform.
+	const FMassVisualEffectFragment* Effect = GetEffectFragment();
+	if (!Effect || !Effect->bVertexTurretEnabled || FMath::IsNearlyZero(Effect->VertexTurretYaw))
+	{
+		return ActorSpacePoint;
+	}
+	return Effect->VertexTurretPivot + FRotator(0.f, Effect->VertexTurretYaw, 0.f).RotateVector(ActorSpacePoint - Effect->VertexTurretPivot);
+}
+
+bool AUnitBase::GetMultiTurretMuzzle(FVector& OutActorSpaceMuzzle) const
+{
+	const AMassUnitBase* MassUnit = Cast<AMassUnitBase>(this);
+	const UMassActorBindingComponent* Binding = MassUnit ? MassUnit->MassActorBindingComponent : nullptr;
+	if (!Binding || !Binding->VertexTurrets3D.bEnabled || Binding->VertexTurrets3D.Turrets.Num() == 0)
+	{
+		return false;
+	}
+	const TArray<FMassVertexTurret3D>& Turrets = Binding->VertexTurrets3D.Turrets;
+	const int32 NumTurrets = FMath::Min(Turrets.Num(), FMassVisualEffectFragment::MaxVertexTurrets3D);
+	const FMassVisualEffectFragment* Effect = GetEffectFragment();
+
+	// Turrets that aim at the target; none (no target yet, fragment not read yet) = all of them.
+	int32 Candidates[FMassVisualEffectFragment::MaxVertexTurrets3D];
+	int32 NumCandidates = 0;
+	const uint8 AimMask = Effect ? Effect->VertexTurrets3DAimMask : 0;
+	for (int32 t = 0; t < NumTurrets; ++t)
+	{
+		if (AimMask == 0 || (AimMask & (1 << t)))
+		{
+			Candidates[NumCandidates++] = t;
+		}
+	}
+
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (Now - MultiTurretLastShotTime > MultiTurretShotSpacing)
+	{
+		++MultiTurretShotCounter;
+		MultiTurretLastShotTime = Now;
+	}
+	const int32 Turret = Candidates[FMath::Max(0, MultiTurretShotCounter) % NumCandidates];
+
+	const FMassVertexTurret3D& Settings = Turrets[Turret];
+	FRotator Aim = FRotator::ZeroRotator;
+	if (Effect && Turret < Effect->NumVertexTurrets3D)
+	{
+		Aim.Yaw = Effect->VertexTurret3DAngles[Turret].X;
+		Aim.Pitch = Effect->VertexTurret3DAngles[Turret].Y;
+	}
+	// Same order as the material (Mat_Master_Skin_VAT, UseVertexTurret3D): pitch about Y, then yaw about Z.
+	OutActorSpaceMuzzle = Settings.Pivot + Aim.RotateVector(Settings.Muzzle - Settings.Pivot);
+	return true;
+}
+
+FVector AUnitBase::ApplyVertexAimPitch(const FVector& ActorSpacePoint) const
+{
+	const FMassVisualEffectFragment* Effect = GetEffectFragment();
+	if (!Effect || !Effect->bVertexAimEnabled || FMath::IsNearlyZero(Effect->VertexAimPitch, 0.01f))
+	{
+		return ActorSpacePoint;
+	}
+	// Positive pitch turns the forward axis (X) up toward Z - same as the material (UseVertexAim).
+	return Effect->VertexAimPivot + FRotator(Effect->VertexAimPitch, 0.f, 0.f).RotateVector(ActorSpacePoint - Effect->VertexAimPivot);
+}
+
 FVector AUnitBase::GetProjectileSpawnLocation(const FVector& AdditionalOffset) const
 {
 	const bool bIsClient = GetWorld() && GetWorld()->GetNetMode() == NM_Client;
@@ -1700,6 +2034,19 @@ FVector AUnitBase::GetProjectileSpawnLocation(const FVector& AdditionalOffset) c
 							}
 						}
 					}
+					// A turret in the mesh (bTurretAim) carries the muzzle with it. Ball turrets bring their own
+					// muzzles and take turns (GetMultiTurretMuzzle).
+					FVector MultiTurretMuzzle;
+					if (GetMultiTurretMuzzle(MultiTurretMuzzle))
+					{
+						RelativeMuzzleLocation = MultiTurretMuzzle;
+					}
+					else
+					{
+						// A raised / lowered weapon (VertexAim) carries its muzzle along: pitch in the rest pose first, then
+						// the turret yaw (the aim pivot lies on the yaw axis, e.g. the SalvoDroid neck).
+						RelativeMuzzleLocation = ApplyTurretYaw(ApplyVertexAimPitch(RelativeMuzzleLocation));
+					}
 					
 					// Z-Position: Boden + (Hälfte + OffsetZ)
 					float HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
@@ -1734,6 +2081,13 @@ FVector AUnitBase::GetProjectileSpawnLocation(const FVector& AdditionalOffset) c
 
 	const FName ProjectileSpawnTag = TEXT("ProjectileSpawn");
 
+	// 0. Ball turrets bring their own muzzles (no entity yet: actor transform).
+	FVector MultiTurretMuzzle;
+	if (GetMultiTurretMuzzle(MultiTurretMuzzle))
+	{
+		return GetActorTransform().TransformPosition(MultiTurretMuzzle) + GetActorRotation().RotateVector(AdditionalOffset);
+	}
+
 	// 1. Try to find a component with the specific tag (Server or non-Mass Client)
 	TArray<UActorComponent*> Comps = GetComponentsByTag(USceneComponent::StaticClass(), ProjectileSpawnTag);
 
@@ -1753,8 +2107,8 @@ FVector AUnitBase::GetProjectileSpawnLocation(const FVector& AdditionalOffset) c
 					{
 						if (Instance.TemplateISM == ParentISM)
 						{
-							FTransform VisualMuzzleTransform = SpawnComp->GetRelativeTransform() * Instance.CurrentRelativeTransform * MassUnit->GetMassActorTransform();
-							FVector ResultLoc = VisualMuzzleTransform.GetLocation();
+							const FVector LocalMuzzle = ApplyTurretYaw((SpawnComp->GetRelativeTransform() * Instance.CurrentRelativeTransform).GetLocation());
+							FVector ResultLoc = MassUnit->GetMassActorTransform().TransformPosition(LocalMuzzle);
 
 							return ResultLoc;
 						}
@@ -1763,7 +2117,7 @@ FVector AUnitBase::GetProjectileSpawnLocation(const FVector& AdditionalOffset) c
 			}
 			
 			// If not attached to ISM (e.g. attached to StaticMeshComponent), just use standard component location
-			FVector MuzzleLocation = GetActorTransform().TransformPosition(GetActorTransform().InverseTransformPosition(SpawnComp->GetComponentLocation())) + GetActorRotation().RotateVector(AdditionalOffset);
+			FVector MuzzleLocation = GetActorTransform().TransformPosition(ApplyTurretYaw(GetActorTransform().InverseTransformPosition(SpawnComp->GetComponentLocation()))) + GetActorRotation().RotateVector(AdditionalOffset);
 
 			return MuzzleLocation;
 		}
@@ -1803,6 +2157,18 @@ FVector AUnitBase::GetProjectileSpawnLocation(const FVector& AdditionalOffset) c
 	return ShootingUnitLocation + AttributeOffset * ShootingUnitForward + RotatedProjectileSpawnOffset + AdditionalOffset;
 }
 
+FVector AUnitBase::GetTwinProjectileRight(const AProjectile* ProjectileCDO, const FVector& DirToTarget2D) const
+{
+	if (ProjectileCDO && ProjectileCDO->bTwinOffsetFollowsShooter)
+	{
+		// Same rotation GetProjectileSpawnLocation uses, so the two points sit left and right of that center.
+		const AMassUnitBase* MassUnit = Cast<AMassUnitBase>(this);
+		const FRotator Rotation = MassUnit ? MassUnit->GetMassActorRotation() : GetActorRotation();
+		return FRotator(0.f, Rotation.Yaw, 0.f).RotateVector(FVector::RightVector);
+	}
+	return DirToTarget2D.IsNearlyZero() ? GetActorRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget2D);
+}
+
 
 void AUnitBase::SpawnProjectile_Implementation(AActor* Target, AActor* Attacker) // FVector TargetLocation
 {
@@ -1837,7 +2203,7 @@ void AUnitBase::SpawnProjectile_Implementation(AActor* Target, AActor* Attacker)
 	if (TwinDistance >= 10.f)
 	{
 		FVector DirToTarget = (AimLocation - CenterSpawnPos).GetSafeNormal2D();
-		FVector RightVector = DirToTarget.IsNearlyZero() ? ShootingUnit->GetActorRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget);
+		FVector RightVector = ShootingUnit->GetTwinProjectileRight(ProjectileCDO, DirToTarget);
 		FVector RightOffset = RightVector * TwinDistance;
 		SpawnPositions.Add(CenterSpawnPos - RightOffset); // Left
 		SpawnPositions.Add(CenterSpawnPos + RightOffset); // Right
@@ -1944,7 +2310,7 @@ void AUnitBase::SpawnProjectileFromClass_Implementation(
     if (TwinDistance >= 10.f)
     {
         FVector DirToTarget = (AimCenter - CenterSpawnPos).GetSafeNormal2D();
-        FVector RightVector = DirToTarget.IsNearlyZero() ? ShootingUnit->GetActorRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget);
+        FVector RightVector = ShootingUnit->GetTwinProjectileRight(ProjectileCDO, DirToTarget);
         FVector RightOffset = RightVector * TwinDistance;
         SpawnPositions.Add(CenterSpawnPos - RightOffset); // Left
         SpawnPositions.Add(CenterSpawnPos + RightOffset); // Right
@@ -2181,7 +2547,7 @@ void AUnitBase::SpawnProjectileFromClassWithAim_Implementation(
     if (TwinDistance >= 10.f)
     {
         FVector DirToTarget = (Aim - CenterSpawnOrigin).GetSafeNormal2D();
-        FVector RightVector = DirToTarget.IsNearlyZero() ? GetActorRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget);
+        FVector RightVector = GetTwinProjectileRight(ProjectileCDO, DirToTarget);
         FVector RightOffset = RightVector * TwinDistance;
         SpawnPositions.Add(CenterSpawnOrigin - RightOffset); // Left
         SpawnPositions.Add(CenterSpawnOrigin + RightOffset); // Right
@@ -3201,7 +3567,7 @@ void AUnitBase::SpawnProjectileWithEntities(AActor* Target, AActor* Attacker, FM
         if (TwinDistance >= 10.f)
         {
             FVector DirToTarget = (AimLocation - ActualSpawnPos).GetSafeNormal2D();
-            FVector RightVector = DirToTarget.IsNearlyZero() ? Attacker->GetActorRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget);
+            FVector RightVector = GetTwinProjectileRight(ProjectileCDO, DirToTarget);
             FVector RightOffset = RightVector * TwinDistance;
             SpawnPositions.Add(ActualSpawnPos - RightOffset); // Left
             SpawnPositions.Add(ActualSpawnPos + RightOffset); // Right
@@ -3570,6 +3936,66 @@ void AUnitBase::UpdateMovementSound()
 		bWant = false;
 	}
 	SetMovementSoundOn(bWant);
+}
+
+void AUnitBase::UpdateRoar()
+{
+	if (!RoarSound || GetUnitState() == UnitData::Dead)
+	{
+		GetWorldTimerManager().ClearTimer(RoarTimer);
+		return;
+	}
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	if (!CanLocalPlayerPerceiveEffect(GetMassActorLocation()))
+	{
+		return;
+	}
+	// Seen again after at least 20 s out of sight (or for the first time): announce itself.
+	const bool bJustSeen = Now - LastPerceivedTime > 20.0;
+	LastPerceivedTime = Now;
+	if (bJustSeen && bRoarOnSight)
+	{
+		PlayRoar();
+		return;
+	}
+
+	const UnitData::EState State = GetUnitState();
+	const bool bFighting = State == UnitData::Attack || State == UnitData::Pause || State == UnitData::Chase
+		|| State == UnitData::IsAttacked || State == UnitData::ContinousAttack || State == UnitData::Casting;
+	if (bFighting && Now >= NextRoarTime)
+	{
+		PlayRoar();
+	}
+}
+
+void AUnitBase::PlayRoar()
+{
+	if (!RoarSound || GetNetMode() == NM_DedicatedServer || !GetWorld())
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	NextRoarTime = Now + FMath::FRandRange(RoarIntervalMin, FMath::Max(RoarIntervalMin, RoarIntervalMax));
+	if (!CanLocalPlayerPerceiveEffect(GetMassActorLocation()))
+	{
+		UE_LOG(LogTemp, Verbose, TEXT("[Roar] %s: not perceivable (fog) - silent."), *GetName());
+		return;
+	}
+	// The first roar the player hears is FirstRoarSound (if set), later it comes back now and then among the others.
+	USoundBase* Sound = RoarSound;
+	if (FirstRoarSound && (!bFirstRoarPlayed || FMath::FRand() < FirstRoarRepeatChance))
+	{
+		Sound = FirstRoarSound;
+	}
+	bFirstRoarPlayed = true;
+	UE_LOG(LogTemp, Log, TEXT("[Roar] %s roars (%s), next in %.0f s."), *GetName(), *GetNameSafe(Sound), NextRoarTime - Now);
+	UGameplayStatics::SpawnSoundAttached(Sound, GetRootComponent(), NAME_None, FVector::ZeroVector,
+		EAttachLocation::KeepRelativeOffset, /*bStopWhenAttachedToDestroyed*/ false, RoarVolume, FMath::FRandRange(0.95f, 1.05f));
 }
 
 void AUnitBase::SetMovementSoundOn(bool bOn)

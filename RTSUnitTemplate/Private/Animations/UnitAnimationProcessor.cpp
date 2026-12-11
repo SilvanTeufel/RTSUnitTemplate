@@ -771,7 +771,16 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                             float EffektivePlayRate = RowData
                                 ? RTSCoupledPlayRate(*RowData, CoupledGroundSpeed, RTSVisualMeshScale(VisualFrag, UnitBase))
                                 : 1.0f;
-                            if (RowData
+                            if (RowData && AnimFrag.ClipDurationOverride > KINDA_SMALL_NUMBER)
+                            {
+                                // Mode clip with a fixed length (siege deploy = cast time of the ability).
+                                const float Frames = RowData->EndFrame - RowData->StartFrame;
+                                if (Frames > KINDA_SMALL_NUMBER)
+                                {
+                                    EffektivePlayRate = Frames / (VATBildrate * AnimFrag.ClipDurationOverride);
+                                }
+                            }
+                            else if (RowData
                                 && Stats.bPlayRateRunTimeCalculation
                                 && CurrentState == UnitData::Attack
                                 && Stats.AttackDuration > KINDA_SMALL_NUMBER)

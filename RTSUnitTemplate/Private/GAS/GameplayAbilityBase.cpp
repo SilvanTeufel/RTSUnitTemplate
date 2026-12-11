@@ -162,10 +162,25 @@ void UGameplayAbilityBase::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 	// der vorigen Aktivierung wuerde sonst die naechste Erstattung faelschlich unterdruecken.
 	bSupplyHandedOverToUnit = false;
 
+	// Montage of this ability (e.g. a boss war cry) - replicated via GAS, see PlayMontageOnAvatar.
+	if (ActivationMontage)
+	{
+		PlayMontageOnAvatar(ActivationMontage, ActivationMontagePlayRate);
+	}
+
 	// Mark this ability class as executed in this play session (exact class type)
 	if (UClass* ThisClass = GetClass())
 	{
 		GExecutedAbilityClasses.Add(ThisClass);
+
+		// Remember the ability on the unit: a work area spawned by it takes this over as its drop ability.
+		if (ActorInfo)
+		{
+			if (AWorkingUnitBase* WorkingUnit = Cast<AWorkingUnitBase>(ActorInfo->AvatarActor.Get()))
+			{
+				WorkingUnit->LastActivatedAbilityClass = ThisClass;
+			}
+		}
 	}
 
 	if (UWorld* World = GetWorld())
@@ -567,10 +582,26 @@ void UGameplayAbilityBase::AddCastingFallback()
 		// Nur der Server loest es aus - der Effekt geht als Multicast an alle, auf dem Client
 		// zusaetzlich gestartet stuende er doppelt.
 		AUnitBase* Caster = Cast<AUnitBase>(Unit);
+		FVector ChargeLocation = Caster ? Caster->GetMassActorLocation() : FVector::ZeroVector;
+		if (bAimVertexTurretsAtCastTarget && Caster && Caster->HasAuthority())
+		{
+			AMassUnitBase* TurretUnit = Cast<AMassUnitBase>(Caster);
+			const FStructProperty* HitProperty = FindFProperty<FStructProperty>(GetClass(), TEXT("StoredHit"));
+			if (TurretUnit && HitProperty && HitProperty->Struct == TBaseStructure<FVector>::Get())
+			{
+				const FVector CastTarget = *HitProperty->ContainerPtrToValuePtr<FVector>(this);
+				// A little longer than the cast: the shot reads the aim mask in the frame the cast completes.
+				TurretUnit->MulticastAimTurretsAt(CastTarget, FMath::Max(Caster->CastTime, 0.2f) + 0.75f);
+				if (TurretUnit->TurretAimOverrideTurret != INDEX_NONE)
+				{
+					ChargeLocation = TurretUnit->GetVertexTurret3DWorldPivot(TurretUnit->TurretAimOverrideTurret);
+				}
+			}
+		}
 		if (Caster && Caster->HasAuthority() && (CastChargeVFX || CastChargeSound))
 		{
 			Caster->FireEffectsAtLocation(CastChargeVFX, CastChargeSound, CastChargeVFXScale, CastChargeSoundScale,
-				Caster->GetMassActorLocation(), FMath::Max(Caster->CastTime, 0.2f), Caster->GetActorRotation());
+				ChargeLocation, FMath::Max(Caster->CastTime, 0.2f), Caster->GetActorRotation());
 		}
 	}
 }
