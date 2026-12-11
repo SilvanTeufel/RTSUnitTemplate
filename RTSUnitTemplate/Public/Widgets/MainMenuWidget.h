@@ -10,6 +10,7 @@
 #include "MainMenuWidget.generated.h"
 
 class SBox;
+class SMenuAnchor;
 class USaveGameWidget;
 class USoundBase;
 
@@ -92,6 +93,11 @@ struct RTSUNITTEMPLATE_API FMainMenuEntry
 	/** Extra gap above this button - to group the buttons. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MainMenu")
 	bool bGapBefore = false;
+
+	/** Shown as a small button in the top right corner (before the language button) instead of in the button list -
+	 *  for extras like the trailer, so the list does not grow below the screen. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MainMenu")
+	bool bInCorner = false;
 };
 
 /** Look of the main menu. Without any texture it draws plain dark colours. */
@@ -306,6 +312,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MainMenu")
 	int32 GetTheme() const { return ThemeIndex; }
 
+	/** Opens / closes the language list under the globe button in the top right corner. */
+	UFUNCTION(BlueprintCallable, Category = "MainMenu")
+	void SetLanguageListOpen(bool bOpen);
+
 	/** Config.Style with the active theme laid over it - what the menu draws right now. */
 	const FMainMenuStyle& GetActiveStyle() const { return ActiveStyle; }
 
@@ -339,6 +349,12 @@ private:
 	FReply HandleEntryClicked(int32 Index);
 	FReply HandleThemeClicked();
 
+	/** Language button in the corner (globe + current language): opens / closes the list under it. */
+	FReply HandleLanguageClicked();
+	FReply HandleLanguageChosen(FString Culture);
+	TSharedRef<SWidget> BuildLanguageCorner();
+	TSharedRef<SWidget> BuildLanguageList();
+
 	void OpenMap(const FMainMenuEntry& Entry);
 	void ShowPopup(TSubclassOf<UUserWidget> WidgetClass);
 	void OpenSaveLoad();
@@ -354,7 +370,7 @@ private:
 	/** Built from the style brushes; Slate keeps a pointer to it. */
 	FButtonStyle ButtonStyle;
 
-	/** Same look, slimmer padding - the theme switch in the corner. */
+	/** Same look, slimmer padding - the theme switch and the language button in the corner. */
 	FButtonStyle ThemeButtonStyle;
 
 	/** Line under the title. An SImage without a brush would draw the default checkerboard. */
@@ -365,4 +381,7 @@ private:
 
 	/** No second travel while the first is under way. */
 	bool bTravelling = false;
+
+	/** Popup with the language list under the language button. */
+	TSharedPtr<SMenuAnchor> LanguageAnchor;
 };

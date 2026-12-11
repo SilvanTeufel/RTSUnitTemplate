@@ -38,14 +38,17 @@ namespace
 		return FVector::Dist2D(A, B);
 	}
 
-	FString Percent(float Value)
+	FText Percent(float Value)
 	{
-		return FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Value));
+		return FText::Format(NSLOCTEXT("AutoAbility", "Percent", "{0}%"), FText::AsNumber(FMath::RoundToInt(Value)));
 	}
 
-	FString Seconds(float Value)
+	FText Seconds(float Value)
 	{
-		return FMath::IsNearlyEqual(Value, FMath::RoundToFloat(Value)) ? FString::Printf(TEXT("%d s"), FMath::RoundToInt(Value)) : FString::Printf(TEXT("%.1f s"), Value);
+		FNumberFormattingOptions Options;
+		Options.MinimumFractionalDigits = 0;
+		Options.MaximumFractionalDigits = FMath::IsNearlyEqual(Value, FMath::RoundToFloat(Value)) ? 0 : 1;
+		return FText::Format(NSLOCTEXT("AutoAbility", "Seconds", "{0} s"), FText::AsNumber(Value, &Options));
 	}
 }
 
@@ -68,78 +71,96 @@ FText UAutoAbility::GetAutoName() const
 
 FText UAutoAbility::GetAutoDescription(float CooldownMultiplier) const
 {
-	FString Text;
+	// Localizable (11.12.2026: the cards stayed English in every language) - every piece is an NSLOCTEXT pattern.
+	FText Text;
 	if (!Description.IsEmpty())
 	{
-		Text = Description.ToString();
+		Text = Description;
 	}
 	else
 	{
+		FText Lead;
 		switch (Trigger)
 		{
 		case EAutoAbilityTrigger::OnAttack:
-			Text = TriggerChance < 1.f ? FString::Printf(TEXT("On attack (%s chance): "), *Percent(TriggerChance * 100.f)) : TEXT("On attack: ");
+			Lead = TriggerChance < 1.f
+				? FText::Format(NSLOCTEXT("AutoAbility", "OnAttackChance", "On attack ({0} chance): "), Percent(TriggerChance * 100.f))
+				: NSLOCTEXT("AutoAbility", "OnAttack", "On attack: ");
 			break;
-		case EAutoAbilityTrigger::OnEngage: Text = TEXT("When entering combat: "); break;
+		case EAutoAbilityTrigger::OnEngage: Lead = NSLOCTEXT("AutoAbility", "OnEngage", "When entering combat: "); break;
 		case EAutoAbilityTrigger::OnHit:
-			Text = TriggerChance < 1.f ? FString::Printf(TEXT("When hit (%s chance): "), *Percent(TriggerChance * 100.f)) : TEXT("When hit: ");
+			Lead = TriggerChance < 1.f
+				? FText::Format(NSLOCTEXT("AutoAbility", "OnHitChance", "When hit ({0} chance): "), Percent(TriggerChance * 100.f))
+				: NSLOCTEXT("AutoAbility", "OnHit", "When hit: ");
 			break;
-		case EAutoAbilityTrigger::LowHealth: Text = FString::Printf(TEXT("When hit below %s health: "), *Percent(LowHealthPercent)); break;
-		default: Text = TEXT("Automatically, when needed: "); break;
+		case EAutoAbilityTrigger::LowHealth:
+			Lead = FText::Format(NSLOCTEXT("AutoAbility", "LowHealth", "When hit below {0} health: "), Percent(LowHealthPercent));
+			break;
+		default: Lead = NSLOCTEXT("AutoAbility", "WhenNeeded", "Automatically, when needed: "); break;
 		}
 
-		TArray<FString> Parts;
+		TArray<FText> Parts;
 		const bool bAura = Duration > 0.f;
-		const FString Where = Center == EAutoAbilityCenter::Target ? FString::Printf(TEXT("within %d around the target"), FMath::RoundToInt(Radius))
-			: FString::Printf(TEXT("within %d"), FMath::RoundToInt(Radius));
+		const FText Where = Center == EAutoAbilityCenter::Target
+			? FText::Format(NSLOCTEXT("AutoAbility", "WithinTarget", "within {0} around the target"), FText::AsNumber(FMath::RoundToInt(Radius)))
+			: FText::Format(NSLOCTEXT("AutoAbility", "Within", "within {0}"), FText::AsNumber(FMath::RoundToInt(Radius)));
 		if (DamageMultiplier > 0.f || FlatDamage > 0.f)
 		{
-			FString Amount;
-			if (DamageMultiplier > 0.f)
+			FText Amount;
+			if (DamageMultiplier > 0.f && FlatDamage > 0.f)
 			{
-				Amount = FString::Printf(TEXT("%s attack damage"), *Percent(DamageMultiplier * 100.f));
+				Amount = FText::Format(NSLOCTEXT("AutoAbility", "AttackAndFlatDamage", "{0} attack damage + {1} damage"),
+					Percent(DamageMultiplier * 100.f), FText::AsNumber(FMath::RoundToInt(FlatDamage)));
 			}
-			if (FlatDamage > 0.f)
+			else if (DamageMultiplier > 0.f)
 			{
-				Amount += FString::Printf(TEXT("%s%d damage"), Amount.IsEmpty() ? TEXT("") : TEXT(" + "), FMath::RoundToInt(FlatDamage));
+				Amount = FText::Format(NSLOCTEXT("AutoAbility", "AttackDamage", "{0} attack damage"), Percent(DamageMultiplier * 100.f));
 			}
-			FString Targets = MaxTargets == 1 ? TEXT("the nearest enemy") : (MaxTargets > 1 ? FString::Printf(TEXT("up to %d enemies"), MaxTargets) : TEXT("all enemies"));
-			Parts.Add(FString::Printf(TEXT("deals %s to %s %s"), *Amount, *Targets, *Where));
+			else
+			{
+				Amount = FText::Format(NSLOCTEXT("AutoAbility", "FlatDamage", "{0} damage"), FText::AsNumber(FMath::RoundToInt(FlatDamage)));
+			}
+			const FText Targets = MaxTargets == 1 ? NSLOCTEXT("AutoAbility", "NearestEnemy", "the nearest enemy")
+				: (MaxTargets > 1 ? FText::Format(NSLOCTEXT("AutoAbility", "UpToEnemies", "up to {0} enemies"), FText::AsNumber(MaxTargets))
+					: NSLOCTEXT("AutoAbility", "AllEnemies", "all enemies"));
+			Parts.Add(FText::Format(NSLOCTEXT("AutoAbility", "Deals", "deals {0} to {1} {2}"), Amount, Targets, Where));
 			if (LifestealPercent > 0.f)
 			{
-				Parts.Add(FString::Printf(TEXT("heals itself for %s of it"), *Percent(LifestealPercent)));
+				Parts.Add(FText::Format(NSLOCTEXT("AutoAbility", "Lifesteal", "heals itself for {0} of it"), Percent(LifestealPercent)));
 			}
 		}
 		if (HealPercent > 0.f)
 		{
-			Parts.Add(bSelfOnly ? FString::Printf(TEXT("heals itself by %s of its max health"), *Percent(HealPercent))
-				: FString::Printf(TEXT("heals allies %s by %s of their max health"), *Where, *Percent(HealPercent)));
+			Parts.Add(bSelfOnly
+				? FText::Format(NSLOCTEXT("AutoAbility", "HealSelf", "heals itself by {0} of its max health"), Percent(HealPercent))
+				: FText::Format(NSLOCTEXT("AutoAbility", "HealAllies", "heals allies {0} by {1} of their max health"), Where, Percent(HealPercent)));
 		}
 		if (AttackSpeedMultiplier > 1.f)
 		{
-			const FString Bonus = Percent((AttackSpeedMultiplier - 1.f) * 100.f);
-			Parts.Add(bSelfOnly ? FString::Printf(TEXT("+%s attack speed for itself for %s"), *Bonus, *Seconds(AttackSpeedSeconds))
-				: FString::Printf(TEXT("+%s attack speed for allies %s for %s"), *Bonus, *Where, *Seconds(AttackSpeedSeconds)));
+			const FText Bonus = Percent((AttackSpeedMultiplier - 1.f) * 100.f);
+			Parts.Add(bSelfOnly
+				? FText::Format(NSLOCTEXT("AutoAbility", "HasteSelf", "+{0} attack speed for itself for {1}"), Bonus, Seconds(AttackSpeedSeconds))
+				: FText::Format(NSLOCTEXT("AutoAbility", "HasteAllies", "+{0} attack speed for allies {1} for {2}"), Bonus, Where, Seconds(AttackSpeedSeconds)));
 		}
-		Text += FString::Join(Parts, TEXT(", "));
+		Text = FText::Join(NSLOCTEXT("AutoAbility", "PartSeparator", ", "), Parts);
 		if (bAura)
 		{
-			Text += FString::Printf(TEXT(" - every %s for %s"), *Seconds(PulseInterval), *Seconds(Duration));
+			Text = FText::Format(NSLOCTEXT("AutoAbility", "Aura", "{0} - every {1} for {2}"), Text, Seconds(PulseInterval), Seconds(Duration));
 		}
 		if (ImpactDelay > 0.f)
 		{
-			Text += FString::Printf(TEXT(" (hits after %s)"), *Seconds(ImpactDelay));
+			Text = FText::Format(NSLOCTEXT("AutoAbility", "ImpactDelay", "{0} (hits after {1})"), Text, Seconds(ImpactDelay));
 		}
-		Text += TEXT(".");
+		Text = FText::Format(NSLOCTEXT("AutoAbility", "Sentence", "{0}{1}."), Lead, Text);
 	}
 
 	const float Effective = Cooldown * FMath::Clamp(CooldownMultiplier, 0.05f, 1.f);
-	Text += FString::Printf(TEXT("\nCooldown: %s"), *Seconds(Effective));
+	Text = FText::Format(NSLOCTEXT("AutoAbility", "Cooldown", "{0}\nCooldown: {1}"), Text, Seconds(Effective));
 	if (CooldownMultiplier < 0.999f)
 	{
-		Text += TEXT(" (halved: chosen as card and in the attribute tree)");
+		Text = FText::Format(NSLOCTEXT("AutoAbility", "CooldownHalved", "{0} (halved: chosen as card and in the attribute tree)"), Text);
 	}
-	return FText::FromString(Text);
+	return Text;
 }
 
 FVector UAutoAbility::CenterFor(AUnitBase* Caster, AUnitBase* Other) const
