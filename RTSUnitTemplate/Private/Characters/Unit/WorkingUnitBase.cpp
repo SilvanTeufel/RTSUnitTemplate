@@ -26,60 +26,7 @@
 #include "MassEntityTypes.h"
 #include "MassActorSubsystem.h"
 
-namespace
-{
-	/**
-	 * Halbe Grundflaeche eines Gebaeudes in XY, aus dem ISM-Mesh und dessen Skalierung.
-	 *
-	 * Bewusst NICHT ueber GetActorBounds: dort zaehlen Kapsel, Healthbar-Widget und Niagara mit, und
-	 * genau die Kapsel ist bei diesen Gebaeuden das falsche Mass (BioIntegrator: Kapselradius 102
-	 * gegen 248 echte Halbbreite). Der sichtbare Koerper haengt am ISM.
-	 *
-	 * Der Ursprung der Mesh-Bounds wird mitgerechnet, weil ein Mesh nicht um seinen Mittelpunkt
-	 * modelliert sein muss - sonst faellt die Haelfte der Grundflaeche unter den Tisch.
-	 */
-	bool GebaeudeGrundflaeche(const AActor* Actor, FVector2D& Aus)
-	{
-		const AMassUnitBase* MassUnit = Cast<AMassUnitBase>(Actor);
-		if (!MassUnit || !MassUnit->ISMComponent)
-		{
-			return false;
-		}
-
-		const UStaticMesh* Mesh = MassUnit->ISMComponent->GetStaticMesh();
-		if (!Mesh)
-		{
-			return false;
-		}
-
-		const FBoxSphereBounds Bounds = Mesh->GetBounds();
-		const FVector Skalierung = MassUnit->ISMComponent->GetRelativeScale3D();
-
-		Aus.X = FMath::Max(FMath::Abs(Bounds.Origin.X - Bounds.BoxExtent.X),
-		                   FMath::Abs(Bounds.Origin.X + Bounds.BoxExtent.X)) * FMath::Abs(Skalierung.X);
-		Aus.Y = FMath::Max(FMath::Abs(Bounds.Origin.Y - Bounds.BoxExtent.Y),
-		                   FMath::Abs(Bounds.Origin.Y + Bounds.BoxExtent.Y)) * FMath::Abs(Skalierung.Y);
-
-		return Aus.X > 1.f && Aus.Y > 1.f;
-	}
-
-	/** Dasselbe fuer das Gebaeude, das aus dieser Baustellenklasse einmal entstehen wird. */
-	bool ExtensionGrundflaeche(TSubclassOf<AWorkArea> WorkAreaClass, FVector2D& Aus)
-	{
-		if (!WorkAreaClass)
-		{
-			return false;
-		}
-
-		const AWorkArea* AreaCDO = WorkAreaClass->GetDefaultObject<AWorkArea>();
-		if (!AreaCDO || !AreaCDO->BuildingClass)
-		{
-			return false;
-		}
-
-		return GebaeudeGrundflaeche(AreaCDO->BuildingClass->GetDefaultObject<AActor>(), Aus);
-	}
-}
+// Extension distances: ABuildingBase::GetExtensionSideDistances (footprints from the ISM meshes, per side).
 
 void AWorkingUnitBase::BeginPlay()
 {
@@ -325,6 +272,7 @@ void AWorkingUnitBase::SpawnWorkArea_Implementation(TSubclassOf<AWorkArea> WorkA
 				if(Waypoint) SpawnedWorkArea->NextWaypoint = Waypoint;
 				SpawnedWorkArea->TeamId = TeamId;
 				CurrentDraggedWorkArea = SpawnedWorkArea;
+				DraggedWorkAreaAbilityClass = LastActivatedAbilityClass;
 				//BuildArea = SpawnedWorkArea;
 			
 			}
@@ -351,6 +299,7 @@ void AWorkingUnitBase::ServerSpawnWorkArea_Implementation(TSubclassOf<AWorkArea>
 			}
 			SpawnedWorkArea->TeamId = TeamId;
 			CurrentDraggedWorkArea = SpawnedWorkArea;
+			DraggedWorkAreaAbilityClass = LastActivatedAbilityClass;
 
 			SpawnedWorkArea->ForceNetUpdate();
 			ClientReceiveWorkArea(SpawnedWorkArea);
@@ -422,38 +371,18 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 				// Aus den echten Meshmassen gerechnet passt jede Paarung von selbst. Gegenprobe an der
 				// MatterForge, deren Extensions der Nutzer als richtig sitzend bezeichnet:
 				// 177,5 (Wirt) + 88,9 (Extension) + 20 = 286,4 gegen die dort von Hand gepflegten 285,8.
+				// bExtensionAutoDistance: per side from the real meshes, with their offset and yaw
+				// (ABuildingBase::GetExtensionSideDistances - same as the player's placement preview).
+				float SideDist[4];
+				const bool bSides = Unit->bExtensionAutoDistance && Unit->GetExtensionSideDistances(WorkAreaClass, SideDist);
 				if (Unit->bExtensionAutoDistance)
 				{
-					FVector2D WirtHalb, ExtHalb;
-					if (GebaeudeGrundflaeche(Unit, WirtHalb) && ExtensionGrundflaeche(WorkAreaClass, ExtHalb))
-					{
-						// Der Snap dreht die Extension so, dass ihr lokales +X vom Wirt weg zeigt. Bei
-						// einem Rotationsversatz um 90 Grad zeigt stattdessen ihr lokales Y nach aussen,
-						// also zaehlt dann diese Halbbreite fuer den Abstand.
-						const float Versatz = FMath::Abs(FRotator::NormalizeAxis(Unit->ExtensionRotationOffset));
-						const bool bQuergestellt = (Versatz > 45.f && Versatz < 135.f);
-						const float ExtLaengs = bQuergestellt ? ExtHalb.Y : ExtHalb.X;
-
-						AbsX = WirtHalb.X + ExtLaengs + Unit->ExtensionGap;
-						AbsY = WirtHalb.Y + ExtLaengs + Unit->ExtensionGap;
-
-						// [Extension] Ohne diese Zeile laesst sich nicht unterscheiden, ob der Abstand
-						// gerechnet wurde oder ob eine der beiden Grundflaechen still auf den alten
-						// ExtensionOffset zurueckgefallen ist.
-						UE_LOG(LogTemp, Warning,
-							TEXT("[Extension] %s -> %s: Wirt(%.0f/%.0f) + Ext %.0f (%s) + Luft %.0f => X=%.0f Y=%.0f"),
-							*GetName(), *GetNameSafe(WorkAreaClass),
-							WirtHalb.X, WirtHalb.Y, ExtLaengs,
-							bQuergestellt ? TEXT("quer") : TEXT("laengs"),
-							Unit->ExtensionGap, AbsX, AbsY);
-					}
-					else
-					{
-						UE_LOG(LogTemp, Warning,
-							TEXT("[Extension] %s -> %s: Grundflaeche nicht ermittelbar, alter ExtensionOffset gilt."),
-							*GetName(), *GetNameSafe(WorkAreaClass));
-					}
+					UE_LOG(LogTemp, Log, TEXT("[Extension] %s -> %s: %s +X %.0f -X %.0f +Y %.0f -Y %.0f"),
+						*GetName(), *GetNameSafe(WorkAreaClass), bSides ? TEXT("per side") : TEXT("footprint unknown, ExtensionOffset applies"),
+						bSides ? SideDist[0] : AbsX, bSides ? SideDist[1] : AbsX, bSides ? SideDist[2] : AbsY, bSides ? SideDist[3] : AbsY);
 				}
+				auto DistX = [&](float Sign) { return bSides ? (Sign >= 0.f ? SideDist[0] : SideDist[1]) : AbsX; };
+				auto DistY = [&](float Sign) { return bSides ? (Sign >= 0.f ? SideDist[2] : SideDist[3]) : AbsY; };
 				const FVector2D Delta2D(SpawnLocation.X - UnitLoc.X, SpawnLocation.Y - UnitLoc.Y);
 				const float MouseDist = Delta2D.Size();
 
@@ -472,8 +401,8 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 							
 							float SnappedRad = FMath::DegreesToRadians(DesiredYaw);
 							float CosA = FMath::Cos(SnappedRad), SinA = FMath::Sin(SnappedRad);
-							float TargetX = (FMath::Abs(CosA) > 0.1f) ? (FMath::Sign(CosA) * AbsX) : 0.f;
-							float TargetY = (FMath::Abs(SinA) > 0.1f) ? (FMath::Sign(SinA) * AbsY) : 0.f;
+							float TargetX = (FMath::Abs(CosA) > 0.1f) ? (FMath::Sign(CosA) * DistX(CosA)) : 0.f;
+							float TargetY = (FMath::Abs(SinA) > 0.1f) ? (FMath::Sign(SinA) * DistY(SinA)) : 0.f;
 
 							float Dist = Unit->ExtensionMovementAllowed ? FMath::Min(MouseDist, FVector2D(TargetX, TargetY).Size()) : FVector2D(TargetX, TargetY).Size();
 							Offset = FVector(CosA * Dist, SinA * Dist, 0.f);
@@ -483,11 +412,11 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 					case EExtensionSnapMethod::Snap4Way:
 						if (FMath::Abs(Delta2D.X) >= FMath::Abs(Delta2D.Y)) {
 							float SignX = (Delta2D.X >= 0.f) ? 1.f : -1.f;
-							Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), AbsX) : AbsX);
+							Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), DistX(SignX)) : DistX(SignX));
 							DesiredYaw = (SignX > 0.f) ? 0.f : 180.f;
 						} else {
 							float SignY = (Delta2D.Y >= 0.f) ? 1.f : -1.f;
-							Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), AbsY) : AbsY);
+							Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), DistY(SignY)) : DistY(SignY));
 							DesiredYaw = (SignY > 0.f) ? 90.f : 270.f;
 						}
 						break;
@@ -501,14 +430,14 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 									? FMath::Sign(Unit->ExtensionOffset.X) 
 									: ((Delta2D.X >= 0.f) ? 1.f : -1.f);
 								if (SignX == 0.f) SignX = 1.f;
-								Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), AbsX) : AbsX);
+								Offset.X = SignX * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.X), DistX(SignX)) : DistX(SignX));
 								DesiredYaw = (SignX > 0.f) ? 0.f : 180.f;
 							} else {
 								float SignY = (Unit->ExtensionSnapMethod == EExtensionSnapMethod::Snap1Way) 
 									? FMath::Sign(Unit->ExtensionOffset.Y) 
 									: ((Delta2D.Y >= 0.f) ? 1.f : -1.f);
 								if (SignY == 0.f) SignY = 1.f;
-								Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), AbsY) : AbsY);
+								Offset.Y = SignY * (Unit->ExtensionMovementAllowed ? FMath::Min(FMath::Abs(Delta2D.Y), DistY(SignY)) : DistY(SignY));
 								DesiredYaw = (SignY > 0.f) ? 90.f : 270.f;
 							}
 						}
@@ -616,6 +545,7 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 			}
 			
 			CurrentDraggedWorkArea = SpawnedWorkArea;
+			DraggedWorkAreaAbilityClass = LastActivatedAbilityClass;
 			//CurrentDraggedWorkArea->SetReplicateMovement(true);
 
 			SpawnedWorkArea->ForceNetUpdate();

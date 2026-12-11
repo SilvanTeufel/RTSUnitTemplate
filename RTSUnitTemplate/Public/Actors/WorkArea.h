@@ -574,6 +574,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void TemporarilyChangeMaterial();
 
+	/**
+	 * Placement hook for projects: override it in a child class (C++ or Blueprint) to add your own
+	 * placement rules - terrain type, units in the footprint, ramp clearance - without editing the plugin.
+	 * Return false to forbid placing the area where it stands right now; OutReason is written to the log.
+	 *
+	 * The default returns true, so nothing changes unless a project overrides it. It is asked
+	 *  - while dragging, every frame on the local player: a "no" flashes TemporaryHighlightMaterial
+	 *    (like the built-in rules), nothing else happens;
+	 *  - at the start of the checks in AExtendedControllerBase::DropWorkAreaForUnit (server / AI):
+	 *    a "no" rejects the drop exactly like the built-in rules (failed sound, area removed, ability cancelled).
+	 */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "RTSUnitTemplate|Placement")
+	bool IsPlacementAllowed(FText& OutReason);
+	virtual bool IsPlacementAllowed_Implementation(FText& OutReason);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Material")
 	FName MaterializeParameterName = FName(TEXT("Materialize Amount"));
 
@@ -609,6 +624,18 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Material")
 	UTexture* SpecTexParameterValue = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Material")
+	FName ColorTintParameterName = FName(TEXT("ColorTint"));
+
+	/**
+	 * Colour tint of the build material for THIS work area (alpha 0 = keep the build material's own tint).
+	 * The build material shares one tint for all work areas, but the finished building multiplies its texture with
+	 * its own MI tint - new imports with a brighter/bluer texture (FusionReactor 3b) ended the build animation in a
+	 * different grey than the building. Measured per work area against its building (BASE_COLOR).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Material")
+	FLinearColor BuildColorTint = FLinearColor(0.f, 0.f, 0.f, 0.f);
 
 	/**
 	 * Meshes with more than one material slot (e.g. a merged building): entry 0 is slot 1, entry 1 slot 2, ...
