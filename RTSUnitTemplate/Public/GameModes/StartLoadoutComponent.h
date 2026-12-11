@@ -110,10 +110,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Start Loadout", meta = (ClampMin = "0"))
 	float SelectionSeconds = 60.f;
 
-	/** The time limits (SelectionSeconds, a round's SelectionSeconds) only count with more than one human player.
-	 *  Off = the countdown runs alone too. */
+	/** The time limits (SelectionSeconds, a round's SelectionSeconds) only count with more than one human player:
+	 *  alone nobody waits, so the selection stays open until the player chooses. Off = the countdown runs alone too. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Start Loadout")
-	bool bTimeLimitOnlyInMultiplayer = false;
+	bool bTimeLimitOnlyInMultiplayer = true;
 
 	/** Pause the game while the players choose (needs a game mode that allows pausing). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Start Loadout")
@@ -140,6 +140,24 @@ public:
 	/** Server: weakens a unit of a team without a human player by the chosen difficulty (once per unit). The game
 	 *  mode calls it for every unit that gets its index; units already there are done when the level is chosen. */
 	void ApplyDifficultyTo(AUnitBase* Unit);
+
+	/** Spawn count factor of the chosen difficulty for a spawn row of this team (1 for human teams / no choice). */
+	float GetEnemyCountMultiplier(int32 TeamId) const;
+
+	/**
+	 * Server: true = this wave of a spawn row is left out (chosen difficulty: EnemyGraceSeconds after the start,
+	 * EnemyWaveIntervalMultiplier between two waves of the row). Tester 08.12.2026: on Easy too many Xenos too early -
+	 * the count was halved, the timing was not.
+	 */
+	bool ShouldHoldEnemyWave(int32 TeamId, int32 SpawnRowId, float LoopTime) const;
+
+	/** World time the start selection ended (-1 = not yet). */
+	float SelectionEndTime = -1.f;
+
+private:
+	mutable TMap<int32, float> LastEnemyWaveTime;
+
+public:
 
 	/** StartLoadout mode: more selections later in the match (mobile units and a bonus, no buildings). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Start Loadout")

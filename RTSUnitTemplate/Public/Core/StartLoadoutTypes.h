@@ -37,6 +37,19 @@ struct RTSUNITTEMPLATE_API FStartLoadoutDifficulty
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout", meta = (ClampMin = "0.05"))
 	float EnemyDamageMultiplier = 1.f;
 
+	/** The enemy waves of the game mode's spawn table spawn this many units (UnitCount, random count and the
+	 *  per-row cap). 0.5 = half as many enemies. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout", meta = (ClampMin = "0.05"))
+	float EnemyCountMultiplier = 1.f;
+
+	/** No enemy waves of the spawn table for this many seconds after the start selection (time to build up). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout", meta = (ClampMin = "0"))
+	float EnemyGraceSeconds = 0.f;
+
+	/** The waves of each spawn row come this much less often (1.5 = every 1.5 x its LoopTime). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout", meta = (ClampMin = "1"))
+	float EnemyWaveIntervalMultiplier = 1.f;
+
 	/** Optional: applied to every enemy as well (after the multipliers), for anything else the level changes. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout")
 	TSubclassOf<UGameplayEffect> EnemyEffect;
@@ -45,7 +58,8 @@ struct RTSUNITTEMPLATE_API FStartLoadoutDifficulty
 	FLinearColor AccentColor = FLinearColor(0.2f, 0.75f, 1.f, 1.f);
 
 	/** Counts for the survival best times: only a level that leaves the enemies at full strength. */
-	bool IsRanked() const { return EnemyHealthMultiplier >= 1.f && EnemyDamageMultiplier >= 1.f && !EnemyEffect; }
+	bool IsRanked() const { return EnemyHealthMultiplier >= 1.f && EnemyDamageMultiplier >= 1.f && EnemyCountMultiplier >= 1.f && !EnemyEffect
+		&& EnemyGraceSeconds <= 0.f && EnemyWaveIntervalMultiplier <= 1.f; }
 };
 
 /** What a card of a start loadout stands for. */
@@ -307,4 +321,12 @@ struct RTSUNITTEMPLATE_API FStartLoadoutFaction
 	/** Picture of the "All cooldowns reset" card (FStartLoadoutSetRow::bResetCooldowns). Empty = no picture. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout")
 	TObjectPtr<UTexture2D> ResetCooldownsIcon = nullptr;
+
+	/** Player colour (AResourceGameState::GetPlayerColorPalette index, 0 = none) of a player who never chose one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout", meta = (ClampMin = "0"))
+	int32 DefaultPlayerColor = 1;
+
+	/** Glow colour (AResourceGameState::GetPlayerEmissivePalette index, 0 = the material's own) of a player who never chose one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|StartLoadout", meta = (ClampMin = "0"))
+	int32 DefaultPlayerEmissive = 0;
 };

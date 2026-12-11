@@ -311,6 +311,7 @@ void UAttributeTreeWidget::RefreshNodes()
 			}
 
 			UTexture2D* NodeIcon = Row->Icon;
+			N.bAutoAbility = Row->bAutoAbilitySlot;
 			if (Row->bAutoAbilitySlot)
 			{
 				// Auto ability node: the ability drawn for this team (replicated), its text and icon.
@@ -323,13 +324,13 @@ void UAttributeTreeWidget::RefreshNodes()
 					const bool bByCard = GameStateRef->HasAutoAbilityFrom(TeamId, Pick->Ability, true);
 					N.DisplayName = Ability->GetAutoName();
 					N.ToolTipTitle = FText::Format(NSLOCTEXT("AttributeTree", "AutoTitle", "Auto ability: {0} ({1})"), Ability->GetAutoName(), TypeName);
-					FString Body = FString::Printf(TEXT("Switches this automatic ability on for every unit of this type (%s) - the ones you have and every one you build later.\n\n%s"),
-						*TypeName.ToString(), *Ability->GetAutoDescription(bByCard ? 0.5f : 1.f).ToString());
+					FText Body = FText::Format(NSLOCTEXT("AttributeTree", "AutoBody", "Switches this automatic ability on for every unit of this type ({0}) - the ones you have and every one you build later.\n\n{1}"),
+						TypeName, Ability->GetAutoDescription(bByCard ? 0.5f : 1.f));
 					if (bByCard)
 					{
-						Body += TEXT("\n\nYou chose it as a card already: taking it here halves its cooldown.");
+						Body = FText::Format(NSLOCTEXT("AttributeTree", "AutoBodyByCard", "{0}\n\nYou chose it as a card already: taking it here halves its cooldown."), Body);
 					}
-					N.ToolTipText = FText::FromString(Body);
+					N.ToolTipText = Body;
 					NodeIcon = Ability->AbilityIcon ? Ability->AbilityIcon : NodeIcon;
 				}
 				else

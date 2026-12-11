@@ -1,4 +1,4 @@
-// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "GameModes/StartLoadoutComponent.h"
 #include "GameModes/RTSGameModeBase.h"
@@ -6,6 +6,7 @@
 #include "Components/StartLoadoutPlayerComponent.h"
 #include "Widgets/StartLoadoutWidget.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
+#include "Controller/PlayerController/CustomControllerBase.h"
 #include "Characters/Unit/BuildingBase.h"
 #include "Characters/Unit/UnitBase.h"
 #include "PlayerStart/PlayerStartBase.h"
@@ -96,12 +97,12 @@ void UStartLoadoutComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void UStartLoadoutComponent::OnControllersGathered()
 {
-	if (!bEnabled || !GetOwner() || !GetOwner()->HasAuthority())
+	if (!GetOwner() || !GetOwner()->HasAuthority())
 	{
 		return;
 	}
-	bGathered = true;
-	// The players' line to the server now - it has replicated to them by the time the selection opens.
+	// The players' line to the server now - it has replicated to them by the time the selection opens. Also without a
+	// start selection: the player colour (saved choice, cheat panel) goes through it.
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		ACameraControllerBase* PC = Cast<ACameraControllerBase>(It->Get());
@@ -110,6 +111,11 @@ void UStartLoadoutComponent::OnControllersGathered()
 			UStartLoadoutPlayerComponent::FindOrAdd(PC);
 		}
 	}
+	if (!bEnabled)
+	{
+		return;
+	}
+	bGathered = true;
 	if (bBeginPending)
 	{
 		BeginSelection();
@@ -664,8 +670,46 @@ void UStartLoadoutComponent::SetDifficulty(int32 Index)
 			++Count;
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] Difficulty '%s': enemy health x%.2f, damage x%.2f%s - %d unit(s) already on the field."),
-		*Level.Name.ToString(), Level.EnemyHealthMultiplier, Level.EnemyDamageMultiplier, Level.EnemyEffect ? TEXT(", plus effect") : TEXT(""), Count);
+	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] Difficulty '%s': enemy health x%.2f, damage x%.2f, count x%.2f%s - %d unit(s) already on the field."),
+		*Level.Name.ToString(), Level.EnemyHealthMultiplier, Level.EnemyDamageMultiplier, Level.EnemyCountMultiplier,
+		Level.EnemyEffect ? TEXT(", plus effect") : TEXT(""), Count);
+}
+
+float UStartLoadoutComponent::GetEnemyCountMultiplier(int32 TeamId) const
+{
+	if (!Difficulties.IsValidIndex(ChosenDifficulty) || HumanTeams.Contains(TeamId))
+	{
+		return 1.f;
+	}
+	return FMath::Max(0.05f, Difficulties[ChosenDifficulty].EnemyCountMultiplier);
+}
+
+bool UStartLoadoutComponent::ShouldHoldEnemyWave(int32 TeamId, int32 SpawnRowId, float LoopTime) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !Difficulties.IsValidIndex(ChosenDifficulty) || HumanTeams.Contains(TeamId))
+	{
+		return false;
+	}
+	const FStartLoadoutDifficulty& Level = Difficulties[ChosenDifficulty];
+	const float Now = World->GetTimeSeconds();
+	if (Level.EnemyGraceSeconds > 0.f && SelectionEndTime >= 0.f && Now - SelectionEndTime < Level.EnemyGraceSeconds)
+	{
+		return true;
+	}
+	if (Level.EnemyWaveIntervalMultiplier > 1.f && LoopTime > 0.f)
+	{
+		// A small tolerance: the row's timer fires every LoopTime, so 1.5 lets every second wave through on average.
+		if (const float* Last = LastEnemyWaveTime.Find(SpawnRowId))
+		{
+			if (Now - *Last < LoopTime * Level.EnemyWaveIntervalMultiplier - 0.05f * LoopTime)
+			{
+				return true;
+			}
+		}
+	}
+	LastEnemyWaveTime.Add(SpawnRowId, Now);
+	return false;
 }
 
 void UStartLoadoutComponent::ApplyDifficultyTo(AUnitBase* Unit)
@@ -793,6 +837,10 @@ void UStartLoadoutComponent::FinishSelection(const TCHAR* Reason)
 	}
 	Waiting.Reset();
 	bSelecting = false;
+	if (World && SelectionEndTime < 0.f)
+	{
+		SelectionEndTime = World->GetTimeSeconds();
+	}
 	if (bPaused && World && World->GetAuthGameMode())
 	{
 		World->GetAuthGameMode()->ClearPause();
@@ -1636,6 +1684,14 @@ void UStartLoadoutComponent::ApplyLoadout(ACameraControllerBase* PC, const FStar
 
 	// The set's start bonus on every unit of it.
 	ApplyBonusToSpawned(Units, Set.Bonus, TeamId);
+
+	// Camera over the main base (08.12.2026, tester: the camera stayed at the PlayerStart, the base was elsewhere and
+	// had to be found on the minimap). Keeps the camera's height.
+	if (ACustomControllerBase* CustomPC = Cast<ACustomControllerBase>(PC))
+	{
+		const APawn* Pawn = PC->GetPawn();
+		CustomPC->Multi_SetCamLocation(FVector(Centre.X, Centre.Y, Pawn ? Pawn->GetActorLocation().Z : Centre.Z));
+	}
 	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] %s (team %d) starts with %s around %s at %s."), *PC->GetName(), TeamId, *Set.Title.ToString(),
 		*GetNameSafe(MainBase), *Centre.ToCompactString());
 }
