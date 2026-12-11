@@ -87,6 +87,14 @@ public:
 	UPROPERTY(Transient)
 	bool bBypassKeyGate = false;
 
+	/**
+	 * One-time abilities (research / upgrades that disable themselves after one run, e.g. a cooldown reduction):
+	 * refused while the same ability already runs or waits in a queue anywhere in the owner's team - a second
+	 * copy would only ever be wasted.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	bool bQueueOnlyOnce = false;
+
 	// New: Keep units selected after executing this ability
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bKeepSelectionAfterAbility = false;
@@ -305,6 +313,16 @@ public:
 	/** Blendet eine ueber PlayMontageOnAvatar gestartete Montage wieder aus. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void StopMontageOnAvatar(float BlendOutTime = 0.25f);
+
+	/**
+	 * Played on the avatar every time this ability activates (e.g. a boss war cry), through
+	 * PlayMontageOnAvatar - so on all machines. The avatar's AnimBP needs a slot for the montage. Empty = none.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	TObjectPtr<class UAnimMontage> ActivationMontage = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.05"))
+	float ActivationMontagePlayRate = 1.f;
 	// ===================== ENDE LUX-ANPASSUNG =======================================================
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
@@ -361,6 +379,15 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Casting")
 	FVector CastChargeVFXScale = FVector(1.f);
+
+	/**
+	 * Units with ball turrets (VertexTurrets3D): when the cast starts, the ground-capable turret nearest to the
+	 * cast target turns to it, the charge effect plays at that turret and the projectile leaves its barrel.
+	 * The target is read from the Blueprint variable "StoredHit" (FVector, set by the projectile abilities
+	 * before StartCast).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Casting")
+	bool bAimVertexTurretsAtCastTarget = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Casting")
 	USoundBase* CastChargeSound = nullptr;

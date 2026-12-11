@@ -97,6 +97,9 @@ public:
 	UFUNCTION()
 	void ActivateNextQueuedAbility();
 
+	/** UGameplayAbilityBase::bQueueOnlyOnce: does a unit of this team run or queue this ability class already? */
+	bool IsAbilityPendingInTeam(TSubclassOf<class UGameplayAbility> AbilityClass) const;
+
 	/**
 	 * Drops ActivatedAbilityInstance when it points at an ability that is no longer active.
 	 * Guards against EndAbility being swallowed by IsEndAbilityValid() during activation, which
