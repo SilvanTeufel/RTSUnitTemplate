@@ -34,6 +34,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Characteristics")
 	float VerticalDeadInterpSpeed = 15.f;
+
+	/** Flyers sink with VerticalInterpSpeed x this (rise at full speed) - see HandleGroundAndHeight. */
+	UPROPERTY(EditAnywhere, Category = "Characteristics")
+	float FlyerDescentSpeedFactor = 0.35f;
 	
 	UPROPERTY(EditAnywhere, Category = "Characteristics")
 	float VisualISMActorSyncTime = 0.f;

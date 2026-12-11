@@ -50,7 +50,7 @@ public:
 	float AvoidanceBrakeFactor = 0.25f;
 
 	/** Dreht eine bremsende Ausweichkraft seitlich um. Siehe Kommentar oben. */
-	FVector RedirectedAvoidanceForce(const FVector& Ausweichkraft, const FVector& Sollgeschwindigkeit) const;
+	FVector RedirectedAvoidanceForce(const FVector& Ausweichkraft, const FVector& Sollgeschwindigkeit, const FVector& Istgeschwindigkeit) const;
 	
 protected:
 	virtual void ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager) override;
