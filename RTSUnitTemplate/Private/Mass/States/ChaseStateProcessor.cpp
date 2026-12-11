@@ -465,7 +465,7 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
                 }
             }
 
-            // Folgen mit Angriffsbefehl darf weiter jagen, bis die Leine zum Anfuehrer reisst.
+            // Folgende Einheiten duerfen jagen, bis die Leine zum Anfuehrer reisst (FollowerMayEngage, mit Hysterese).
             if (bIsFriendlyActive && !RTSUnitUtils::FollowerMayEngage(EntityManager, TargetFrag, Transform.GetLocation()))
             {
                 StateFrag.StoredLocation = Transform.GetLocation();

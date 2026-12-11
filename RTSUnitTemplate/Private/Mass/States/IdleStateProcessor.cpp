@@ -163,7 +163,7 @@ void UIdleStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMass
             
             const bool bIsFriendlyActive = EntityManager.IsEntityValid(TargetFrag.FriendlyTargetEntity) && EntityManager.IsEntityActive(TargetFrag.FriendlyTargetEntity);
   
-            // Folgen mit Angriffsbefehl: ein Gegner geht vor dem Nachlaufen (siehe bFollowEngagesEnemies).
+            // Folgende Einheiten: ein Gegner geht vor dem Nachlaufen, solange die Leine reicht (FollowerMayEngage).
             const bool bFollowerEngages = bIsFriendlyActive && TargetFrag.bHasValidTarget && bIsTargetActive
                 && RTSUnitUtils::FollowerMayEngage(EntityManager, TargetFrag, Transform.GetLocation());
 
@@ -204,7 +204,9 @@ void UIdleStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMass
                 continue;
             }
 
-            if (TargetFrag.bHasValidTarget && bIsTargetActive && (StateFrag.HoldPosition || bIsFriendlyActive) && !bShouldIgnoreEnemies)
+            // Followers fight through the Chase branch above while the leash allows it (FollowerMayEngage). Out of
+            // the leash they must walk back first - a Pause here was thrown out again by Pause (07.12.2026 flicker).
+            if (TargetFrag.bHasValidTarget && bIsTargetActive && StateFrag.HoldPosition && !bShouldIgnoreEnemies)
             {
                 const float EffectiveAttackRange = StatsFrag.AttackRange;
                 const float DistSq = FVector::DistSquared2D(Transform.GetLocation(), TargetFrag.LastKnownLocation);
@@ -386,7 +388,7 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
                 StateFrag.StoredLocation = RTSUnitUtils::CalculateFollowPosition(EntityManager, Entity, TargetFrag, CharFrag, Transform.GetLocation(), FriendlyLoc, World);
             }
             
-            // Folgen mit Angriffsbefehl: verfolgt Gegner wie eine freie Einheit (siehe bFollowEngagesEnemies).
+            // Folgende Einheiten verfolgen Gegner wie freie Einheiten, solange die Leine reicht (FollowerMayEngage).
             const bool bFollowerEngages = bIsFriendlyActive
                 && RTSUnitUtils::FollowerMayEngage(EntityManager, TargetFrag, Transform.GetLocation());
             if (TargetFrag.bHasValidTarget && bIsTargetActive && !StateFrag.HoldPosition && !bShouldIgnoreEnemies && (!bIsFriendlyActive || bFollowerEngages))
@@ -395,7 +397,8 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
                 continue;
             }
 
-            if (TargetFrag.bHasValidTarget && bIsTargetActive && (StateFrag.HoldPosition || bIsFriendlyActive))
+            // Followers: see the client branch - only HoldPosition units fight standing from Idle.
+            if (TargetFrag.bHasValidTarget && bIsTargetActive && StateFrag.HoldPosition)
             {
                 const float EffectiveAttackRange = StatsFrag.AttackRange;
                 const float DistSq = FVector::DistSquared2D(Transform.GetLocation(), TargetFrag.LastKnownLocation);
@@ -445,7 +448,9 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
                 // Hysterese: die Rueckkehr kostet mehr Abstand als das Ankommen (siehe
                 // IdleReturnHysteresis). Ohne sie schiebt die Vermeidung die ruhende Einheit
                 // ueber dieselbe Schwelle, die sie zum Zurueck laufen bringt - und wieder.
-                const float Threshold = MoveTarget.SlackRadius * TresholdAcceptanceMultiplier * IdleReturnHysteresis;
+                // Followers return to their slot sooner after a fight (FollowReturnHysteresis), else they stayed standing
+                // up to 15 x SlackRadius away from the leader.
+                const float Threshold = MoveTarget.SlackRadius * TresholdAcceptanceMultiplier * (bIsFriendlyActive ? FollowReturnHysteresis : IdleReturnHysteresis);
 
                 if (Dist2D > Threshold)
                 {

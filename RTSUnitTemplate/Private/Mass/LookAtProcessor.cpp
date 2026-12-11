@@ -179,12 +179,12 @@ void ULookAtProcessor::Execute(FMassEntityManager& EntityManager, FMassExecution
              {
                  AActor* HitActor = Hit.GetActor();
                  float DeltaZ = Hit.ImpactPoint.Z - ActorLocation.Z;
-                 if (IsValid(HitActor) && !HitActor->IsA(AUnitBase::StaticClass()) && DeltaZ <= HeightOffset)
+                 // Flyers: no Z here (07.12.2026). ActorTransformSync owns their height (incl. the air-avoid
+                 // offset); snapping to ground + FlyHeight every 0.1 s while attacking made a sawtooth.
+                 if (IsValid(HitActor) && !HitActor->IsA(AUnitBase::StaticClass()) && DeltaZ <= HeightOffset
+                     && !CharList[i].bIsFlying)
                  {
-                     if (!CharList[i].bIsFlying)
-                         ActorLocation.Z = Hit.ImpactPoint.Z + HeightOffset;
-                     else
-                         ActorLocation.Z = Hit.ImpactPoint.Z + CharList[i].FlyHeight;
+                     ActorLocation.Z = Hit.ImpactPoint.Z + HeightOffset;
                  }
              }
             

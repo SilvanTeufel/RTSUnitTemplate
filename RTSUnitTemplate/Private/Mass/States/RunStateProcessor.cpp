@@ -621,7 +621,7 @@ void URunStateProcessor::SwitchToIdleState(FMassEntityManager& EntityManager, FM
         Defer.AddTag<FMassStateDetectTag>(Entity);
     }
 
-    RTSUnitUtils::ResolvePlaceholderAfterCombat(StateFrag, UnitActor);
+    RTSUnitUtils::ResolvePlaceholderAfterCombat(StateFrag, UnitActor, /*bFromCombat*/ false);
     
     if (Context.GetWorld() && Context.GetWorld()->IsNetMode(NM_Client))
     {

@@ -438,6 +438,19 @@ struct FMassWorkerStatsFragment : public FMassFragment
 
 	UPROPERTY(VisibleAnywhere, Category="Worker|State", Transient)
 	bool AutoMining = true;
+
+	/**
+	 * Repair slot picked by UGoToRepairStateProcessor: a point on the navmesh next to the building, within repair
+	 * reach, not taken by another repairing worker and as close to this worker's own approach as possible. Kept while
+	 * it stays valid, so the worker walks to one fixed point instead of a ring point that turns with it (04.12.2026).
+	 */
+	FVector RepairSlot = FVector::ZeroVector;
+
+	/** The friendly entity RepairSlot belongs to (unset = no slot). */
+	FMassEntityHandle RepairSlotTarget;
+
+	/** World time the worker first was in repair reach without being at its slot (< 0 = not in reach). */
+	float RepairInReachSince = -1.f;
 };
 
 USTRUCT()
@@ -894,6 +907,7 @@ struct FMassAITargetFragment : public FMassFragment
 	
 	UPROPERTY(VisibleAnywhere, Category = "AI", Transient)
 	bool IsFocusedOnTarget = false;
+
 	/** The set of entities this detector currently believes it can see. */
 	TSet<FMassEntityHandle> PreviouslySeen;
 
@@ -923,13 +937,32 @@ struct FMassAITargetFragment : public FMassFragment
 	 * das Flag wurde aber nirgends ausgewertet. Folgende Einheiten jagen keine Gegner (Idle/Run/Chase steigen bei
 	 * aktivem FriendlyTargetEntity aus), also liefen die kleinen Kraken des KrakenBoss nur hinter dem Boss her und
 	 * griffen nie an. Mit dem Flag verfolgen sie Gegner, solange sie innerhalb FollowEngageLeash vom Anfuehrer
-	 * bleiben; danach kehren sie zu ihm zurueck. Der normale Folgen-Befehl des Spielers bleibt passiv (Flag false).
+	 * bleiben; danach kehren sie zu ihm zurueck. Seit 07.12.2026 kaempft auch der normale Folgen-Befehl (Flag false),
+	 * nur an der kuerzeren Leine PassiveFollowEngageLeash.
 	 */
 	UPROPERTY(VisibleAnywhere, Category = "AI", Transient)
 	bool bFollowEngagesEnemies = false;
 
 	UPROPERTY(VisibleAnywhere, Category = "AI", Transient)
 	float FollowEngageLeash = 2500.f;
+
+	/**
+	 * Leash of the normal follow command (bFollowEngagesEnemies false): followers fight enemies while they stay
+	 * within this distance of the leader (at least FollowRadius + 600), then return to their follow slot.
+	 *
+	 * WHY (07.12.2026): passive followers went Idle -> Pause (enemy in range) and Pause/Attack threw them straight
+	 * back to Idle because they were "too far from their follow slot" (the slot turns with the leader). Every
+	 * switch reset the attack cooldown, so they flickered between states and never shot.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "AI", Transient)
+	float PassiveFollowEngageLeash = 1200.f;
+
+	/**
+	 * Hysteresis of the follow leash (per machine, not replicated): set when the follower got further than the
+	 * leash from the leader, cleared only when it is back within FollowLeashReturnFraction of it. Written by
+	 * RTSUnitUtils::FollowerMayEngage from the entity's own processing.
+	 */
+	mutable bool bFollowLeashBroken = false;
 };
 
 //----------------------------------------------------------------------//
@@ -1090,6 +1123,15 @@ struct FMassAgentCharacteristicsFragment : public FMassFragment
 
 	UPROPERTY(EditAnywhere, Category = "Characteristics")
 	float FlyHeight = 500.f;
+
+	/** Air units only: height offset (uu) the separation pass wants so overlapping flyers pass above / below
+	 *  each other (UUnitSeparationProcessor::bAirHeightAvoidance). 0 = nobody overlaps. */
+	UPROPERTY(Transient)
+	float AirAvoidOffsetTarget = 0.f;
+
+	/** The offset actually flown now, eased towards AirAvoidOffsetTarget every frame by the transform sync. */
+	UPROPERTY(Transient)
+	float AirAvoidOffset = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Characteristics")
 	float LastGroundLocation = 0.f;

@@ -634,7 +634,7 @@ void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityMana
     if (ProjCDO->TwinProjectileDistance >= 10.f)
     {
         FVector DirToTarget = (TargetF->LastKnownLocation - BaseSpawnPos).GetSafeNormal2D();
-        FVector RightVector = DirToTarget.IsNearlyZero() ? UnitActor->GetActorRightVector() : FVector::CrossProduct(FVector::UpVector, DirToTarget);
+        FVector RightVector = UnitActor->GetTwinProjectileRight(ProjCDO, DirToTarget);
         FVector RightOffset = RightVector * ProjCDO->TwinProjectileDistance;
         SpawnPositions.Add(BaseSpawnPos - RightOffset);
         SpawnPositions.Add(BaseSpawnPos + RightOffset);
