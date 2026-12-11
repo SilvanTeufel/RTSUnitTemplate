@@ -17,9 +17,12 @@
 #include "Characters/Unit/WorkingUnitBase.h"
 #include "System/LogisticsSubsystem.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Characters/Unit/ConstructionUnit.h"
 #include "Subsystems/UnitVisualManager.h"
 #include "Mass/MassActorBindingComponent.h"
+#include "MassSignalSubsystem.h"
+#include "Mass/Signals/MySignals.h"
 
 
 ABuildingBase::ABuildingBase(const FObjectInitializer& ObjectInitializer)
@@ -27,6 +30,7 @@ ABuildingBase::ABuildingBase(const FObjectInitializer& ObjectInitializer)
 {
 	// Buildings are stationary and may use ISMs for visuals; no dedicated SnapMesh is needed.
 	bIsBuilding = true;
+	bPreciseHover = true;
 	CanMove = false;
 	bUseSkeletalMovement = false;
 }
@@ -104,6 +108,103 @@ void ABuildingBase::UpdateFlightVFX()
 	{
 		SetToggleVFXActive(bWant);
 	}
+}
+
+void ABuildingBase::WatchBaseRelocation()
+{
+	if (GetUnitState() == UnitData::Dead)
+	{
+		GetWorldTimerManager().ClearTimer(RelocationWatchHandle);
+		return;
+	}
+	const bool bLanded = bRelocationWasFlying && !IsFlying;
+	bRelocationWasFlying = IsFlying;
+	if (IsFlying)
+	{
+		// Lifted off: the roads to this base are void, nothing is hauled to a flying base.
+		if (ULogisticsSubsystem* Logistics = GetWorld()->GetSubsystem<ULogisticsSubsystem>())
+		{
+			Logistics->MarkRoadsDirty();
+		}
+	}
+	if (bLanded)
+	{
+		OnBaseRelocated();
+	}
+}
+
+void ABuildingBase::OnBaseRelocated()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	// IsFlying turns false when the landing starts; X/Y are final then (the landing snaps first).
+	if (ULogisticsSubsystem* Logistics = World->GetSubsystem<ULogisticsSubsystem>())
+	{
+		Logistics->MarkRoadsDirty();
+	}
+	AResourceGameMode* ResourceGameMode = Cast<AResourceGameMode>(World->GetAuthGameMode());
+	UMassSignalSubsystem* Signals = World->GetSubsystem<UMassSignalSubsystem>();
+	if (!ResourceGameMode || !Signals || !AcceptsWorkerDelivery())
+	{
+		return;
+	}
+	// Workers keep their base until they pick a new one at the next resource; the ones heading for a base right
+	// now still walk to the old site. Pick the closest base again (this one at its new place or another) and
+	// restart their walk once SyncUnitBase has written the new BasePosition.
+	TArray<TWeakObjectPtr<AWorkingUnitBase>> Redirected;
+	for (TActorIterator<AWorkingUnitBase> It(World); It; ++It)
+	{
+		AWorkingUnitBase* Worker = *It;
+		if (!IsValid(Worker) || !Worker->IsWorker || Worker->TeamId != TeamId || Worker->GetUnitState() == UnitData::Dead)
+		{
+			continue;
+		}
+		if (Worker->Base != this && Worker->GetUnitState() != UnitData::GoToBase)
+		{
+			continue;
+		}
+		if (ABuildingBase* NewBase = ResourceGameMode->GetClosestBaseFromArray(Worker, ResourceGameMode->WorkAreaGroups.BaseAreas))
+		{
+			Worker->Base = NewBase;
+		}
+		if (Worker->GetUnitState() == UnitData::GoToBase)
+		{
+			Redirected.Add(Worker);
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("[BaseRelocated] %s landed at %s: roads rebuilt, %d workers on their way redirected."),
+		*GetName(), *GetActorLocation().ToCompactString(), Redirected.Num());
+	if (Redirected.Num() == 0)
+	{
+		return;
+	}
+	FTimerDelegate Redispatch = FTimerDelegate::CreateWeakLambda(this, [this, Redirected]()
+	{
+		UMassSignalSubsystem* SignalSubsystem = GetWorld() ? GetWorld()->GetSubsystem<UMassSignalSubsystem>() : nullptr;
+		if (!SignalSubsystem)
+		{
+			return;
+		}
+		for (const TWeakObjectPtr<AWorkingUnitBase>& Weak : Redirected)
+		{
+			AWorkingUnitBase* Worker = Weak.Get();
+			if (!Worker || !Worker->MassActorBindingComponent || Worker->GetUnitState() != UnitData::GoToBase)
+			{
+				continue;
+			}
+			const FMassEntityHandle Handle = Worker->MassActorBindingComponent->GetMassEntityHandle();
+			if (Handle.IsSet())
+			{
+				// Re-entering GoToBase points the move target at the refreshed BasePosition.
+				SignalSubsystem->SignalEntity(UnitSignals::GoToBase, Handle);
+			}
+		}
+	});
+	// SyncUnitBase runs every frame for settled units, so the new BasePosition is in place well before this.
+	World->GetTimerManager().SetTimer(RelocationRedispatchHandle, Redispatch, 0.3f, false);
 }
 
 void ABuildingBase::ApplyToggleVFX()
@@ -787,6 +888,10 @@ void ABuildingBase::BeginPlay()
 	if (bToggleVFXWhileFlying && HasAuthority())
 	{
 		GetWorldTimerManager().SetTimer(FlightVFXTimerHandle, this, &ABuildingBase::UpdateFlightVFX, 0.1f, true, 0.1f);
+	}
+	if (HasAuthority() && BaseType != EBaseType::None)
+	{
+		GetWorldTimerManager().SetTimer(RelocationWatchHandle, this, &ABuildingBase::WatchBaseRelocation, 0.25f, true, 0.25f);
 	}
 
 	// Gebaeude sperren Einheiten nicht mehr physisch - das Umlaufen regelt das Navigationsnetz.
@@ -1635,3 +1740,54 @@ bool ABuildingBase::IsLocationInBeaconRange(UWorld* World, const FVector& Locati
 	return false;
 }
 
+namespace
+{
+	/** Extents of an actor's ISM mesh in ACTOR space (component offset, yaw, scale applied): +X, -X, +Y, -Y. */
+	bool IsmActorSpaceExtents(const AActor* Actor, float Out[4])
+	{
+		const AMassUnitBase* MassUnit = Cast<AMassUnitBase>(Actor);
+		const UStaticMesh* Mesh = (MassUnit && MassUnit->ISMComponent) ? MassUnit->ISMComponent->GetStaticMesh() : nullptr;
+		if (!Mesh)
+		{
+			return false;
+		}
+		const FBox Box = Mesh->GetBoundingBox();
+		const FTransform Rel = MassUnit->ISMComponent->GetRelativeTransform();
+		Out[0] = Out[1] = Out[2] = Out[3] = -BIG_NUMBER;
+		for (int32 i = 0; i < 8; ++i)
+		{
+			const FVector Corner((i & 1) ? Box.Max.X : Box.Min.X, (i & 2) ? Box.Max.Y : Box.Min.Y, (i & 4) ? Box.Max.Z : Box.Min.Z);
+			const FVector P = Rel.TransformPosition(Corner);
+			Out[0] = FMath::Max(Out[0], P.X);
+			Out[1] = FMath::Max(Out[1], -P.X);
+			Out[2] = FMath::Max(Out[2], P.Y);
+			Out[3] = FMath::Max(Out[3], -P.Y);
+		}
+		return Out[0] + Out[1] > 1.f && Out[2] + Out[3] > 1.f;
+	}
+}
+
+bool ABuildingBase::GetExtensionSideDistances(TSubclassOf<AWorkArea> ExtensionArea, float OutDist[4]) const
+{
+	const AWorkArea* AreaCDO = ExtensionArea ? ExtensionArea->GetDefaultObject<AWorkArea>() : nullptr;
+	if (!AreaCDO || !AreaCDO->BuildingClass)
+	{
+		return false;
+	}
+	float Host[4], Ext[4];
+	if (!IsmActorSpaceExtents(this, Host) || !IsmActorSpaceExtents(AreaCDO->BuildingClass->GetDefaultObject<AActor>(), Ext))
+	{
+		return false;
+	}
+	// The snap turns the extension's +X away from the host; ExtensionRotationOffset turns it further.
+	const float Offset = FRotator::NormalizeAxis(ExtensionRotationOffset);
+	const float Inner = FMath::Abs(Offset) < 45.f ? Ext[1]          // -X faces the host
+		: FMath::Abs(Offset) > 135.f ? Ext[0]                        // turned 180: +X
+		: Offset > 0.f ? Ext[2]                                      // turned +90: +Y
+		: Ext[3];                                                    // turned -90: -Y
+	for (int32 i = 0; i < 4; ++i)
+	{
+		OutDist[i] = Host[i] + Inner + ExtensionGap;
+	}
+	return true;
+}
