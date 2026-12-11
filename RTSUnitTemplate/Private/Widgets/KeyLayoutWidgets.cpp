@@ -23,6 +23,8 @@
 #include "Materials/MaterialInterface.h"
 #include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
+#include "Components/Slider.h"
+#include "Characters/Camera/CameraBase.h"
 
 #define LOCTEXT_NAMESPACE "RTSKeyLayout"
 
@@ -169,7 +171,7 @@ namespace
 			{ LOCTEXT("SecSelection", "SELECT UNITS"), { A::SelectGroup1, A::SelectGroup2, A::SelectGroup3, A::SelectGroup4, A::SelectGroup5, A::SelectGroup6,
 				A::SelectAltGroup1, A::SelectAltGroup2, A::SelectAltGroup3, A::SelectAltGroup4, A::SelectAltGroup5, A::SelectAltGroup6,
 				A::SelectGroupQ, A::SelectGroupW, A::SelectGroupE, A::SelectGroupR,
-				A::FKeyGroup1, A::FKeyGroup2, A::FKeyGroup3, A::FKeyGroup4, A::FKeyGroup5, A::FKeyGroup6 } },
+				A::FKeyGroup1, A::FKeyGroup2, A::FKeyGroup3, A::FKeyGroup4, A::FKeyGroup5, A::FKeyGroup6, A::SelectAllCombat } },
 			{ LOCTEXT("SecCommands", "COMMANDS"), { A::HoldPosition, A::DetectEnemies, A::CycleFormation, A::SpawnEffects } },
 			{ LOCTEXT("SecInterface", "INTERFACE"), { A::ShowHealthbars, A::ToggleOverview, A::OpenMenu } },
 		};
@@ -766,6 +768,19 @@ URTSKeyLayoutChoiceWidget* URTSKeyLayoutChoiceWidget::Open(APlayerController* PC
 	return Widget;
 }
 
+// "1.25x" for the camera speed sliders.
+static const FNumberFormattingOptions& CameraSpeedFormat()
+{
+	static const FNumberFormattingOptions Options = []()
+	{
+		FNumberFormattingOptions O;
+		O.MinimumFractionalDigits = 2;
+		O.MaximumFractionalDigits = 2;
+		return O;
+	}();
+	return Options;
+}
+
 void URTSKeyLayoutChoiceWidget::Build(UMaterialInterface* CardMaterial)
 {
 	if (!WidgetTree)
@@ -885,6 +900,42 @@ void URTSKeyLayoutChoiceWidget::Build(UMaterialInterface* CardMaterial)
 
 	AddRow(RTSKeyUI::MakeText(WidgetTree, Style, LOCTEXT("KeepUser", "Your own layout stays saved when you pick Modern or Classic."), 14, Style.DimColor), 18.f);
 
+	// Camera speed (09.12.2026): keys and screen edge, each a factor on the camera's speed, saved right away.
+	if (!bFirstRun)
+	{
+		auto MakeSpeedRow = [this](const FText& Label, bool bEdge, TObjectPtr<UTextBlock>& ValueText)
+		{
+			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+			USizeBox* LabelBox = WidgetTree->ConstructWidget<USizeBox>();
+			LabelBox->SetWidthOverride(330.f);
+			LabelBox->AddChild(RTSKeyUI::MakeText(WidgetTree, Style, Label, 15, Style.TextColor));
+			if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(LabelBox)) S->SetVerticalAlignment(VAlign_Center);
+			USlider* Slider = WidgetTree->ConstructWidget<USlider>();
+			Slider->SetMinValue(0.25f);
+			Slider->SetMaxValue(3.f);
+			Slider->SetStepSize(0.05f);
+			Slider->SetValue(ACameraBase::GetUserPanSpeed(bEdge));
+			Slider->SetSliderBarColor(FLinearColor(1.f, 1.f, 1.f, 0.25f));
+			Slider->SetSliderHandleColor(Style.AccentColor);
+			if (bEdge) Slider->OnValueChanged.AddDynamic(this, &URTSKeyLayoutChoiceWidget::OnEdgeSpeedChanged);
+			else Slider->OnValueChanged.AddDynamic(this, &URTSKeyLayoutChoiceWidget::OnKeySpeedChanged);
+			USizeBox* SliderBox = WidgetTree->ConstructWidget<USizeBox>();
+			SliderBox->SetWidthOverride(320.f);
+			SliderBox->AddChild(Slider);
+			if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(SliderBox)) S->SetVerticalAlignment(VAlign_Center);
+			ValueText = RTSKeyUI::MakeText(WidgetTree, Style, FText::Format(LOCTEXT("SpeedValue", "{0}x"),
+				FText::AsNumber(ACameraBase::GetUserPanSpeed(bEdge), &CameraSpeedFormat())), 15, Style.AccentColor);
+			if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(ValueText))
+			{
+				S->SetVerticalAlignment(VAlign_Center);
+				S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
+			}
+			return Row;
+		};
+		AddRow(MakeSpeedRow(LOCTEXT("KeySpeed", "Camera speed (keys)"), false, KeySpeedValue), 8.f);
+		AddRow(MakeSpeedRow(LOCTEXT("EdgeSpeed", "Camera speed (screen edge)"), true, EdgeSpeedValue), 22.f);
+	}
+
 	if (!bFirstRun)
 	{
 		UButton* CloseButton = RTSKeyUI::MakeButton(WidgetTree, Style, LOCTEXT("Close", "CLOSE"), 15);
@@ -947,6 +998,26 @@ void URTSKeyLayoutChoiceWidget::NativeDestruct()
 {
 	UnregisterWindow(this);
 	Super::NativeDestruct();
+}
+
+void URTSKeyLayoutChoiceWidget::OnKeySpeedChanged(float Value)
+{
+	ACameraBase::SetUserPanSpeed(false, Value);
+	if (KeySpeedValue)
+	{
+		KeySpeedValue->SetText(FText::Format(LOCTEXT("SpeedValue", "{0}x"), FText::AsNumber(ACameraBase::GetUserPanSpeed(false),
+			&CameraSpeedFormat())));
+	}
+}
+
+void URTSKeyLayoutChoiceWidget::OnEdgeSpeedChanged(float Value)
+{
+	ACameraBase::SetUserPanSpeed(true, Value);
+	if (EdgeSpeedValue)
+	{
+		EdgeSpeedValue->SetText(FText::Format(LOCTEXT("SpeedValue", "{0}x"), FText::AsNumber(ACameraBase::GetUserPanSpeed(true),
+			&CameraSpeedFormat())));
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

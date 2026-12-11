@@ -52,13 +52,23 @@ void AUpgradeGameState::RequestTalentPause(ACameraControllerBase* Requester, flo
         bTalentPauseFrozen = false;
         TalentPauseRequester = Requester;
         TalentPauseFreezeTime = Now + Lead;
-        TalentPauseEndTime = Now + Lead + Seconds;
+
+        // Alone there is nobody to wait for: no countdown, the pause ends when the player has chosen.
+        int32 Humans = 0;
+        for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+        {
+            const ACameraControllerBase* PC = Cast<ACameraControllerBase>(It->Get());
+            Humans += PC && !PC->bIsAi ? 1 : 0;
+        }
+        bTalentPauseUnlimited = bTalentPauseTimeLimitOnlyInMultiplayer && Humans <= 1;
+        TalentPauseEndTime = bTalentPauseUnlimited ? TNumericLimits<double>::Max() : Now + Lead + Seconds;
         TalentPauseTicker = FTSTicker::GetCoreTicker().AddTicker(
             FTickerDelegate::CreateWeakLambda(this, [this](float DeltaTime) { return TickTalentPause(DeltaTime); }), 0.f);
     }
 
     TalentPauseWaitingTeams.Add(TeamId);
-    const float Remaining = FMath::Max(0.f, float(TalentPauseEndTime - FPlatformTime::Seconds()));
+    // Negative = no time limit (single player); the client then shows no countdown.
+    const float Remaining = bTalentPauseUnlimited ? -1.f : FMath::Max(0.f, float(TalentPauseEndTime - FPlatformTime::Seconds()));
 
     // Alle Spieler sehen den Countdown; den Baum oeffnen nur die Teams, die waehlen sollen.
     for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)

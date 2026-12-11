@@ -2,6 +2,7 @@
 #include "System/StoryTriggerQueueSubsystem.h"
 #include "Widgets/StoryWidgetBase.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/AudioComponent.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -341,7 +342,9 @@ void UStoryTriggerQueueSubsystem::TryPlayNext()
 	float AudioSeconds = 0.f;
 	if (Item.Sound)
 	{
-		UGameplayStatics::PlaySound2D(World, Item.Sound);
+		PlayVoice(Item.Sound);
+		// ActiveWidget is still the previous one here (set below) - start the voice on the new widget directly.
+		Widget->BeginVoice();
 		AudioSeconds = Item.Sound->GetDuration();
 		const float Gap = FMath::Max(0.f, Item.FollowUpGap);
 		for (const USoundBase* FollowUp : Item.FollowUpSounds)
@@ -359,6 +362,12 @@ void UStoryTriggerQueueSubsystem::TryPlayNext()
 			World->GetTimerManager().SetTimer(FollowUpTimerHandle, this, &UStoryTriggerQueueSubsystem::PlayNextFollowUp,
 				FMath::Max(Item.Sound->GetDuration() + Gap, 0.01f), false);
 		}
+	}
+
+	// Lip-sync: the portrait talks exactly as long as the voice line (and its follow-ups) plays.
+	if (Item.Sound && AudioSeconds > 0.f && AudioSeconds < INDEFINITELY_LOOPING_DURATION)
+	{
+		Widget->SetSpeakingForSeconds(AudioSeconds);
 	}
 
 	ActiveWidget = Widget;
@@ -419,6 +428,47 @@ void UStoryTriggerQueueSubsystem::TryPlayNext()
 		*GetNameSafe(Item.Sound), DisplayTime, Pending.Num());
 }
 
+void UStoryTriggerQueueSubsystem::PlayVoice(USoundBase* Sound)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Sound)
+	{
+		return;
+	}
+	// A component instead of PlaySound2D: only a component reports the loudness of what it plays, and the delegate
+	// has to be bound BEFORE Play (UAudioComponent::PlayInternal turns the envelope on only when it is bound).
+	if (UAudioComponent* Voice = UGameplayStatics::CreateSound2D(World, Sound))
+	{
+		// Fast envelope (engine default releases over 100 ms - the mouth closed visibly late).
+		Voice->EnvelopeFollowerAttackTime = 5;
+		Voice->EnvelopeFollowerReleaseTime = 30;
+		Voice->OnAudioSingleEnvelopeValueNative.AddUObject(this, &UStoryTriggerQueueSubsystem::OnVoiceEnvelope);
+		// The real end of the line: only now may the mouth close (it keeps talking while the audio plays).
+		Voice->OnAudioFinishedNative.AddWeakLambda(this, [this](UAudioComponent*)
+		{
+			if (ActiveWidget)
+			{
+				ActiveWidget->EndVoice();
+			}
+		});
+		if (ActiveWidget)
+		{
+			ActiveWidget->BeginVoice();
+		}
+		Voice->Play();
+		return;
+	}
+	UGameplayStatics::PlaySound2D(World, Sound);
+}
+
+void UStoryTriggerQueueSubsystem::OnVoiceEnvelope(const UAudioComponent* Component, const USoundWave* Wave, const float Value)
+{
+	if (ActiveWidget)
+	{
+		ActiveWidget->SetVoiceEnvelope(Value);
+	}
+}
+
 void UStoryTriggerQueueSubsystem::PlayNextFollowUp()
 {
 	UWorld* World = GetWorld();
@@ -435,7 +485,7 @@ void UStoryTriggerQueueSubsystem::PlayNextFollowUp()
 		{
 			continue;
 		}
-		UGameplayStatics::PlaySound2D(World, Sound);
+		PlayVoice(Sound);
 		if (CurrentItem.FollowUpSounds.IsValidIndex(NextFollowUp))
 		{
 			World->GetTimerManager().SetTimer(FollowUpTimerHandle, this, &UStoryTriggerQueueSubsystem::PlayNextFollowUp,

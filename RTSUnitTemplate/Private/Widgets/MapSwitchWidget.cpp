@@ -39,7 +39,7 @@ void UMapSwitchWidget::InitializeWidgetWithDestinations(const TArray<FMapSwitchD
     if (DialogText)
     {
         DialogText->SetText(DestinationListTitle.IsEmpty()
-            ? FText::FromString(TEXT("Where do you want to go?"))
+            ? NSLOCTEXT("MapSwitch", "WhereToGo", "Where do you want to go?")
             : DestinationListTitle);
     }
 
@@ -70,8 +70,15 @@ void UMapSwitchWidget::InitializeWidget(const FString& MapName, AMapSwitchActor*
         {
             // Use the actor's configured LevelDisplayName when set; otherwise fall back to the map file name.
             const FString MapDisplayName = DisplayName.IsEmpty() ? FPaths::GetBaseFilename(MapName) : DisplayName.ToString();
-            FString Question = FString::Printf(TEXT("Do you want to switch to map '%s'?"), *MapDisplayName);
-            DialogText->SetText(FText::FromString(Question));
+            if (InOwningActor && !InOwningActor->GetDialogQuestion().IsEmpty())
+            {
+                DialogText->SetText(InOwningActor->GetDialogQuestion());
+            }
+            else
+            {
+                DialogText->SetText(FText::Format(NSLOCTEXT("MapSwitch", "SwitchQuestion", "Do you want to switch to map '{0}'?"),
+                    FText::FromString(MapDisplayName)));
+            }
         }
         if (YesButton) YesButton->SetVisibility(ESlateVisibility::Visible);
         if (NoButton) NoButton->SetVisibility(ESlateVisibility::Visible);
@@ -81,7 +88,7 @@ void UMapSwitchWidget::InitializeWidget(const FString& MapName, AMapSwitchActor*
     {
         if (DialogText)
         {
-            DialogText->SetText(FText::FromString(TEXT("You are not allowed to Travel there yet")));
+            DialogText->SetText(NSLOCTEXT("MapSwitch", "NotAllowed", "You are not allowed to travel there yet."));
         }
         if (YesButton) YesButton->SetVisibility(ESlateVisibility::Collapsed);
         if (NoButton) NoButton->SetVisibility(ESlateVisibility::Collapsed);

@@ -191,6 +191,13 @@ public:
 	/** Moves an actor at runtime (static roots become movable). */
 	static void MoveActor(AActor* Actor, const FVector& Location);
 
+	/**
+	 * Server, before restarting the current map ("Retry nearby"): the next PrepareMap of the SAME map builds the
+	 * terrain from this map's seed again - same landscape, same landscape and PCG materials (all seed-driven).
+	 * One-shot; a different map or a normal restart gets a new random map.
+	 */
+	static void KeepTerrainForNextLoad(UWorld* World);
+
 private:
 	bool IsOpenGround(const FVector& P, float Radius, float MaxHeightDifference) const;
 	bool PathExists(const FVector& From, const FVector& To) const;

@@ -479,6 +479,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void CloseMapMenu();
 
+	/** Opens the map menu (visibility, control block, blur) without touching abilities or the selection. */
+	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
+	void OpenMapMenu();
+
+	/** True while the map menu is shown in any visible state (Visible, HitTestInvisible, SelfHitTestInvisible). */
+	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
+	bool IsMapMenuOpen() const;
+
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void SetSelectorWidget(int Id, AUnitBase* SelectedActor);
 

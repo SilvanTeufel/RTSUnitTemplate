@@ -544,6 +544,46 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 		else if (Pts >= MaxPts)    StateColor = FullColor;
 		else                       StateColor = PartialColor;
 
+		// Auto ability slot: pulsing gold halo, a bright gold ring and four orbiting sparks, so these nodes read as
+		// the special ones at a glance (27.11.2026).
+		if (Node.bAutoAbility)
+		{
+			const double T = FPlatformTime::Seconds();
+			const float Pulse = 0.5f + 0.5f * FMath::Sin(float(T) * 3.2f);
+			const FLinearColor Gold(1.f, 0.78f, 0.22f, 1.f);
+			auto Circle = [&](float R, const FLinearColor& Col, float Thickness)
+			{
+				TArray<FVector2D> Pts;
+				const int32 Seg = 48;
+				Pts.Reserve(Seg + 1);
+				for (int32 k = 0; k <= Seg; ++k)
+				{
+					const float A = 2.f * PI * float(k) / float(Seg);
+					Pts.Add(C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R);
+				}
+				FSlateDrawElement::MakeLines(OutDrawElements, NodeLayer, AllottedGeometry.ToPaintGeometry(), Pts, ESlateDrawEffect::None, Col, true, Thickness);
+			};
+			// Soft glow: wide faint rings outside, getting stronger towards the node.
+			for (int32 g = 0; g < 4; ++g)
+			{
+				const float R = NodeRadius + 4.f + g * 3.f + Pulse * 2.f;
+				Circle(R, Gold * FLinearColor(1.f, 1.f, 1.f, (0.32f - g * 0.07f) * (0.55f + 0.45f * Pulse)), 3.f);
+			}
+			Circle(NodeRadius + 2.5f, Gold * FLinearColor(1.f, 1.f, 1.f, 0.85f + 0.15f * Pulse), 2.5f);
+			// Orbiting sparks.
+			const float Spin = float(T) * 1.4f;
+			const float SparkR = NodeRadius + 7.f;
+			for (int32 k = 0; k < 4; ++k)
+			{
+				const float A = Spin + k * HALF_PI;
+				const FVector2D P = C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * SparkR;
+				const float SparkSize = 5.f;
+				FSlateDrawElement::MakeBox(OutDrawElements, NodeLayer,
+					AllottedGeometry.ToPaintGeometry(FVector2D(SparkSize, SparkSize), FSlateLayoutTransform(1.f, P - FVector2D(SparkSize * 0.5f))),
+					FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, FLinearColor(1.f, 0.93f, 0.6f, 0.95f));
+			}
+		}
+
 		// Outer rim (branch identity colour).
 		{
 			const float Size = NodeRadius * 2.f;

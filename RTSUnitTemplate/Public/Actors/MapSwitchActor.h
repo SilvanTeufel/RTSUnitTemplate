@@ -204,6 +204,16 @@ protected:
     // file name. Leave empty to fall back to the level file name (FPaths::GetBaseFilename).
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "UI")
     FText LevelDisplayName;
+
+    // Optional: the whole question of the yes/no dialog (e.g. a story line in the Prologue) instead of
+    // "Do you want to switch to map '<name>'?". Only for an open (allowed) travel.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "UI", meta = (MultiLine = true))
+    FText DialogQuestion;
+
+public:
+    const FText& GetDialogQuestion() const { return DialogQuestion; }
+
+protected:
     
     UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (MakeEditWidget = true))
     FVector CenterPoint;

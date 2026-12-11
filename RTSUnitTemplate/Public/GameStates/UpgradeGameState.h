@@ -299,8 +299,18 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Attribute Tree")
     float TalentPauseAudioLeadSeconds = 0.3f;
 
+    /**
+     * The talent pause countdown only runs with more than one human player. Alone nobody waits for anyone,
+     * so the pause holds until the player has chosen (27.11.2026).
+     */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Attribute Tree")
+    bool bTalentPauseTimeLimitOnlyInMultiplayer = true;
+
 private:
     bool bTalentPauseActive = false;
+
+    /** The running talent pause has no time limit (single player, bTalentPauseTimeLimitOnlyInMultiplayer). */
+    bool bTalentPauseUnlimited = false;
 
     /** Steht das Spiel schon (SetPause erfolgt)? Davor laeuft nur die Vorlaufzeit. */
     bool bTalentPauseFrozen = false;

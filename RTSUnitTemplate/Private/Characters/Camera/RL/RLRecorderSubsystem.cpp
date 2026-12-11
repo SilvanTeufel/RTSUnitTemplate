@@ -10,6 +10,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Engine/World.h"
@@ -628,7 +629,10 @@ bool URLRecorderSubsystem::StartRecording(const FString& SessionLabel)
 
 	const FString Label = SessionLabel.IsEmpty() ? TEXT("session") : SessionLabel;
 	const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"));
-	CurrentFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("%s_%s.jsonl"), *Label, *Stamp));
+	// The process id keeps parallel instances apart: two instances starting in the same second used to share
+	// one file and wrote their matches interleaved into it.
+	const uint32 ProcessId = FPlatformProcess::GetCurrentProcessId();
+	CurrentFilePath = FPaths::Combine(Directory, FString::Printf(TEXT("%s_%s_p%u.jsonl"), *Label, *Stamp, ProcessId));
 
 	// Create the file up front so a UI can show the path immediately and a failure surfaces now, not on the
 	// first sample half a match later.

@@ -321,19 +321,37 @@ void ARTSGameModeBase::TriggerWinLoseForPlayer(ACameraControllerBase* PC, bool b
 	// Dieser Spieler ist ab jetzt durch. VOR der Abfrage setzen, sonst zaehlt er sich selbst als
 	// "spielt noch" und der Zuschauen-Knopf waere immer freigegeben.
 	PC->bWinLoseResolved = true;
+	// Freeze the match clock and the kill counter for this player (UGameTimerWidget).
+	if (PC->MatchEndServerTime < 0.f)
+	{
+		if (const AResourceGameState* EndGS = GetGameState<AResourceGameState>())
+		{
+			PC->MatchEndServerTime = EndGS->GetServerWorldTimeSeconds();
+			PC->MatchEndKills = EndGS->GetKillsForTeam(PC->SelectableTeamId);
+			PC->ForceNetUpdate();
+		}
+	}
 	PC->Client_SetSpectateAvailable(AreOtherPlayersStillPlaying(PC));
 
 	TWeakObjectPtr<ACameraControllerBase> WeakPC = PC;
 	TSubclassOf<UWinLoseWidget> WidgetClass = Config->WinLoseWidgetClass;
 	FName Tag = Config->DestinationSwitchTagToEnable;
 
-	GetWorldTimerManager().SetTimer(PC->WinLoseTimerHandle, [WeakPC, bWon, WidgetClass, TargetMapName, Tag]()
+	if (bNextWinLoseImmediate)
 	{
-		if (ACameraControllerBase* StrongPC = WeakPC.Get())
+		// Surrender: right away, no timer - a timer would also wait out a paused game (Pause in the Esc menu).
+		PC->Client_TriggerWinLoseUI(bWon, WidgetClass, TargetMapName, Tag);
+	}
+	else
+	{
+		GetWorldTimerManager().SetTimer(PC->WinLoseTimerHandle, [WeakPC, bWon, WidgetClass, TargetMapName, Tag]()
 		{
-			StrongPC->Client_TriggerWinLoseUI(bWon, WidgetClass, TargetMapName, Tag);
-		}
-	}, bWon ? Config->WinDelay : Config->LoseDelay, false);
+			if (ACameraControllerBase* StrongPC = WeakPC.Get())
+			{
+				StrongPC->Client_TriggerWinLoseUI(bWon, WidgetClass, TargetMapName, Tag);
+			}
+		}, bWon ? Config->WinDelay : Config->LoseDelay, false);
+	}
 
 	// On defeat, hand the player a read-only spectate camera. Base EnterSpectate is a no-op;
 	// the AExodusGameMode override performs the pawn swap + vision setup.
@@ -573,6 +591,8 @@ void ARTSGameModeBase::CheckWinLoseCondition(AUnitBase* DestroyedUnit)
 				{
 					TagsAliveCountMap.FindOrAdd(*TagIt)++;
 					TeamTagsAliveCountMap.FindOrAdd(Spawner->TeamId).TagCounts.FindOrAdd(*TagIt)++;
+					TagsEverAliveMap.FindOrAdd(*TagIt) = 1;
+					TeamTagsEverAliveMap.FindOrAdd(Spawner->TeamId).TagCounts.FindOrAdd(*TagIt) = 1;
 				}
 			}
 		}
@@ -816,6 +836,15 @@ void ARTSGameModeBase::CheckWinLoseCondition(AUnitBase* DestroyedUnit)
 						}
 
 						int32 TotalCount = AliveCount + DestroyedCount;
+						if (TotalCount == 0)
+						{
+							// Died before the destroyed maps counted (e.g. the base fell during the start
+							// phase): it still existed, so all of it being gone is a loss.
+							const FTagCountMap* EverTeam = Config->TeamId != 0 ? TeamTagsEverAliveMap.Find(Config->TeamId) : nullptr;
+							const int32* Ever = Config->TeamId != 0 ? (EverTeam ? EverTeam->TagCounts.Find(TargetTag) : nullptr)
+							                                        : TagsEverAliveMap.Find(TargetTag);
+							TotalCount = Ever ? *Ever : 0;
+						}
 
 						if (!(TotalCount > 0 && AliveCount == 0))
 						{
@@ -2296,6 +2325,12 @@ void ARTSGameModeBase::SpawnUnits_Implementation(FUnitSpawnParameter SpawnParame
 		return;
 	}
 
+	// Chosen difficulty: a quiet start and fewer waves (FStartLoadoutDifficulty::EnemyGraceSeconds/WaveIntervalMultiplier).
+	if (StartLoadout && StartLoadout->ShouldHoldEnemyWave(SpawnParameter.TeamId, SpawnParameter.Id, SpawnParameter.LoopTime))
+	{
+		return;
+	}
+
 	// LoadLevelAfterSpawn: remember what the row's units have reached before the dead leave the list.
 	int32 EarnedLevel = 0;
 	if (SpawnParameter.LoadLevelAfterSpawn)
@@ -2323,7 +2358,9 @@ void ARTSGameModeBase::SpawnUnits_Implementation(FUnitSpawnParameter SpawnParame
 	// Adaptive reinforcement. Returns exactly 1.0 when the row has bAdaptiveSpawn off, so
 	// the effective values below are identical to the raw ones for every existing table.
 	const float AdaptiveMultiplier = GetAdaptiveSpawnMultiplier(SpawnParameter);
-	const float PressureMultiplier = GetPressureSpawnMultiplier(SpawnParameter);
+	// The chosen difficulty thins the enemy waves out (FStartLoadoutDifficulty::EnemyCountMultiplier).
+	const float DifficultyCountMultiplier = StartLoadout ? StartLoadout->GetEnemyCountMultiplier(SpawnParameter.TeamId) : 1.f;
+	const float PressureMultiplier = GetPressureSpawnMultiplier(SpawnParameter) * DifficultyCountMultiplier;
 	const int32 EffectiveMaxUnitSpawnCount = FMath::Max(1, FMath::RoundToInt(PressureMultiplier * (SpawnParameter.bAdaptiveSpawn && SpawnParameter.bAdaptiveScalesMaxCount
 		? FMath::Max(1, FMath::RoundToInt(SpawnParameter.MaxUnitSpawnCount * AdaptiveMultiplier))
 		: SpawnParameter.MaxUnitSpawnCount)));
@@ -2350,7 +2387,7 @@ void ARTSGameModeBase::SpawnUnits_Implementation(FUnitSpawnParameter SpawnParame
 	if(UnitCount < EffectiveMaxUnitSpawnCount)
 	{
 		HighestSquadId++;
-		int RandomCount = FMath::RandRange(SpawnParameter.MinRandomCount, SpawnParameter.MaxRandomCount);
+		int RandomCount = FMath::RoundToInt(FMath::RandRange(SpawnParameter.MinRandomCount, SpawnParameter.MaxRandomCount) * DifficultyCountMultiplier);
 		for(int i = 0; i < EffectiveUnitCount + RandomCount; i++)
 		{
 			// Waypointspawn

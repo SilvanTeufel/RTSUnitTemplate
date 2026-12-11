@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/Button.h"
+#include "Containers/Ticker.h"
 #include "TutorialReplayButton.generated.h"
 
 /**
@@ -37,9 +38,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wishlist")
 	FString StoreURL = TEXT("https://store.steampowered.com/app/5053670/Electric_Noosphere/");
 
+	/** Gentle pulse (scale + opacity) so the button draws the eye - in every menu it sits in. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wishlist")
+	bool bPulse = true;
+
+	/** Scale amplitude of the pulse (0.035 = +-3.5 %). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wishlist", meta = (ClampMin = "0", ClampMax = "0.2"))
+	float PulseScale = 0.035f;
+
+	/** Seconds per pulse. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wishlist", meta = (ClampMin = "0.2"))
+	float PulsePeriod = 1.8f;
+
 	virtual void SynchronizeProperties() override;
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 
 private:
 	UFUNCTION()
 	void HandleWishlistClicked();
+
+	bool TickPulse(float DeltaTime);
+
+	FTSTicker::FDelegateHandle PulseTickerHandle;
+	float PulseTime = 0.f;
 };

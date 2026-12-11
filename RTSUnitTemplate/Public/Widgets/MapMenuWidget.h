@@ -7,6 +7,22 @@
 
 class UButton;
 class UTextBlock;
+class UMapMenuWidget;
+
+/** One entry of the language page of the ESC menu (UButton::OnClicked has no parameters). */
+UCLASS()
+class RTSUNITTEMPLATE_API URTSLanguageChoice : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	/** Culture to switch to; empty = the "Back" button. */
+	FString Culture;
+	TWeakObjectPtr<UMapMenuWidget> Menu;
+
+	UFUNCTION()
+	void HandleClicked();
+};
 
 /**
  * MapMenuWidget for toggling map switches and exit game.
@@ -120,6 +136,52 @@ public:
 	UFUNCTION()
 	void OnKeyLayoutClicked();
 
+	/**
+	 * ESC menu layout (29.11.2026, user list): Wishlist on Steam, Launch to the Solarsystem, Surrender, Pause,
+	 * Graphics, Controls, Exit to Menu, Exit to Desktop - one list, all buttons the same width. Buttons missing in the
+	 * Blueprint are copies of the Graphics button; the others in the list are hidden.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	bool bApplyStandardLayout = true;
+
+	/** "Launch to the Solarsystem". Unset = Map1Name/Map2Name if one of them is a solar system map. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	TSoftObjectPtr<UWorld> SolarSystemMap = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/RTSUnits/Level/Campaign/Navigation/SolarSystem.SolarSystem")));
+
+	/**
+	 * Off = "Launch to the Solarsystem" is shown greyed out and cannot be clicked (beta: the campaign is not part of it).
+	 * 08.12.2026: the button ignored bMap1Enabled, testers reached the solar system from every map's ESC menu.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	bool bSolarSystemEnabled = true;
+
+	/** Panel behind the button list (same frame as the end screen). None = no frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	TSoftObjectPtr<UObject> ButtonFrameBrush = TSoftObjectPtr<UObject>(FSoftObjectPath(TEXT("/Game/RTSUnits/Material/Singularians/MI_SciFi_Panel.MI_SciFi_Panel")));
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	FMargin ButtonFramePadding = FMargin(18.f, 14.f);
+
+	/** "Exit to Menu". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Layout")
+	TSoftObjectPtr<UWorld> MainMenuMap = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/RTSUnits/Level/Main_Menu_B.Main_Menu_B")));
+
+	UFUNCTION()
+	void OnSolarSystemClicked();
+
+	/** "Language": shows the language list in place of the buttons (URTSLanguageSubsystem). */
+	UFUNCTION()
+	void OnLanguageClicked();
+
+	/** Language page: switches to Culture (empty = back to the buttons). */
+	void ChooseLanguage(const FString& Culture);
+
+	UFUNCTION()
+	void OnExitToMenuClicked();
+
+	/** Shared by the ESC menu and the end screen: leave the match to Map (host takes everyone, a client leaves alone). */
+	static void LeaveMatchToMap(APlayerController* PC, const FString& MapPackage);
+
 protected:
 
 	virtual void NativeOnInitialized() override;
@@ -152,4 +214,26 @@ protected:
 	void AktualisierePauseBeschriftung();
 
 	bool bAlreadyClicked = false;
+
+	/** Shows the language list (true) or the normal buttons again (false). */
+	void ShowLanguagePage(bool bShow);
+	/** Label of the language button and the marks of the language list for the current language. */
+	void RefreshLanguageLabels();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> LanguageButton;
+
+	/** Language list: one button per language, the last one is "Back". */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UButton>> LanguageButtons;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<URTSLanguageChoice>> LanguageChoices;
+
+	/** The normal buttons and their visibility before the language list replaced them. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UButton>> MainPageButtons;
+	TArray<ESlateVisibility> MainPageVisibility;
+
+	bool bLanguagePageOpen = false;
 };

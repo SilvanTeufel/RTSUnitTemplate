@@ -193,6 +193,12 @@ private:
 	FTimerHandle FollowUpTimerHandle;
 	void PlayNextFollowUp();
 
+	/** Plays a voice line through an audio component that reports its loudness (lip-sync, see OnVoiceEnvelope). */
+	void PlayVoice(USoundBase* Sound);
+
+	/** Loudness of the playing voice line, forwarded to the active widget's portrait. */
+	void OnVoiceEnvelope(const class UAudioComponent* Component, const class USoundWave* Wave, const float Value);
+
 	void TryPlayNext();
 	/** Popups turned off: drops what is waiting and, unless a story is still showing, reports the end next tick. */
 	void SkipDisabledStories();

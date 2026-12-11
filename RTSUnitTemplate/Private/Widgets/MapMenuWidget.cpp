@@ -11,6 +11,19 @@
 #include "Components/PanelWidget.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Widgets/MenuButtonLayout.h"
+#include "Components/Border.h"
+#include "Components/VerticalBox.h"
+#include "System/RTSLanguageSubsystem.h"
+#include "Engine/GameInstance.h"
+
+void URTSLanguageChoice::HandleClicked()
+{
+	if (UMapMenuWidget* Owner = Menu.Get())
+	{
+		Owner->ChooseLanguage(Culture);
+	}
+}
 
 void UMapMenuWidget::NativeOnInitialized()
 {
@@ -77,6 +90,253 @@ void UMapMenuWidget::NativeOnInitialized()
 	{
 		KeyLayoutButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnKeyLayoutClicked);
 	}
+
+	if (bApplyStandardLayout && WidgetTree)
+	{
+		UButton* Template = Cast<UButton>(GetWidgetFromName(TEXT("GraphicsButton")));
+		if (!Template) Template = ExitButton;
+		UPanelWidget* List = Cast<UPanelWidget>(GetWidgetFromName(MainPageWidgetName));
+		if (!List && Template) List = Template->GetParent();
+
+		UButton* Wishlist = Cast<UButton>(GetWidgetFromName(TEXT("WishlistButton")));
+		UButton* SolarSystem = Cast<UButton>(GetWidgetFromName(TEXT("SolarSystemButton")));
+		if (!SolarSystem)
+		{
+			SolarSystem = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("SolarSystemButton"),
+				NSLOCTEXT("MapMenu", "SolarSystem", "Launch to the Solarsystem"));
+		}
+		UButton* ExitToMenu = Cast<UButton>(GetWidgetFromName(TEXT("ExitToMenuButton")));
+		if (!ExitToMenu)
+		{
+			ExitToMenu = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("ExitToMenuButton"),
+				NSLOCTEXT("MapMenu", "ExitToMenu", "Exit to Menu"));
+		}
+		LanguageButton = Cast<UButton>(GetWidgetFromName(TEXT("LanguageButton")));
+		if (!LanguageButton)
+		{
+			LanguageButton = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("LanguageButton"),
+				NSLOCTEXT("MapMenu", "Language", "Language"));
+		}
+		if (LanguageButton) LanguageButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnLanguageClicked);
+		if (SolarSystem)
+		{
+			SolarSystem->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnSolarSystemClicked);
+			// Greyed out like the switched-off map buttons below.
+			SolarSystem->SetIsEnabled(bSolarSystemEnabled);
+			SolarSystem->SetRenderOpacity(bSolarSystemEnabled ? 1.f : 0.45f);
+		}
+		if (ExitToMenu) ExitToMenu->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnExitToMenuClicked);
+
+		RTSMenuButtonLayout::SetLabel(Wishlist, NSLOCTEXT("MapMenu", "Wishlist", "Wishlist on Steam"));
+		RTSMenuButtonLayout::SetLabel(SurrenderButton, NSLOCTEXT("MapMenu", "Surrender", "Surrender"));
+		RTSMenuButtonLayout::SetLabel(ExitButton, NSLOCTEXT("MapMenu", "ExitDesktop", "Exit to Desktop"));
+
+		const TArray<UButton*> Order = { Wishlist, SolarSystem, SurrenderButton, PauseButton,
+			Cast<UButton>(GetWidgetFromName(TEXT("GraphicsButton"))), KeyLayoutButton, LanguageButton.Get(), ExitToMenu, ExitButton };
+
+		// The buttons get their own framed box, centred: as wide as the widest label (the title above made the whole
+		// list as wide as itself) and with the same panel frame as the end screen.
+		UPanelWidget* ButtonBox = List;
+		if (List && Template)
+		{
+			int32 InsertAt = List->GetChildrenCount();
+			for (UButton* B : Order)
+			{
+				if (B && B->GetParent() == List) InsertAt = FMath::Min(InsertAt, List->GetChildIndex(B));
+			}
+			if (InsertAt == List->GetChildrenCount()) InsertAt = 0;
+
+			UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MenuButtonBox"));
+			UWidget* Frame = Box;
+			if (UObject* BrushObject = ButtonFrameBrush.LoadSynchronous())
+			{
+				UBorder* Border = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("MenuButtonFrame"));
+				FSlateBrush Brush;
+				Brush.SetResourceObject(BrushObject);
+				Brush.DrawAs = ESlateBrushDrawType::Image;
+				Border->SetBrush(Brush);
+				Border->SetPadding(ButtonFramePadding);
+				Border->SetContent(Box);
+				Frame = Border;
+			}
+			if (UVerticalBoxSlot* FrameSlot = Cast<UVerticalBoxSlot>(List->InsertChildAt(InsertAt, Frame)))
+			{
+				FrameSlot->SetHorizontalAlignment(HAlign_Center);
+			}
+			// Buttons that are not in the list stay behind in the old list - hidden.
+			for (int32 i = 0; i < List->GetChildrenCount(); ++i)
+			{
+				UButton* Old = Cast<UButton>(List->GetChildAt(i));
+				if (Old && !Order.Contains(Old)) Old->SetVisibility(ESlateVisibility::Collapsed);
+			}
+			ButtonBox = Box;
+		}
+		RTSMenuButtonLayout::Arrange(ButtonBox, Order);
+
+		// Language page: the same box, one button per language + "Back", hidden until "Language" is clicked.
+		if (ButtonBox && Template)
+		{
+			const UVerticalBoxSlot* SlotTemplate = nullptr;
+			for (UButton* B : Order)
+			{
+				if (B && B->GetParent() == ButtonBox)
+				{
+					MainPageButtons.Add(B);
+					if (!SlotTemplate) SlotTemplate = Cast<UVerticalBoxSlot>(B->Slot);
+				}
+			}
+			TArray<FString> Cultures;
+			for (const FRTSLanguage& Language : URTSLanguageSubsystem::GetLanguages())
+			{
+				Cultures.Add(Language.Culture);
+			}
+			Cultures.Add(FString());	// Back
+			for (const FString& Culture : Cultures)
+			{
+				UButton* Button = RTSMenuButtonLayout::CloneButton(WidgetTree, Template,
+					*FString::Printf(TEXT("LanguageButton_%s"), Culture.IsEmpty() ? TEXT("Back") : *Culture), FText::GetEmpty());
+				if (!Button) continue;
+				UVerticalBoxSlot* NewSlot = Cast<UVerticalBoxSlot>(ButtonBox->AddChild(Button));
+				if (NewSlot && SlotTemplate)
+				{
+					NewSlot->SetPadding(SlotTemplate->GetPadding());
+				}
+				if (NewSlot)
+				{
+					NewSlot->SetHorizontalAlignment(HAlign_Fill);
+				}
+				Button->SetVisibility(ESlateVisibility::Collapsed);
+				URTSLanguageChoice* Choice = NewObject<URTSLanguageChoice>(this);
+				Choice->Culture = Culture;
+				Choice->Menu = this;
+				Button->OnClicked.AddUniqueDynamic(Choice, &URTSLanguageChoice::HandleClicked);
+				LanguageChoices.Add(Choice);
+				LanguageButtons.Add(Button);
+			}
+		}
+		RefreshLanguageLabels();
+	}
+}
+
+void UMapMenuWidget::OnLanguageClicked()
+{
+	ShowLanguagePage(true);
+}
+
+void UMapMenuWidget::ShowLanguagePage(bool bShow)
+{
+	if (LanguageButtons.Num() == 0 || bShow == bLanguagePageOpen)
+	{
+		return;
+	}
+	bLanguagePageOpen = bShow;
+	if (bShow)
+	{
+		MainPageVisibility.Reset();
+		for (UButton* B : MainPageButtons)
+		{
+			MainPageVisibility.Add(B ? B->GetVisibility() : ESlateVisibility::Collapsed);
+			if (B) B->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		RefreshLanguageLabels();
+	}
+	else
+	{
+		for (int32 i = 0; i < MainPageButtons.Num(); ++i)
+		{
+			if (MainPageButtons[i] && MainPageVisibility.IsValidIndex(i)) MainPageButtons[i]->SetVisibility(MainPageVisibility[i]);
+		}
+	}
+	for (UButton* B : LanguageButtons)
+	{
+		if (B) B->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+}
+
+void UMapMenuWidget::ChooseLanguage(const FString& Culture)
+{
+	if (!Culture.IsEmpty())
+	{
+		if (UGameInstance* GI = GetGameInstance())
+		{
+			if (URTSLanguageSubsystem* Languages = GI->GetSubsystem<URTSLanguageSubsystem>())
+			{
+				Languages->SetLanguage(Culture);
+			}
+		}
+	}
+	ShowLanguagePage(false);
+	RefreshLanguageLabels();
+	AktualisierePauseBeschriftung();
+}
+
+void UMapMenuWidget::RefreshLanguageLabels()
+{
+	const URTSLanguageSubsystem* Languages = GetGameInstance() ? GetGameInstance()->GetSubsystem<URTSLanguageSubsystem>() : nullptr;
+	const FString Current = Languages ? Languages->GetLanguage() : FString(URTSLanguageSubsystem::DefaultCulture);
+	// Outside English the button also says "Language", so nobody gets lost in a script he cannot read.
+	const FText Label = NSLOCTEXT("MapMenu", "Language", "Language");
+	RTSMenuButtonLayout::SetLabel(LanguageButton, Current == URTSLanguageSubsystem::DefaultCulture ? Label
+		: FText::Format(NSLOCTEXT("MapMenu", "LanguageWithEnglish", "{0} (Language)"), Label));
+	const TArray<FRTSLanguage>& All = URTSLanguageSubsystem::GetLanguages();
+	for (int32 i = 0; i < LanguageButtons.Num(); ++i)
+	{
+		if (All.IsValidIndex(i))
+		{
+			RTSMenuButtonLayout::SetLabel(LanguageButtons[i], All[i].Culture == Current
+				? FText::Format(FText::AsCultureInvariant(TEXT("> {0} <")), All[i].NativeName) : All[i].NativeName);
+		}
+		else
+		{
+			RTSMenuButtonLayout::SetLabel(LanguageButtons[i], NSLOCTEXT("MapMenu", "LanguageBack", "Back"));
+		}
+	}
+}
+
+void UMapMenuWidget::LeaveMatchToMap(APlayerController* PC, const FString& MapPackage)
+{
+	if (!PC || MapPackage.IsEmpty())
+	{
+		return;
+	}
+	if (PC->HasAuthority())
+	{
+		if (ACameraControllerBase* CamPC = Cast<ACameraControllerBase>(PC))
+		{
+			CamPC->Server_TravelToMap(MapPackage, NAME_None);
+			return;
+		}
+	}
+	// A client leaves the session on its own - Server_TravelToMap would take the host along.
+	UGameplayStatics::OpenLevel(PC, FName(*MapPackage));
+}
+
+void UMapMenuWidget::OnSolarSystemClicked()
+{
+	if (bAlreadyClicked || !bSolarSystemEnabled) return;
+	FString Target = SolarSystemMap.IsNull() ? FString() : SolarSystemMap.ToSoftObjectPath().GetLongPackageName();
+	// A map whose own map buttons lead to a solar system map (Chapter 2) goes there.
+	for (const TSoftObjectPtr<UWorld>* Candidate : { &Map1Name, &Map2Name })
+	{
+		const FString Package = Candidate->IsNull() ? FString() : Candidate->ToSoftObjectPath().GetLongPackageName();
+		if (Package.Contains(TEXT("SolarSystem")))
+		{
+			Target = Package;
+			break;
+		}
+	}
+	if (Target.IsEmpty()) return;
+	bAlreadyClicked = true;
+	if (UGameplayStatics::IsGamePaused(GetWorld())) UGameplayStatics::SetGamePaused(GetWorld(), false);
+	LeaveMatchToMap(GetOwningPlayer(), Target);
+}
+
+void UMapMenuWidget::OnExitToMenuClicked()
+{
+	if (bAlreadyClicked || MainMenuMap.IsNull()) return;
+	bAlreadyClicked = true;
+	if (UGameplayStatics::IsGamePaused(GetWorld())) UGameplayStatics::SetGamePaused(GetWorld(), false);
+	LeaveMatchToMap(GetOwningPlayer(), MainMenuMap.ToSoftObjectPath().GetLongPackageName());
 }
 
 void UMapMenuWidget::OnKeyLayoutClicked()
@@ -142,6 +402,11 @@ void UMapMenuWidget::NativeConstruct()
 
 bool UMapMenuWidget::CloseSubPage()
 {
+	if (bLanguagePageOpen)
+	{
+		ShowLanguagePage(false);
+		return true;
+	}
 	UWidget* SubPage = SubPageWidgetName.IsNone() ? nullptr : GetWidgetFromName(SubPageWidgetName);
 	UWidget* MainPage = MainPageWidgetName.IsNone() ? nullptr : GetWidgetFromName(MainPageWidgetName);
 	if (!SubPage)
@@ -217,7 +482,7 @@ void UMapMenuWidget::AktualisierePauseBeschriftung()
 {
 	if (!PauseLabel) return;
 	const bool bPausiert = UGameplayStatics::IsGamePaused(GetWorld());
-	PauseLabel->SetText(bPausiert ? NSLOCTEXT("RTSUnitTemplate", "MenueWeiter", "Weiter")
+	PauseLabel->SetText(bPausiert ? NSLOCTEXT("RTSUnitTemplate", "MenueWeiter", "Resume")
 	                              : NSLOCTEXT("RTSUnitTemplate", "MenuePause", "Pause"));
 }
 
@@ -233,7 +498,14 @@ void UMapMenuWidget::OnPauseClicked()
 	if (!World) return;
 
 	const bool bPausiert = UGameplayStatics::IsGamePaused(World);
-	UGameplayStatics::SetGamePaused(World, !bPausiert);
+	if (bPausiert)
+	{
+		// The button reads "Resume" while paused (tester 10.12.2026): back into the game, i.e. unpause AND close the
+		// menu - same as the Resume button.
+		OnResumeClicked();
+		return;
+	}
+	UGameplayStatics::SetGamePaused(World, true);
 	AktualisierePauseBeschriftung();
 }
 

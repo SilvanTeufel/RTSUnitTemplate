@@ -76,6 +76,21 @@ void AMinimapActor::BeginPlay()
     }
 }
 
+void AMinimapActor::SetMapBounds(const FVector2D& Min, const FVector2D& Max)
+{
+    MinimapMinBounds = Min;
+    MinimapMaxBounds = Max;
+    if (MapBoundsComponent)
+    {
+        const FVector Scale = MapBoundsComponent->GetComponentScale();
+        const FVector2D Half = (Max - Min) * 0.5;
+        const FVector2D Center = (Max + Min) * 0.5;
+        MapBoundsComponent->SetBoxExtent(FVector(Half.X / FMath::Max(Scale.X, 0.001), Half.Y / FMath::Max(Scale.Y, 0.001), MapBoundsComponent->GetUnscaledBoxExtent().Z));
+        const FVector Location = MapBoundsComponent->GetComponentLocation();
+        MapBoundsComponent->SetWorldLocation(FVector(Center.X, Center.Y, Location.Z));
+    }
+}
+
 bool AMinimapActor::TryGetMaterialColor(const FHitResult& Hit, FLinearColor& OutColor) const
 {
     UPrimitiveComponent* HitComp = Hit.GetComponent();

@@ -443,7 +443,7 @@ void UControlWidget::BuildKeyboard()
 	const FText ShiftTip = LOCTEXT("ShiftTip", "Fixed modifier key:\nSHIFT + Right click  -  Move units along waypoints\nSHIFT + ability  -  Queue it\n(SHIFT is never part of a key combo.)");
 	const FText CtrlTip = LOCTEXT("CtrlTip", "Fixed modifier key for CTRL combos (e.g. CTRL + 1).\nCTRL + Scroll  -  Zoom camera");
 	const FText AltTip = LOCTEXT("AltTip", "Fixed modifier key for ALT combos (e.g. ALT + 1).\nALT + Scroll  -  Zoom camera");
-	const FText EscTip = LOCTEXT("EscTip", "Fixed:\nOpen / close the menu\nCancel the running ability, then deselect");
+	const FText EscTip = LOCTEXT("EscTip", "Fixed:\nClose the open menu first\nCancel the running ability, then deselect\nNothing selected: open the menu");
 
 	{
 		UHorizontalBox* Row = NewRow(Keys);
@@ -462,11 +462,14 @@ void UControlWidget::BuildKeyboard()
 	{
 		UHorizontalBox* Row = NewRow(Keys);
 		const FKey Digits[10] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero };
+		// The German "^" key left of 1 (a runtime-registered key, see RTSKeyBindings CircumflexKey).
+		FInputKeyManager::Get();
+		Put(Row, MakeKey(FKey(TEXT("^")), FText(), 0.85f));
 		for (const FKey& K : Digits)
 		{
 			Put(Row, MakeKey(K, FText(), 1.f));
 		}
-		Put(Row, MakeKey(EKeys::BackSpace, FText(), 1.6f));
+		Put(Row, MakeKey(EKeys::BackSpace, FText(), 0.75f));
 	}
 	{
 		UHorizontalBox* Row = NewRow(Keys);

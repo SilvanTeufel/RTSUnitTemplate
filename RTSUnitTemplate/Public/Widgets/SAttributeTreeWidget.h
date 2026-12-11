@@ -30,6 +30,8 @@ struct FAttributeTreeSlateNode
 	// independent owner, which is why UAttributeTreeWidget owns those as UPROPERTYs instead.
 	FSlateBrush IconBrush;
 	bool bHasIcon = false;
+	/** Auto ability slot: drawn with a highlighted, pulsing gold frame ("something special here"). */
+	bool bAutoAbility = false;
 	/** Branch of the tree (tier T0..T4) this node belongs to; INDEX_NONE = no branch marking. */
 	int32 Branch = INDEX_NONE;
 	/** Colour of the branch: outer arc, label, tinted ring guides and links. */

@@ -11,10 +11,13 @@
 #include "Widgets/WinLoseWidget.h"
 #include "Widgets/LoadingWidget.h"
 #include "GameModes/RTSGameModeBase.h"
+#include "GameModes/FullProceduralMapComponent.h"
 #include "GameStates/ResourceGameState.h"
 #include "Blueprint/UserWidget.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Containers/Ticker.h"
+#include "Engine/GameViewportClient.h"
 #include "MassEntityManager.h"
 #include "MassCommonFragments.h"
 #include "MassMovementFragments.h" // LUX-ANPASSUNG (16.08.2026): FMassVelocityFragment fuers Auslaufen
@@ -29,6 +32,26 @@
 void ACameraControllerBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(ACameraControllerBase, MatchEndServerTime, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ACameraControllerBase, MatchEndKills, COND_OwnerOnly);
+}
+
+// Removes a viewport overlay after real seconds. The world timer manager stands still while the
+// game is paused (talent pause, defeat) and dies with the controller - the toast then stayed forever.
+static void RemoveViewportOverlayAfterRealSeconds(const TSharedPtr<SWidget>& Widget, float Seconds)
+{
+	TWeakPtr<SWidget> WeakWidget = Widget;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWidget](float)
+	{
+		if (TSharedPtr<SWidget> Strong = WeakWidget.Pin())
+		{
+			if (GEngine && GEngine->GameViewport)
+			{
+				GEngine->GameViewport->RemoveViewportWidgetContent(Strong.ToSharedRef());
+			}
+		}
+		return false;
+	}), Seconds);
 }
 
 
@@ -623,6 +646,28 @@ void ACameraControllerBase::RequestRestartCurrentMap()
 	Server_TravelToMap(Paket, NAME_None);
 }
 
+void ACameraControllerBase::RequestRetryNearby()
+{
+	Server_RetryNearby();
+}
+
+void ACameraControllerBase::Server_RetryNearby_Implementation()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const FString MapPackage = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+	if (MapPackage.IsEmpty())
+	{
+		return;
+	}
+	UFullProceduralMapComponent::KeepTerrainForNextLoad(World);
+	UE_LOG(LogTemp, Log, TEXT("[Neustart] Retry nearby: '%s' mit derselben Landschaft."), *MapPackage);
+	Server_TravelToMap_Implementation(MapPackage, NAME_None);
+}
+
 void ACameraControllerBase::Client_ShowTravelLoadingScreen_Implementation()
 {
 	if (!IsLocalPlayerController())
@@ -712,6 +757,7 @@ static TAutoConsoleVariable<float> CVarTempoSelbsttest(
 #include "Styling/CoreStyle.h"
 #include "Engine/Engine.h"      
 #include "Kismet/GameplayStatics.h"
+#include "Framework/Application/SlateApplication.h"
 
 
 void ACameraControllerBase::Client_SetSpectateAvailable_Implementation(bool bAvailable)
@@ -1678,9 +1724,7 @@ void ACameraControllerBase::Client_ShowTalentPointToast_Implementation(int32 Poi
 
 	GEngine->GameViewport->AddViewportWidgetContent(TalentPointToast.ToSharedRef(), 20);
 
-	GetWorldTimerManager().SetTimer(TalentPointToastTimerHandle, this,
-		&ACameraControllerBase::HideTalentPointToast,
-		FMath::Max(0.5f, TalentPointToastSeconds), false);
+	RemoveViewportOverlayAfterRealSeconds(TalentPointToast, FMath::Max(0.5f, TalentPointToastSeconds));
 }
 
 static TAutoConsoleVariable<int32> CVarTalentPauseOnPoint(
@@ -1850,7 +1894,9 @@ void ACameraControllerBase::Client_BeginTalentPause_Implementation(float Seconds
 		SetTalentPauseMusicKeepsPlaying(true);
 	}
 
-	TalentPauseClientEndTime = FPlatformTime::Seconds() + FMath::Max(0.f, Seconds);
+	// Seconds < 0: no time limit (single player) - the pause lasts until the choice, no number is shown.
+	const bool bNoTimeLimit = Seconds < 0.f;
+	TalentPauseClientEndTime = bNoTimeLimit ? TNumericLimits<double>::Max() : FPlatformTime::Seconds() + Seconds;
 	bTalentPauseChoosing = bOpenTree;
 
 	if (bOpenTree && !bTalentPauseOpenedTree)
@@ -1900,6 +1946,10 @@ void ACameraControllerBase::Client_BeginTalentPause_Implementation(float Seconds
 				.Text_Lambda([WeakThis]()
 				{
 					const double End = WeakThis.IsValid() ? WeakThis->TalentPauseClientEndTime : 0.0;
+					if (End >= TNumericLimits<double>::Max())
+					{
+						return NSLOCTEXT("RTSUnitTemplate", "TalentPauseNoTimer", "Choose an attribute");
+					}
 					const int32 Left = FMath::Max(0, FMath::CeilToInt(float(End - FPlatformTime::Seconds())));
 					return FText::Format(NSLOCTEXT("RTSUnitTemplate", "TalentPauseTimer", "Choose an attribute  {0}"),
 						FText::AsNumber(Left));
@@ -2006,8 +2056,7 @@ void ACameraControllerBase::Client_ShowWarningToast_Implementation(const FText& 
 		];
 	GEngine->GameViewport->AddViewportWidgetContent(WarningToast.ToSharedRef(), 21);
 	// Real time: also visible while the game stands still.
-	GetWorldTimerManager().SetTimer(WarningToastTimerHandle, this, &ACameraControllerBase::HideWarningToast,
-		FMath::Max(0.5f, WarningToastSeconds), false);
+	RemoveViewportOverlayAfterRealSeconds(WarningToast, FMath::Max(0.5f, WarningToastSeconds));
 }
 
 void ACameraControllerBase::HideWarningToast()
@@ -2671,7 +2720,7 @@ void ACameraControllerBase::CameraState_UseScreenEdges()
 		if (IsLocalController())
 		{
 			// Fed with zero too, so a running pan decelerates instead of stopping dead.
-			CameraBase->MoveInDirectionScaled(LocalDirection, FrameTime, CameraBase->EdgeScrollSpeedScale);
+			CameraBase->MoveInDirectionScaled(LocalDirection, FrameTime, CameraBase->EdgeScrollSpeedScale * ACameraBase::GetUserPanSpeed(true));
 			const bool bIsPanning = !FMath::IsNearlyZero(CameraBase->CurrentCamSpeed.X) || !FMath::IsNearlyZero(CameraBase->CurrentCamSpeed.Y);
 			if (!HasAuthority() && bIsPanning)
 			{
@@ -2702,13 +2751,15 @@ void ACameraControllerBase::CameraState_UseScreenEdges()
 		return;
 	}
 
+	// Placing a building: zoom in less far than for a normal zoom-in (BuildZoomPositionScale).
+	const float BuildZoomDistance = CameraBase->ZoomPosition * CameraBase->BuildZoomPositionScale;
 	if (IsLocalController())
 	{
-		CameraBase->ZoomInToPosition(CameraBase->ZoomPosition);
+		CameraBase->ZoomInToPosition(BuildZoomDistance);
 	}
 	if (IsLocalController() && !HasAuthority())
 	{
-		Server_ZoomInToPosition(CameraBase->ZoomPosition, FVector::ZeroVector);
+		Server_ZoomInToPosition(BuildZoomDistance, FVector::ZeroVector);
 	}
 }
 
@@ -2792,13 +2843,15 @@ void ACameraControllerBase::CameraState_MoveWASD(float DeltaTime)
 		return;
 	}
 
+	// Placing a building: zoom in less far than for a normal zoom-in (BuildZoomPositionScale).
+	const float BuildZoomDistance = CameraBase->ZoomPosition * CameraBase->BuildZoomPositionScale;
 	if (IsLocalController())
 	{
-		CameraBase->ZoomInToPosition(CameraBase->ZoomPosition);
+		CameraBase->ZoomInToPosition(BuildZoomDistance);
 	}
 	if (IsLocalController() && !HasAuthority())
 	{
-		Server_ZoomInToPosition(CameraBase->ZoomPosition, FVector::ZeroVector);
+		Server_ZoomInToPosition(BuildZoomDistance, FVector::ZeroVector);
 	}
 }
 
@@ -3718,10 +3771,86 @@ void ACameraControllerBase::Server_ZoomOutAutoCam_Implementation(float Position)
 	}
 }
 
+bool ACameraControllerBase::IsCameraUnitSteerMode() const
+{
+	return bSteerCameraUnitWithRightMouse && CameraUnitWithTag && CameraBase
+		&& (LockCameraToCharacter || (bUnitDirectControl && !CameraUnitMouseFollow))
+		&& CurrentDraggedAbilityIndicator == nullptr;
+}
+
+bool ACameraControllerBase::IsCursorOverUIButton() const
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+	FSlateApplication& App = FSlateApplication::Get();
+	const FWidgetPath Path = App.LocateWindowUnderMouse(App.GetCursorPos(), App.GetInteractiveTopLevelWindows(), true);
+	static const FName ButtonType(TEXT("SButton"));
+	for (int32 i = Path.Widgets.Num() - 1; i >= 0; --i)
+	{
+		if (Path.Widgets[i].Widget->GetType() == ButtonType)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ACameraControllerBase::UpdateCameraUnitSteering(float DeltaTime)
+{
+	if (!IsLocalController() || !IsCameraUnitSteerMode())
+	{
+		bCameraUnitSteering = false;
+		bCameraUnitSteerHeadingHeld = false;
+		return false;
+	}
+	float MouseX = 0.f, MouseY = 0.f;
+	const bool bHasMouse = GetMousePosition(MouseX, MouseY);
+	if (bHasMouse && IsInputKeyDown(EKeys::RightMouseButton))
+	{
+		if (!bCameraUnitSteering)
+		{
+			// Start from the camera's yaw (WASD keeps its meaning), or from a heading still being caught up with.
+			if (!bCameraUnitSteerHeadingHeld)
+			{
+				CameraUnitSteerYaw = static_cast<float>(CameraBase->SpringArmRotator.Yaw);
+			}
+			bCameraUnitSteering = true;
+			CameraUnitSteerAnchor = FVector2D(MouseX, MouseY);
+		}
+		else
+		{
+			const float Dx = MouseX - static_cast<float>(CameraUnitSteerAnchor.X);
+			if (!FMath::IsNearlyZero(Dx))
+			{
+				CameraUnitSteerYaw = FRotator::ClampAxis(CameraUnitSteerYaw + Dx * CameraUnitSteerDegreesPerPixel);
+				// Cursor back to where the button went down: endless steering, no edge in the way.
+				SetMouseLocation(FMath::RoundToInt(CameraUnitSteerAnchor.X), FMath::RoundToInt(CameraUnitSteerAnchor.Y));
+			}
+		}
+		bCameraUnitSteerHeadingHeld = true;
+		return true;
+	}
+	bCameraUnitSteering = false;
+	if (bCameraUnitSteerHeadingHeld)
+	{
+		// Released: the camera swings onto the heading, then WASD follows the camera again.
+		if (CameraBase->RotateCamYawTowards(CameraUnitSteerYaw, CameraUnitSteerReleaseSwingSpeed, DeltaTime, 3.f))
+		{
+			bCameraUnitSteerHeadingHeld = false;
+			RotateCamBehindCooldown = RotateCamBehindDelayAfterManual;
+		}
+	}
+	return bCameraUnitSteerHeadingHeld;
+}
+
 void ACameraControllerBase::LockCamToCharacterWithTag(float DeltaTime)
 {
 	CameraUnitUpdateTimer -= DeltaTime;
 	CameraSyncTimer -= DeltaTime;
+	// Right mouse steering (Prologue): true = WASD runs along CameraUnitSteerYaw instead of the camera's yaw.
+	const bool bSteerHeadingLeads = UpdateCameraUnitSteering(DeltaTime);
 
 	if (CameraUnitWithTag)
         {
@@ -3952,7 +4081,7 @@ void ACameraControllerBase::LockCamToCharacterWithTag(float DeltaTime)
         			// Eingabe in Weltkoordinaten drehen - exakt wie ACameraBase::MoveInDirection,
         			// damit sich WASD bei gedrehter Kamera identisch anfuehlt.
         			FVector Dir = MoveDirection.GetSafeNormal();
-        			const float YawRad = CameraBase->SpringArmRotator.Yaw * PI / 180.f;
+        			const float YawRad = (bSteerHeadingLeads ? CameraUnitSteerYaw : CameraBase->SpringArmRotator.Yaw) * PI / 180.f;
         			const float CosYaw = FMath::Cos(YawRad);
         			const float SinYaw = FMath::Sin(YawRad);
 
@@ -4079,8 +4208,15 @@ void ACameraControllerBase::LockCamToCharacterWithTag(float DeltaTime)
             if (bRotateCamBehindCharacter && !CameraUnitMouseFollow && CameraUnitWithTag)
             {
                 const bool bSpielerDrehtSelbst = CamIsRotatingLeft || CamIsRotatingRight;
+                // Steering with the right mouse button / swinging onto its heading, or the cursor on a UI button:
+                // no automatic swing (08.12.2026).
+                const bool bSteerOrUI = bSteerHeadingLeads
+                	|| (bPauseRotateBehindOverUIButtons && IsLocalController() && IsCursorOverUIButton());
 
-                if (bSpielerDrehtSelbst)
+                if (bSteerOrUI)
+                {
+                }
+                else if (bSpielerDrehtSelbst)
                 {
                     RotateCamBehindCooldown = RotateCamBehindDelayAfterManual;
                 }

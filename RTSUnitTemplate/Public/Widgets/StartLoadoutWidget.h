@@ -9,6 +9,8 @@
 
 class UBorder;
 class UButton;
+class UImage;
+class AUnitBase;
 class UHorizontalBox;
 class UTextBlock;
 class UVerticalBox;
@@ -35,6 +37,21 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|StartLoadout")
 	void ConfirmSelection();
+
+	/** Player colour (AResourceGameState::GetPlayerColorPalette index, 0 = none): marks it and sends it to the server. */
+	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|PlayerColor")
+	void SelectPlayerColor(int32 PaletteIndex);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "RTSUnitTemplate|PlayerColor")
+	FText PlayerColorText = NSLOCTEXT("StartLoadout", "PlayerColor", "Your colour");
+
+	/** Shown turning beside the colour choice with the chosen colour, pattern and crest. None = the faction's main base. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "RTSUnitTemplate|PlayerColor")
+	TSubclassOf<AUnitBase> ColorPreviewUnitClass;
+
+	/** Size of the colour preview on screen. 0 = no preview. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "RTSUnitTemplate|PlayerColor")
+	float ColorPreviewSize = 150.f;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "RTSUnitTemplate|StartLoadout")
 	void OnLoadoutOffered(const FStartLoadoutFaction& InFaction, const TArray<FName>& InRowNames, const TArray<FStartLoadoutSetRow>& InSets, float Seconds);
@@ -131,6 +148,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HintBlock = nullptr;
 
+	/** Colour preview: the image in the layout and the local actor filming the unit for it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ColorPreviewImage = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class APlayerColorPreviewActor> ColorPreviewActor = nullptr;
+
+	bool bColorPreviewTried = false;
+	void UpdateColorPreview();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ConfirmButton = nullptr;
 
@@ -139,6 +166,17 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStartLoadoutSetButtonProxy>> Proxies;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UBorder>> ColorFrames;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UStartLoadoutColorButtonProxy>> ColorProxies;
+
+	int32 SelectedColor = INDEX_NONE;
+	/** Chosen crest (0 = none) - clicking it again takes it off. */
+	int32 SelectedCrest = 0;
+	void RefreshColorFrames();
 
 	double EndTime = 0.0;
 	bool bBuiltLayout = false;
@@ -222,4 +260,20 @@ public:
 
 	UFUNCTION()
 	void HandleClicked() { if (Widget) Widget->SelectSet(Index); }
+};
+
+/** One player-colour swatch of the start screen (OnClicked needs a UFUNCTION without parameters). */
+UCLASS()
+class RTSUNITTEMPLATE_API UStartLoadoutColorButtonProxy : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY()
+	TObjectPtr<UStartLoadoutWidget> Widget = nullptr;
+
+	int32 Index = INDEX_NONE;
+
+	UFUNCTION()
+	void HandleClicked() { if (Widget) Widget->SelectPlayerColor(Index); }
 };

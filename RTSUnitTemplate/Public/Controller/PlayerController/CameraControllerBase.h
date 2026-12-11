@@ -1,4 +1,4 @@
-// Copyright 2022 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+﻿// Copyright 2022 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #pragma once
 
@@ -91,6 +91,15 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	 */
 	bool bWinLoseResolved = false;
 
+	/** Server world time at which this player's match ended (win or defeat); -1 = still playing.
+	 *  UGameTimerWidget freezes the match clock here. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "RTSUnitTemplate|WinLose")
+	float MatchEndServerTime = -1.f;
+
+	/** Kill count of this player's team at the end of the match; -1 = still playing. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "RTSUnitTemplate|WinLose")
+	int32 MatchEndKills = -1;
+
 	/**
 	 * Darf dieser Spieler in den Zuschauermodus wechseln?
 	 *
@@ -100,6 +109,13 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "RTSUnitTemplate|Spectator")
 	bool bSpectateAvailable = false;
+
+	/**
+	 * The defeat window (surrender / you lost) hidden by its Spectate button. Esc while spectating shows it again
+	 * instead of the Esc menu - after a defeat that window is the player's menu.
+	 */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<class UWinLoseWidget> SpectateReturnWidget;
 
 	/** Setzt bSpectateAvailable auf dem Besitzer-Client. Wird kurz vor dem WinLose-Widget gesendet. */
 	UFUNCTION(Client, Reliable)
@@ -130,6 +146,13 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Travel")
 	void RequestRestartCurrentMap();
+
+	/** "Retry nearby": restart the current map with the same landscape (same seed, same landscape/PCG materials). */
+	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Travel")
+	void RequestRetryNearby();
+
+	UFUNCTION(Server, Reliable)
+	void Server_RetryNearby();
 
 	/** Widget used by Client_ShowTravelLoadingScreen. Falls back to the GameState's
 	 *  LoadingWidgetConfig.WidgetClass when left unset, so existing levels need no extra setup. */
@@ -449,6 +472,54 @@ public:
 
 	/** Restliche Wartezeit nach einer eigenen Drehung. Nicht editierbar, laeuft zur Laufzeit. */
 	float RotateCamBehindCooldown = 0.f;
+
+	/**
+	 * No automatic swing behind the unit while the cursor is over a UI button (unit selector etc.) - the camera turning
+	 * under the cursor made the buttons hard to hit (user 08.12.2026).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Kamera hinter Einheit")
+	bool bPauseRotateBehindOverUIButtons = true;
+
+	// ============================================================================================
+	// Steering the CameraUnit with the right mouse button (08.12.2026, Prologue)
+	//
+	// Direct control (WASD moves the unit relative to the camera) plus the automatic swing behind the unit made the
+	// unit circle: steering right turned the unit, the camera followed, "right" turned with it. Now: while the right
+	// mouse button is held, horizontal mouse movement turns the heading and WASD moves relative to that heading; the
+	// camera does not swing on its own meanwhile. After the release the camera swings onto the heading and WASD
+	// follows the camera again once it got there. The cursor stays where it was pressed. The right click itself
+	// issues no move order in this mode (an ability indicator is still cancelled).
+	// ============================================================================================
+
+	/** Right mouse button held + mouse left/right steers the CameraUnit (direct control or camera lock). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|CameraUnit Steering")
+	bool bSteerCameraUnitWithRightMouse = false;
+
+	/** Degrees of heading per pixel of mouse movement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|CameraUnit Steering", meta = (ClampMin = "0.01", UIMax = "2.0"))
+	float CameraUnitSteerDegreesPerPixel = 0.25f;
+
+	/** How fast the camera swings onto the heading after the release (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|CameraUnit Steering", meta = (ClampMin = "0.1", UIMax = "10.0"))
+	float CameraUnitSteerReleaseSwingSpeed = 2.0f;
+
+	/** True when a right click belongs to the steering and must not become a move order. */
+	bool IsCameraUnitSteerMode() const;
+
+	/** True while the cursor is over a button of the UI. */
+	bool IsCursorOverUIButton() const;
+
+protected:
+	/** Steering state (runtime). */
+	bool bCameraUnitSteering = false;
+	bool bCameraUnitSteerHeadingHeld = false;
+	float CameraUnitSteerYaw = 0.f;
+	FVector2D CameraUnitSteerAnchor = FVector2D::ZeroVector;
+
+	/** Reads the right mouse button and the mouse movement; true while the heading (not the camera) leads WASD. */
+	bool UpdateCameraUnitSteering(float DeltaTime);
+
+public:
 
 	// ============================================================================================
 	// LUX-ANPASSUNG 1/3 â€” WASD steuert die CameraUnit (16.08.2026)

@@ -369,6 +369,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Formation Settings")
 	float GridCapsuleMultiplier = 1.5;
+
+	/**
+	 * Mixed groups (flying + ground units): the flyers get their own formation layer over the ground units - both
+	 * centred on the target, the flyers' slots may lie above ground slots (they fly over them) instead of taking
+	 * ground space next to them. Units are only assigned to slots of their own layer.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Formation Settings")
+	bool bLayerFlyersAboveGround = true;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Formation Settings")
 	EGridShape GridFormationShape = EGridShape::Square;

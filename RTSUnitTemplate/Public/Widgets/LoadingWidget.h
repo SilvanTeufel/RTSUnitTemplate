@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Components/CanvasPanelSlot.h"
 #include "LoadingWidget.generated.h"
 
 /**
@@ -38,11 +39,37 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Loading")
 	bool bKeepButtonsResponsive = true;
 
+	/**
+	 * The background picture (BindWidgetOptional - name the Image "BackgroundImage"). On a screen wider than
+	 * MaxBackgroundAspect it shows only that much of the picture, centred, in full height, with black bars left
+	 * and right - on an ultrawide monitor the loading screen keeps its 16:9 framing instead of a different crop.
+	 * Narrower screens keep the layout from the designer. 0 = off.
+	 */
+	UPROPERTY(meta = (BindWidgetOptional))
+	class UImage* BackgroundImage = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Loading")
+	float MaxBackgroundAspect = 16.f / 9.f;
+
+	/** Black full-screen image BEHIND BackgroundImage (first child of the panel, collapsed by default) - the bars.
+	 *  Shown only while letterboxed. (UUserWidget::NativePaint draws after the children, so it cannot do this.) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	class UImage* LetterboxBackdrop = nullptr;
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
+	/** Fits BackgroundImage to the current aspect (see MaxBackgroundAspect). */
+	void UpdateBackgroundLetterbox(const FVector2D& Size);
+
+	bool bBackgroundCaptured = false;
+	bool bLetterboxActive = false;
+	FAnchorData OriginalBackgroundLayout;
+	FBox2f OriginalBackgroundUV;
+	FVector2D LastLetterboxSize = FVector2D::ZeroVector;
+
 	float CaptureCheckTime = 0.f;
 	float TotalDuration = 0.f;
 	float ServerWorldTimeStart = 0.f;

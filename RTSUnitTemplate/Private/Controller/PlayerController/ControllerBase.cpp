@@ -273,7 +273,10 @@ void AControllerBase::Server_Surrender_Implementation()
 	// Niederlagepruefung tut - inklusive Spectate-Umschaltung und Ergebnisfenster.
 	if (ARTSGameModeBase* GM = Cast<ARTSGameModeBase>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr))
 	{
+		// Surrender shows the window at once, not after the level's LoseDelay (user 03.12.2026).
+		GM->bNextWinLoseImmediate = true;
 		GM->TriggerWinLoseForTeam(SelectableTeamId, false);
+		GM->bNextWinLoseImmediate = false;
 	}
 }
 
@@ -774,14 +777,42 @@ void AControllerBase::LeftClickSelect_Implementation()
 
 }
 
+namespace
+{
+	// At least one ability on the unit's first page can be used (same key gate the ability buttons and
+	// the keyboard use - bDisabled, disable/enable keys, extension unlocks).
+	bool HasEnabledDefaultAbility(const AUnitBase* Unit)
+	{
+		if (!Unit)
+		{
+			return false;
+		}
+		for (const TSubclassOf<UGameplayAbilityBase>& AbilityClass : Unit->DefaultAbilities)
+		{
+			const UGameplayAbilityBase* CDO = AbilityClass ? AbilityClass->GetDefaultObject<UGameplayAbilityBase>() : nullptr;
+			if (CDO && UGameplayAbilityBase::IsAbilityKeyGateOpenForUnit(CDO, Unit))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}
+
 int AControllerBase::GetHighestPriorityWidgetIndex()
 {
+	// Which unit's ability page is shown after a NEW selection. Units whose abilities are all disabled
+	// (e.g. VoltRunner while its Mine is locked) only come second: the page goes to a unit the player can
+	// actually use (e.g. Vector / Multishot). Scrolling there by hand still works - this only runs on a
+	// selection change, never after a manual switch. If no unit has a usable ability, the old rule applies.
 	int32 BestIndex = 0;
 	int32 MaxAbilities = -1;
+	int32 BestEnabledIndex = INDEX_NONE;
+	int32 MaxEnabledAbilities = -1;
 
 	for (int32 i = 0; i < SelectedUnits.Num(); i++)
 	{
-		if (SelectedUnits[i]->IsWorker) continue;
+		if (!SelectedUnits[i] || SelectedUnits[i]->IsWorker) continue;
 		// If this is the special CameraUnitWithTag, return immediately
 		if (SelectedUnits[i] == CameraUnitWithTag)
 		{
@@ -802,9 +833,14 @@ int AControllerBase::GetHighestPriorityWidgetIndex()
 			BestIndex = i;
 			MaxAbilities = TotalAbilities;
 		}
+		if (TotalAbilities >= MaxEnabledAbilities && HasEnabledDefaultAbility(SelectedUnits[i]))
+		{
+			BestEnabledIndex = i;
+			MaxEnabledAbilities = TotalAbilities;
+		}
 	}
 
-	return BestIndex;
+	return BestEnabledIndex != INDEX_NONE ? BestEnabledIndex : BestIndex;
 }
 
 
