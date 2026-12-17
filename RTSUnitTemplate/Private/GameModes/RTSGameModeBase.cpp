@@ -287,6 +287,8 @@ void ARTSGameModeBase::TriggerWinLoseForPlayer(ACameraControllerBase* PC, bool b
 {
 	if (!PC || !Config) return;
 
+	UE_LOG(LogTemp, Warning, TEXT("[WinLose] Team %d %s (%s, %.0f s)"), PC->SelectableTeamId, bWon ? TEXT("WON") : TEXT("LOST"), *Config->GetName(), GetWorld()->GetTimeSeconds());
+
 	// Endlos-Survival: die ueberlebte Zeit gehoert in die Bestenliste, egal ob gewonnen
 	// oder verloren - verloren ist hier der Normalfall, die Karte endet ja nicht von selbst.
 	if (Config->bReportSurvivalScore)
@@ -613,8 +615,13 @@ void ARTSGameModeBase::CheckWinLoseCondition(AUnitBase* DestroyedUnit)
 		UpdateTagProgressForConfig(Config);
 	}
 
-	if (!bInitialSpawnFinished) return;
-	if (GetWorld()->GetTimeSeconds() < (float)GatherControllerTimer + 10.f + DelaySpawnTableTime) return;
+	// Win and lose wait for different things (12.12.2026): a WIN only counts once the first spawn ran (else an empty
+	// map is "all enemies destroyed"), but a LOSS must not wait for it - in Level_6_Survive DelaySpawnTableTime is
+	// 180 s, and a data center destroyed in minute one only lost the game at second 201.
+	const float SinceStart = GetWorld()->GetTimeSeconds();
+	const bool bWinCheckOpen = bInitialSpawnFinished && SinceStart >= (float)GatherControllerTimer + 10.f + DelaySpawnTableTime;
+	const bool bLoseCheckOpen = SinceStart >= (float)GatherControllerTimer + 10.f;
+	if (!bWinCheckOpen && !bLoseCheckOpen) return;
 
 	bool bAnyWon = false;
 	bool bAnyLost = false;
@@ -638,7 +645,7 @@ void ARTSGameModeBase::CheckWinLoseCondition(AUnitBase* DestroyedUnit)
 			bool bWon = false;
 
 			// 1. Check Win Condition
-			bool bAdvancedInLoop = true;
+			bool bAdvancedInLoop = bWinCheckOpen;
 			while (bAdvancedInLoop)
 			{
 				bAdvancedInLoop = false;
@@ -787,7 +794,7 @@ void ARTSGameModeBase::CheckWinLoseCondition(AUnitBase* DestroyedUnit)
 			}
 
 			// 2. Check Lose Condition (if Win Condition didn't trigger)
-			if (!bLocalTriggered && Config->LoseCondition != EWinLoseCondition::None)
+			if (!bLocalTriggered && bLoseCheckOpen && Config->LoseCondition != EWinLoseCondition::None)
 			{
 				if (Config->LoseCondition == EWinLoseCondition::AllBuildingsDestroyed)
 				{
@@ -801,7 +808,8 @@ void ARTSGameModeBase::CheckWinLoseCondition(AUnitBase* DestroyedUnit)
 						}
 					}
 
-					if (!bTeamBuildingsExist)
+					// Only once the team ever had buildings: the loss check now opens before the start base is placed.
+					if (!bTeamBuildingsExist && bBuildingsEverExisted)
 					{
 						bLocalTriggered = true;
 						bWon = false;
