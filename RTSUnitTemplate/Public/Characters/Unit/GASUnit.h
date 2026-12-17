@@ -81,6 +81,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category=RTSUnitTemplate)
 	bool DequeueAbility(int Index);
 
+	/** Appends to the ability queue (and QueSnapshot), or puts it in front (UGameplayAbilityBase::bSkipsAbilityQueueLimit). */
+	void EnqueueAbilityEntry(const FQueuedAbility& Queued, bool bFront);
+
 
 	// Callback when an ability ends so we can pop the next one from the queue
 	UFUNCTION()

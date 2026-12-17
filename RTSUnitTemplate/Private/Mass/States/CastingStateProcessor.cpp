@@ -4,6 +4,7 @@
 #include "MassExecutionContext.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/UnitMassTag.h"
+#include "Core/RTSUnitUtils.h"
 #include "Mass/Signals/MySignals.h"
 #include "Async/Async.h"
 #include "Characters/Unit/UnitBase.h"
@@ -256,7 +257,7 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
     if (!SignalSubsystem) return;
 
     EntityQuery.ForEachEntityChunk(Context,
-        [this](FMassExecutionContext& ChunkContext)
+        [this, &EntityManager](FMassExecutionContext& ChunkContext)
     {
         const int32 NumEntities = ChunkContext.GetNumEntities();
 
@@ -274,6 +275,22 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             FMassAIStateFragment& StateFrag = StateList[i];
             const FMassCombatStatsFragment& StatsFrag = StatsList[i];
             FMassAITargetFragment& TargetFrag = TargetList[i];
+
+            // Aimed at a unit: follow it while charging (the replication carries the location to the clients).
+            if (TargetFrag.AbilityTargetEntity.IsSet())
+            {
+                const FTransformFragment* AimedAt = RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.AbilityTargetEntity)
+                    && !DoesEntityHaveTag(EntityManager, TargetFrag.AbilityTargetEntity, FMassStateDeadTag::StaticStruct())
+                    ? EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetFrag.AbilityTargetEntity) : nullptr;
+                if (AimedAt)
+                {
+                    TargetFrag.AbilityTargetLocation = AimedAt->GetTransform().GetLocation();
+                }
+                else
+                {
+                    TargetFrag.AbilityTargetEntity.Reset();
+                }
+            }
 
             // At cast start, set rotate towards ability flag
             //if (StateFrag.StateTimer < ExecutionInterval)
@@ -342,6 +359,7 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             {
                 // Clear rotate flag at end of cast
                 //TargetFrag.bRotateTowardsAbility = false;
+                TargetFrag.AbilityTargetEntity.Reset();
                 if (SignalSubsystem)
                 {
                     SignalSubsystem->SignalEntityDeferred(ChunkContext, UnitSignals::EndCast, Entity);

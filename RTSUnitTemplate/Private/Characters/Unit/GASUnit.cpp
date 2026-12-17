@@ -591,7 +591,7 @@ bool AGASUnit::ActivateAbilityByInputID(
 
 	if (ActivatedAbilityInstance)
 	{
-		if (Ability->UseAbilityQue && AbilityQueueSize < MaxAbilityQueueSize)
+		if (Ability->UseAbilityQue && (AbilityQueueSize < MaxAbilityQueueSize || Ability->bSkipsAbilityQueueLimit))
 		{
 			// ASC is busy, so let's queue the ability
 			FQueuedAbility Queued;
@@ -599,9 +599,7 @@ bool AGASUnit::ActivateAbilityByInputID(
 			Queued.HitResult    = HitResult;
 			Queued.InstigatorPC = InstigatorPC;
 			Queued.InputID      = InputID;
-			QueSnapshot.Add(Queued);
-			AbilityQueue.Enqueue(Queued);
-			AbilityQueueSize = QueSnapshot.Num();
+			EnqueueAbilityEntry(Queued, Ability->bSkipsAbilityQueueLimit);
 		}
 		// A stale ActivatedAbilityInstance locks the unit out of EVERY ability, which looks exactly like
 		// "casting does not start any more". Name it instead of failing silently.
@@ -665,7 +663,7 @@ bool AGASUnit::ActivateAbilityByInputID(
 		}
 		else if (!bIsActivated)
 		{
-			if (Ability->UseAbilityQue && AbilityQueueSize < MaxAbilityQueueSize)
+			if (Ability->UseAbilityQue && (AbilityQueueSize < MaxAbilityQueueSize || Ability->bSkipsAbilityQueueLimit))
 			{
 				// Optionally queue the ability if activation fails 
 				// (e.g. on cooldown). Depends on your desired flow.
@@ -674,9 +672,7 @@ bool AGASUnit::ActivateAbilityByInputID(
 				Queued.HitResult    = HitResult;
 				Queued.InstigatorPC = InstigatorPC;
 				Queued.InputID      = InputID;
-				QueSnapshot.Add(Queued);
-				AbilityQueue.Enqueue(Queued);
-				AbilityQueueSize = QueSnapshot.Num();
+				EnqueueAbilityEntry(Queued, Ability->bSkipsAbilityQueueLimit);
 
 				if (!ActivatedAbilityInstance)
 				{
@@ -916,6 +912,12 @@ void AGASUnit::FireMouseHitAbility(const FHitResult& InHitResult)
 					if (TargetFragment)
 					{
 						TargetFragment->AbilityTargetLocation = InHitResult.Location;
+						// Aimed at a unit: the cast keeps facing it while it moves (UCastingStateProcessor).
+						TargetFragment->AbilityTargetEntity.Reset();
+						if (const AUnitBase* HitUnit = Cast<AUnitBase>(InHitResult.GetActor()); HitUnit && HitUnit != ThisUnit && HitUnit->MassActorBindingComponent)
+						{
+							TargetFragment->AbilityTargetEntity = HitUnit->MassActorBindingComponent->GetEntityHandle();
+						}
 					}
 				}
 			}
@@ -959,6 +961,31 @@ void AGASUnit::OnRep_CurrentSnapshot()
 		ActivatedAbilityInstance->ClickCount = CurrentSnapshot.ClickCount;
 		ActivatedAbilityInstance->AbilityInputID = CurrentSnapshot.InputID;
 	}
+}
+
+void AGASUnit::EnqueueAbilityEntry(const FQueuedAbility& Queued, bool bFront)
+{
+	if (!bFront)
+	{
+		QueSnapshot.Add(Queued);
+		AbilityQueue.Enqueue(Queued);
+		AbilityQueueSize = QueSnapshot.Num();
+		return;
+	}
+	// TQueue has no push-front: rebuild it with the new entry first.
+	TArray<FQueuedAbility> Rest;
+	FQueuedAbility Item;
+	while (AbilityQueue.Dequeue(Item))
+	{
+		Rest.Add(Item);
+	}
+	AbilityQueue.Enqueue(Queued);
+	for (const FQueuedAbility& Other : Rest)
+	{
+		AbilityQueue.Enqueue(Other);
+	}
+	QueSnapshot.Insert(Queued, 0);
+	AbilityQueueSize = QueSnapshot.Num();
 }
 
 bool AGASUnit::DequeueAbility(int Index)
