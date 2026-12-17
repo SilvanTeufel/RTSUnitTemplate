@@ -1166,6 +1166,51 @@ void ABuildingBase::RefreshEnergyWallBuildAbility()
 	});
 }
 
+void ABuildingBase::RefreshExtensionBuildAbility()
+{
+	if (!HasAuthority()) return;
+	if (EnergyWallClass && MaxEnergyWalls > 0)
+	{
+		RefreshEnergyWallBuildAbility();
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World) return;
+
+	TWeakObjectPtr<ABuildingBase> WeakThis(this);
+	World->GetTimerManager().SetTimerForNextTick([WeakThis]()
+	{
+		ABuildingBase* Host = WeakThis.Get();
+		if (!IsValid(Host) || Host->GetUnitState() == UnitData::Dead) return;
+
+		const ABuildingBase* Ext = Host->Extension;
+		const bool bLiveExtension = IsValid(Ext) && !Ext->IsActorBeingDestroyed() && Ext->GetUnitState() != UnitData::Dead;
+		if (!bLiveExtension && Host->Extension)
+		{
+			Host->Extension = nullptr;
+		}
+		const bool bFree = !bLiveExtension && Host->GetPendingExtensionBuildCount() == 0;
+		const FString Key = NormalizeAbilityKey(TEXT("ExtensionAbility"));
+		for (FConstPlayerControllerIterator It = Host->GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			ACustomControllerBase* PC = Cast<ACustomControllerBase>(It->Get());
+			if (PC && PC->SelectableTeamId == Host->TeamId)
+			{
+				PC->Client_ApplyOwnerAbilityKeyToggle(Host, Key, bFree);
+			}
+		}
+	});
+}
+
+void ABuildingBase::NotifyOriginExtensionGone()
+{
+	if (HasAuthority() && IsValid(Origin) && Origin->Extension == this)
+	{
+		Origin->RefreshExtensionBuildAbility();
+	}
+}
+
 void ABuildingBase::SetEnergyWallsActive(bool bActive)
 {
 	for (AEnergyWall* Wall : EnergyWallArray)
@@ -1213,6 +1258,8 @@ void ABuildingBase::Destroyed()
 	if (HasAuthority())
 	{
 		SetExtractionResourcePlace(nullptr);
+		// An extension removed without a death (or whose death skipped the events) frees its host again.
+		NotifyOriginExtensionGone();
 	}
 
 	Super::Destroyed();

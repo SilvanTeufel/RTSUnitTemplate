@@ -133,9 +133,10 @@ void AConstructionUnit::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	// Ohne Blick auf WorkArea: das ist beim Abraeumen oft schon weg (GC nach DestroyAfterBuild,
 	// oder vom Dead-Signal genullt) - dann blieb die Ability fuer immer gesperrt. Ohne
 	// EnergyWallClass tut der Aufruf ohnehin nichts.
+	// Extensions without energy walls (Bunker turret) go the same way since 14.12.2026: RefreshExtensionBuildAbility.
 	if (ABuildingBase* Wirt = Cast<ABuildingBase>(Worker))
 	{
-		Wirt->RefreshEnergyWallBuildAbility();
+		Wirt->RefreshExtensionBuildAbility();
 	}
 	Super::EndPlay(EndPlayReason);
 }
