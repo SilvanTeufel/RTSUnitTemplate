@@ -19,6 +19,20 @@
 
 class UBoxComponent;
 
+/** How a unit attacks depending on whether its current target flies. Default keeps the classic
+ *  behaviour (UseProjectile alone decides). Room for more special cases later, e.g. different
+ *  projectiles against air and ground. */
+UENUM(BlueprintType)
+enum class EAirGroundAttackMode : uint8
+{
+	/** UseProjectile decides, regardless of the target. */
+	Default UMETA(DisplayName = "Default"),
+	/** Ground targets: projectile (ProjectileBaseClass). Flying targets: melee. */
+	GroundProjectileAirMelee UMETA(DisplayName = "Ground Projectile / Air Melee"),
+	/** Always melee. A flying unit descends to GroundAttackFlyHeight while it engages a ground target. */
+	MeleeDescendOnGround UMETA(DisplayName = "Melee / Descend On Ground Target"),
+};
+
 UCLASS()
 class RTSUNITTEMPLATE_API AUnitBase : public AWorkingUnitBase
 {
@@ -218,6 +232,26 @@ public:
 
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		bool CanDetectInvisible = false;
+
+	/** Attack behaviour against air vs. ground targets (see EAirGroundAttackMode). */
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	EAirGroundAttackMode AirGroundAttackMode = EAirGroundAttackMode::Default;
+
+	/** MeleeDescendOnGround only: fly height used while engaging a ground target (instead of FlyHeight). */
+	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	float GroundAttackFlyHeight = 150.f;
+
+	/** True while UnitToChase is a living, non-flying unit and this unit is in its attack cycle. */
+	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
+	bool IsEngagingGroundTarget() const;
+
+	/** Whether the next attack against the current target uses the projectile (AirGroundAttackMode aware). */
+	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
+	bool UsesProjectileAgainstCurrentTarget() const;
+
+	/** FlyHeight the unit should hold right now (lowered for MeleeDescendOnGround vs. ground targets). */
+	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
+	float GetEffectiveFlyHeight() const;
 
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		bool CanAttack = true;
