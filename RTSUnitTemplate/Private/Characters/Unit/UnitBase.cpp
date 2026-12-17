@@ -53,6 +53,7 @@
 #include "MassEntitySubsystem.h"
 #include "MassEntityManager.h"
 #include "Mass/UnitMassTag.h"
+#include "Core/RTSDeathBlast.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/Signals/MySignals.h"
@@ -605,6 +606,8 @@ void AUnitBase::GetLifetimeReplicatedProps(TArray< FLifetimeProperty > & OutLife
 	DOREPLIFETIME(AUnitBase, CanAnimate);
 	DOREPLIFETIME(AUnitBase, CanOnlyAttackGround);
 	DOREPLIFETIME(AUnitBase, CanOnlyAttackFlying);
+	DOREPLIFETIME(AUnitBase, AirGroundAttackMode);
+	DOREPLIFETIME(AUnitBase, GroundAttackFlyHeight);
 	DOREPLIFETIME(AUnitBase, CanDetectInvisible);
 	DOREPLIFETIME(AUnitBase, CanAttack);
 	DOREPLIFETIME(AUnitBase, bIsInvisible);
@@ -1130,6 +1133,9 @@ void AUnitBase::DeadMultiCast_Implementation()
 
 	SpawnDeathShockwave();
 	SpawnDeathExplosion();
+
+	// Damage and push of the explosion on the units around it (server only, URTSDeathBlastSubsystem).
+	URTSDeathBlastSubsystem::QueueFromDeath(*this);
 }
 
 namespace DeathEffectPlacement
@@ -1157,7 +1163,41 @@ namespace DeathEffectPlacement
 		// Guard against a unit that was moved far away (teleported, pooled under a new identity).
 		return FVector::DistSquared(Now, DeathLocation) < FMath::Square(3000.f) ? Now : DeathLocation;
 	}
+
+	/**
+	 * How far below its centre a dead BUILDING's explosion starts. The centre of a building lies high (the main base
+	 * ~900 uu above the ground) and the explosion sprites grow upwards from their spawn point: started at the centre,
+	 * the fireball sat above the roof and the smoke rose away from it (14.12.2026). Started near the foot (80 % of
+	 * the half height of its box/capsule down), the fire covers the building. Units keep their centre.
+	 */
+	static float BuildingDrop(const AUnitBase& Unit)
+	{
+		if (!Unit.bIsBuilding)
+		{
+			return 0.f;
+		}
+		const FMassEntityManager* EntityManager = nullptr;
+		FMassEntityHandle Entity;
+		if (!Unit.GetMassEntityData(EntityManager, Entity) || !EntityManager || !EntityManager->IsEntityValid(Entity))
+		{
+			return 0.f;
+		}
+		const FMassAgentCharacteristicsFragment* Char = EntityManager->GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(Entity);
+		if (!Char)
+		{
+			return 0.f;
+		}
+		const bool bBox = Char->bUseBoxComponent && Char->BoxExtent.X > 0.f && Char->BoxExtent.Y > 0.f && Char->BoxExtent.Z > 0.f;
+		const float HalfHeight = bBox ? Char->BoxExtent.Z : FMath::Max(0.f, Char->CapsuleHeight);
+		return 0.8f * HalfHeight;
+	}
 }
+
+static TAutoConsoleVariable<float> CVarRTS_DeathVFXVariation(
+	TEXT("rts.DeathVFX.Variation"),
+	1.f,
+	TEXT("Randomises every death explosion so no two look the same: 0 = off, 1 = default (yaw 0-360, size +-15%, spread, speed and smoke tint)."),
+	ECVF_Default);
 
 void AUnitBase::SpawnDeathExplosion()
 {
@@ -1204,16 +1244,19 @@ void AUnitBase::SpawnDeathExplosion()
 		return;
 	}
 	const FLayeredDeathVFX& Chosen = Pool[FMath::RandRange(0, Pool.Num() - 1)];
+	const FVector Drop(0.f, 0.f, DeathEffectPlacement::BuildingDrop(*this));
 	TWeakObjectPtr<UWorld> WeakWorld = World;
 	TWeakObjectPtr<UNiagaraSystem> System = Chosen.System.Get();
-	const FRotator Rotation = GetMassActorRotation();
-	const FVector Scale = ScaleDeadVFX * Chosen.Scale;
+	// Variation: a random turn and size per explosion (the size still follows the unit: ScaleDeadVFX x entry scale).
+	const float Variation = FMath::Clamp(CVarRTS_DeathVFXVariation.GetValueOnGameThread(), 0.f, 2.f);
+	const FRotator Rotation = Variation > 0.f ? FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f) : GetMassActorRotation();
+	const FVector Scale = ScaleDeadVFX * Chosen.Scale * (1.f + FMath::FRandRange(-0.15f, 0.15f) * Variation);
 	const bool bScaleUserParameters = Chosen.bScaleUserParameters;
 	const float MaxDuration = DeathVFXMaxDuration;
 	// The unit may already be gone (despawned, pooled) when the explosion is due - that used to drop the explosion of
 	// exactly those buildings - so the death location is kept as a fallback (DeathEffectPlacement::Current).
 	TWeakObjectPtr<AUnitBase> WeakUnit = this;
-	auto Spawn = [WeakWorld, WeakUnit, System, Location, Rotation, Scale, MaxDuration, bScaleUserParameters]()
+	auto Spawn = [WeakWorld, WeakUnit, System, Location, Rotation, Scale, MaxDuration, bScaleUserParameters, Variation, Drop]()
 	{
 		UWorld* W = WeakWorld.Get();
 		UNiagaraSystem* S = System.Get();
@@ -1221,7 +1264,7 @@ void AUnitBase::SpawnDeathExplosion()
 		{
 			return;
 		}
-		const FVector Where = DeathEffectPlacement::Current(WeakUnit, Location);
+		const FVector Where = DeathEffectPlacement::Current(WeakUnit, Location) - Drop;
 		// Spawned inactive: the size goes in before the first burst.
 		if (UNiagaraComponent* Comp = UNiagaraFunctionLibrary::SpawnSystemAtLocation(W, S, Where, Rotation, Scale, true, false))
 		{
@@ -1239,6 +1282,32 @@ void AUnitBase::SpawnDeathExplosion()
 					{
 						Comp->SetVariableFloat(Knob, Defaults.GetParameterValue<float>(Var) * Factor);
 					}
+				}
+			}
+			// Variation of the explosion's own knobs, where the system has them (the Pyro ones: User.variance = spread,
+			// User.Velocity = speed, User.Color = tint of the smoke). Multiplied onto what is already set.
+			if (Variation > 0.f)
+			{
+				const FNiagaraUserRedirectionParameterStore& Defaults = S->GetExposedParameters();
+				auto Jitter = [&](const TCHAR* Knob, float Range)
+				{
+					const FNiagaraVariable Var(FNiagaraTypeDefinition::GetFloatDef(), FName(*(FString(TEXT("User.")) + Knob)));
+					if (Defaults.FindParameterOffset(Var))
+					{
+						const float Current = Comp->GetOverrideParameters().GetParameterValueOrDefault<float>(Var, Defaults.GetParameterValue<float>(Var));
+						Comp->SetVariableFloat(FName(Knob), Current * (1.f + FMath::FRandRange(-Range, Range) * Variation));
+					}
+				};
+				Jitter(TEXT("variance"), 0.25f);
+				Jitter(TEXT("Velocity"), 0.15f);
+				Jitter(TEXT("velocity"), 0.15f);
+				const FNiagaraVariable ColorVar(FNiagaraTypeDefinition::GetColorDef(), TEXT("User.Color"));
+				if (Defaults.FindParameterOffset(ColorVar))
+				{
+					// Warm to neutral smoke, a little lighter or darker.
+					const float Light = 1.f + FMath::FRandRange(-0.2f, 0.15f) * Variation;
+					const float Warm = FMath::FRandRange(0.f, 0.15f) * Variation;
+					Comp->SetVariableLinearColor(TEXT("Color"), FLinearColor(Light, Light * (1.f - Warm * 0.5f), Light * (1.f - Warm), 1.f));
 				}
 			}
 			ALevelVFXSettingsActor::ApplyToNiagaraComponent(Comp);
@@ -4024,4 +4093,42 @@ void AUnitBase::SetMovementSoundOn(bool bOn)
 	{
 		MovementAudio->FadeOut(MovementSoundFadeSeconds, 0.f);
 	}
+}
+
+bool AUnitBase::IsEngagingGroundTarget() const
+{
+	const AUnitBase* Target = Cast<AUnitBase>(UnitToChase);
+	if (!IsValid(Target) || Target->IsFlying || Target->GetUnitState() == UnitData::Dead)
+	{
+		return false;
+	}
+	const UnitData::EState State = GetUnitState();
+	return State == UnitData::Chase || State == UnitData::Attack || State == UnitData::Pause
+		|| State == UnitData::IsAttacked;
+}
+
+bool AUnitBase::UsesProjectileAgainstCurrentTarget() const
+{
+	switch (AirGroundAttackMode)
+	{
+	case EAirGroundAttackMode::GroundProjectileAirMelee:
+	{
+		// Without a target the unit counts as ranged against ground (its main role).
+		const AUnitBase* Target = Cast<AUnitBase>(UnitToChase);
+		return !(IsValid(Target) && Target->IsFlying);
+	}
+	case EAirGroundAttackMode::MeleeDescendOnGround:
+		return false;
+	default:
+		return UseProjectile;
+	}
+}
+
+float AUnitBase::GetEffectiveFlyHeight() const
+{
+	if (AirGroundAttackMode == EAirGroundAttackMode::MeleeDescendOnGround && IsFlying && IsEngagingGroundTarget())
+	{
+		return GroundAttackFlyHeight;
+	}
+	return FlyHeight;
 }
