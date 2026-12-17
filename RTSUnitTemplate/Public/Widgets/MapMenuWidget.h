@@ -179,6 +179,19 @@ public:
 	UFUNCTION()
 	void OnExitToMenuClicked();
 
+	/**
+	 * 15.12.2026 (user): with only one human player the ESC menu always pauses the game while it is open (and lifts that
+	 * pause again when it closes) - the Pause/Resume button is hidden then. In the replay the button is hidden too (the
+	 * replay has its own play/pause).
+	 */
+	virtual void SetVisibility(ESlateVisibility InVisibility) override;
+
+	/** True if the match has exactly one human player (standalone, or a listen server without human clients). */
+	static bool IsSingleHumanMatch(const UWorld* World);
+
+	/** True while the ReplayModule plays a recording (console variable RTS.Replay.Playing, set by the ReplayModule). */
+	static bool IsReplayPlaying();
+
 	/** Shared by the ESC menu and the end screen: leave the match to Map (host takes everyone, a client leaves alone). */
 	static void LeaveMatchToMap(APlayerController* PC, const FString& MapPackage);
 
@@ -214,6 +227,12 @@ protected:
 	void AktualisierePauseBeschriftung();
 
 	bool bAlreadyClicked = false;
+
+	/** The pause was set by opening the menu (single player) - closing it lifts it again. */
+	bool bPausedByMenu = false;
+
+	/** Hides the Pause/Resume button in single player and in the replay. */
+	void UpdatePauseButtonVisibility();
 
 	/** Shows the language list (true) or the normal buttons again (false). */
 	void ShowLanguagePage(bool bShow);

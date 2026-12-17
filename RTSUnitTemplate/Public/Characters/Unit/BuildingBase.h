@@ -741,6 +741,19 @@ public:
 	 */
 	void RefreshEnergyWallBuildAbility();
 
+	/**
+	 * Server: unlocks or locks the extension build ability (key ExtensionAbility) from the actual state - free when
+	 * the building has no living extension and no extension site under construction. Energy-wall towers use
+	 * RefreshEnergyWallBuildAbility instead. Called when an extension or an extension site dies or goes away: the
+	 * unlock used to happen only in the Blueprint IsDead events, which some deaths never reach (the Mass death signal
+	 * clears the site's WorkArea/BuildArea first, or the unit dies without DeadEffectsAndEvents) - then the host
+	 * could never build its extension (Bunker turret) again. Runs one tick later, like the energy-wall version.
+	 */
+	void RefreshExtensionBuildAbility();
+
+	/** Server: tells the host (Origin) of this extension to re-check its extension build ability. */
+	void NotifyOriginExtensionGone();
+
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void SetEnergyWallsActive(bool bActive);
 

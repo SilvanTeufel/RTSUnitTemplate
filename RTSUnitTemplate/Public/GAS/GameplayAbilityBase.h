@@ -203,6 +203,14 @@ public:
 	bool bRunsBesideAbilitySlot = false;
 
 	/**
+	 * Queued abilities only: also queued when the queue is full (MaxAbilityQueueSize), and at its FRONT, so it runs
+	 * next. For abilities that occupy the slot but must not be blocked by a full production queue - the Xeno building
+	 * extensions (reported 12.12.2026: a full queue blocked building an extension).
+	 */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate, meta = (EditCondition = "UseAbilityQue"))
+	bool bSkipsAbilityQueueLimit = false;
+
+	/**
 	 * Watchdog: > 0 = the ability cancels itself when it is still active this many seconds after activation and its
 	 * unit has not started casting (e.g. it waits for the unit to reach a spot it never reaches). While the unit
 	 * casts, it checks again later. 0 = off.

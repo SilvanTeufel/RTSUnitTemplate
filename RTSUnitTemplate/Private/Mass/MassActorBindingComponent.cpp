@@ -61,6 +61,7 @@
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "System/PlayerTeamSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Core/RTSLineOfSight.h"
 
 FOnMassArchetypeBuilding UMassActorBindingComponent::OnMassArchetypeBuilding;
 
@@ -1183,6 +1184,7 @@ void UMassActorBindingComponent::InitializeMassEntityStatsFromOwner(FMassEntityM
         	CombatStatsFrag->bPlayRateRunTimeCalculation = UnitOwner->PlayRateRunTimeCalculation;
         	CombatStatsFrag->SpawnProjectileAtPercentage = UnitOwner->SpawnProjectileAtPercentage;
             CombatStatsFrag->bUseProjectile = UnitOwner->UseProjectile; // Assuming UsesProjectile() on Attributes
+            CombatStatsFrag->bRequiresLineOfSight = URTSLineOfSightSubsystem::UnitRequiresLineOfSight(*UnitOwner, this);
         	CombatStatsFrag->bCanMoveWhileAttacking = CanMoveWhileAttacking;
         	CombatStatsFrag->bRotatesToMovementIfMoveWhileAttacking = RotatesToMovementIfMoveWhileAttacking;
         	CombatStatsFrag->IsAttackedDuration = IsAttackedDuration;
@@ -1254,6 +1256,7 @@ void UMassActorBindingComponent::InitializeMassEntityStatsFromOwner(FMassEntityM
         	CharFrag->CapsuleHeight = UnitOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
         	CharFrag->CapsuleRadius = UnitOwner->GetCapsuleComponent()->GetScaledCapsuleRadius()+AdditionalCapsuleRadius;
         	CharFrag->bResistPush = bResistPush;
+        	CharFrag->PushWeight = PushWeight;
 
 			// Sichtbare Oberkante einmalig erfassen - siehe FMassAgentCharacteristicsFragment::VisualTopOffset.
 			// ComputeVisualBounds filtert Widgets und leere ISMs bereits heraus und laeuft hier nach

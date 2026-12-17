@@ -22,6 +22,7 @@
 #include "Core/RTSUnitUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "Core/RTSLineOfSight.h"
 using namespace RTSUnitUtils;
 
 // When a unit is FOLLOWING (FollowUnit set) the client must steer toward the replicated formation position
@@ -207,7 +208,9 @@ void UUnitActorToFragmentSyncProcessor::SyncCombatStats(const AUnitBase& Unit, F
 		Stats.ContinuousAttackDuration = AbilityUnit->ContinuousAttackDuration;
 	}
 
-	Stats.bUseProjectile = Unit.UseProjectile;
+	// AirGroundAttackMode: melee or projectile depending on the current target (Default = UseProjectile).
+	Stats.bUseProjectile = Unit.UsesProjectileAgainstCurrentTarget();
+	Stats.bRequiresLineOfSight = URTSLineOfSightSubsystem::UnitRequiresLineOfSight(Unit, Unit.MassActorBindingComponent);
 	Stats.CastTime = Unit.CastTime;
 	Stats.IsInitialized = Unit.IsInitialized;
 	Stats.bIsInitializedOnClient = true;
@@ -230,9 +233,12 @@ void UUnitActorToFragmentSyncProcessor::SyncCharacteristics(const AUnitBase& Uni
 	Characteristics.bIsInvulnerable = Unit.bIsInvulnerable;
 
 	bool bFlyParamChanged = false;
-	if (Characteristics.FlyHeight != Unit.FlyHeight)
+	// GetEffectiveFlyHeight == FlyHeight unless AirGroundAttackMode lowers the unit onto a ground target;
+	// HandleGroundAndHeight interpolates Z towards it, so the descent is smooth.
+	const float EffectiveFlyHeight = Unit.GetEffectiveFlyHeight();
+	if (Characteristics.FlyHeight != EffectiveFlyHeight)
 	{
-		Characteristics.FlyHeight = Unit.FlyHeight;
+		Characteristics.FlyHeight = EffectiveFlyHeight;
 		bFlyParamChanged = true;
 	}
 

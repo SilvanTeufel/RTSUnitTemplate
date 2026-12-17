@@ -301,6 +301,11 @@ private:
 	void ChargeSupply(AUnitBase* Unit) const;
 	bool FindTeamAnchor(int32 TeamId, FVector& OutCentre, float& OutRadius, FVector& OutForward) const;
 	AWaypoint* GetEnemyWaypoint(int32 TeamId);
+	/**
+	 * Where reinforcement cards send their army (12.12.2026): the rally point the player set for production - the main
+	 * base's, else the one of the production building closest to it. Without any, a waypoint at Fallback (kept per team).
+	 */
+	AWaypoint* GetReinforcementWaypoint(int32 TeamId, const FVector& Centre, const FVector& Fallback);
 
 	AUnitBase* FindMainBase(int32 TeamId, const FVector& Near) const;
 	AUnitBase* SpawnAt(const FStartLoadoutCard& Card, const FVector& Ground, int32 TeamId, const FSpawnOptions& Options = FSpawnOptions()) const;
@@ -367,4 +372,7 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<int32, TObjectPtr<AWaypoint>> EnemyWaypoints;
+
+	UPROPERTY(Transient)
+	TMap<int32, TObjectPtr<AWaypoint>> ReinforcementWaypoints;
 };

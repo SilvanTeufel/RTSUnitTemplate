@@ -569,6 +569,8 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			float Radius = 0.f;
 			bool bCanAvoid = true;
 			bool bIsMoving = false;
+			/** Own share of making way against this neighbour (RTSPushWeight::Shares, capped): 0 = a tank ignores soldiers. */
+			float WeightScale = 1.f;
 		};
 		TArray<FCollider, TInlineAllocator<16>> Colliders;
 
@@ -1038,6 +1040,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 
 			// Fill collider list from close agents
 			Colliders.Reset();
+			const float SelfPushWeight = FlugCharList.Num() > 0 ? FlugCharList[EntityIt].GetPushWeight() : 1.f;
 			for (int32 Index = 0; Index < ClosestObstacles.Num(); Index++)
 			{
 				constexpr int32 MaxColliders = 6;
@@ -1053,6 +1056,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				// FMassEntityView ueber eine FREMDE Entitaet, und genau die hat diesen Prozessor
 				// auf dem Spielthread festgehalten.
 				const FUnitObstacleAgentSnapshot& Other = *Obstacle.Agent;
+				const int32 FirstNewCollider = Colliders.Num();
 				const FVector OtherVelocity = Other.Velocity;
 				const bool bCanAvoid = Other.bCanAvoid;
 				const bool bOtherIsMoving = Other.bIsMoving;
@@ -1100,6 +1104,14 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 					Collider.Radius = Other.AgentRadius;
 					Collider.bCanAvoid = bCanAvoid;
 					Collider.bIsMoving = bOtherIsMoving;
+				}
+
+				// Weight (12.12.2026): a heavy unit does not steer around light ones, they make way for it.
+				float OwnShare = 1.f, OtherShare = 1.f;
+				RTSPushWeight::Shares(SelfPushWeight, Other.PushWeight, OwnShare, OtherShare);
+				for (int32 NewIndex = FirstNewCollider; NewIndex < Colliders.Num(); ++NewIndex)
+				{
+					Colliders[NewIndex].WeightScale = FMath::Min(OwnShare, 1.5f);
 				}
 			}
 
@@ -1170,7 +1182,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				const FVector::FReal PenSep = (SeparationAgentRadius + Collider.Radius + MovingAvoidanceParams.ObstacleSeparationDistance) - ConDist;
 				const FVector::FReal SeparationMag = FMath::Square(FMath::Clamp(PenSep / MovingAvoidanceParams.ObstacleSeparationDistance, 0., 1.));
 				const FVector SepForce = SeparationNormal * MovingAvoidanceParams.ObstacleSeparationStiffness;
-				const FVector SeparationForce = SepForce * SeparationMag * StandingScaling;
+				const FVector SeparationForce = SepForce * SeparationMag * StandingScaling * Collider.WeightScale;
 
 				SteeringForce += SeparationForce;
 				TotalAgentSeparationForce += SeparationForce;
@@ -1195,7 +1207,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				const FVector::FReal AvoidPenetration = (PredictiveAvoidanceAgentRadius + Collider.Radius + MovingAvoidanceParams.PredictiveAvoidanceDistance) - AvoidDist; // Based on future agents distance
 				const FVector::FReal AvoidMag = FMath::Square(FMath::Clamp(AvoidPenetration / MovingAvoidanceParams.PredictiveAvoidanceDistance, 0., 1.));
 				const FVector::FReal AvoidMagDist = (1. - (CPA * InvPredictiveAvoidanceTime)); // No clamp, CPA is between 0 and PredictiveAvoidanceTime
-				const FVector AvoidForce = AvoidNormal * AvoidMag * AvoidMagDist * MovingAvoidanceParams.ObstaclePredictiveAvoidanceStiffness * StandingScaling;
+				const FVector AvoidForce = AvoidNormal * AvoidMag * AvoidMagDist * MovingAvoidanceParams.ObstaclePredictiveAvoidanceStiffness * StandingScaling * Collider.WeightScale;
 
 				SteeringForce += AvoidForce;
 

@@ -25,6 +25,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Mass/States/CombatPlaceholder.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "Core/RTSLineOfSight.h"
 
 UPauseStateProcessor::UPauseStateProcessor(): EntityQuery()
 {
@@ -296,9 +297,10 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
         // Richtung: bei Reichweite 900 sind 15 % ganze 135 Einheiten, und die Einheiten parkten
         // sichtbar auf Abstand. 25 Einheiten sind kleiner als jede Angriffsreichweite im Spiel
         // und faellt optisch nicht auf.
-        // Auch in 2D-Reichweite weiter verfolgen, wenn Gelaende dazwischen steht (RTSUnitUtils::IsTargetBehindTerrain).
+        // Auch in 2D-Reichweite weiter verfolgen, wenn Gelaende dazwischen steht (RTSUnitUtils::IsTargetBehindTerrain) oder -
+        // bei direkt schiessenden Fernkaempfern - Landschaft/Gebaeude die Sicht nehmen (URTSLineOfSightSubsystem). Einmal je Angriffszyklus.
         if (Dist > AttackRange + PauseRechaseEpsilon
-            || RTSUnitUtils::IsTargetBehindTerrain(World, CharFrag, Transform.GetLocation(), MutableTargetFrag.LastKnownLocation, TargetCharFrag))
+            || URTSLineOfSightSubsystem::IsTargetHidden(World, Entity, CharFrag, Stats, Transform.GetLocation(), MutableTargetFrag.LastKnownLocation, TargetCharFrag))
         {
             GoAfterTarget();
         }
@@ -425,7 +427,7 @@ void UPauseStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMas
     const float AttackRange = Stats.AttackRange + CombinedRadii;
 
     const bool bBehindTerrain = bIsTargetActive
-        && RTSUnitUtils::IsTargetBehindTerrain(EntityManager.GetWorld(), CharFrag, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag);
+        && URTSLineOfSightSubsystem::IsTargetHidden(EntityManager.GetWorld(), Entity, CharFrag, Stats, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag);
 
     if (bIsTargetActive)
     {

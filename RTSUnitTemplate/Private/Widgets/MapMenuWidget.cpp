@@ -16,6 +16,91 @@
 #include "Components/VerticalBox.h"
 #include "System/RTSLanguageSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
+#include "HAL/IConsoleManager.h"
+
+// Set by the ReplayModule while a recording plays (it does not know this module's headers).
+static TAutoConsoleVariable<int32> CVarReplayPlaying(
+	TEXT("RTS.Replay.Playing"),
+	0,
+	TEXT("1 while the ReplayModule plays a recording (set by the module). The ESC menu then neither pauses nor shows Pause."),
+	ECVF_Default);
+
+bool UMapMenuWidget::IsReplayPlaying()
+{
+	return CVarReplayPlaying.GetValueOnGameThread() != 0;
+}
+
+bool UMapMenuWidget::IsSingleHumanMatch(const UWorld* World)
+{
+	if (!World)
+	{
+		return false;
+	}
+	if (World->GetNetMode() == NM_Standalone)
+	{
+		return true;
+	}
+	if (World->GetNetMode() != NM_ListenServer)
+	{
+		return false;	// a client never pauses the host's match
+	}
+	const AGameStateBase* GameState = World->GetGameState();
+	if (!GameState)
+	{
+		return false;
+	}
+	int32 Humans = 0;
+	for (const APlayerState* PS : GameState->PlayerArray)
+	{
+		if (PS && !PS->IsABot() && !PS->IsInactive() && !PS->IsOnlyASpectator())
+		{
+			++Humans;
+		}
+	}
+	return Humans <= 1;
+}
+
+void UMapMenuWidget::UpdatePauseButtonVisibility()
+{
+	if (!PauseButton)
+	{
+		return;
+	}
+	const bool bHide = IsReplayPlaying() || IsSingleHumanMatch(GetWorld());
+	PauseButton->SetVisibility(bHide ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+}
+
+void UMapMenuWidget::SetVisibility(ESlateVisibility InVisibility)
+{
+	const bool bWasShown = IsVisible();
+	Super::SetVisibility(InVisibility);
+	const bool bShown = IsVisible();
+	if (bShown == bWasShown)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	if (bShown)
+	{
+		UpdatePauseButtonVisibility();
+		// Single player: the menu is a pause. A pause that is already on (start selection, talent point) stays theirs.
+		if (World && !IsReplayPlaying() && IsSingleHumanMatch(World) && !UGameplayStatics::IsGamePaused(World))
+		{
+			bPausedByMenu = UGameplayStatics::SetGamePaused(World, true);
+		}
+	}
+	else if (bPausedByMenu)
+	{
+		bPausedByMenu = false;
+		if (World && UGameplayStatics::IsGamePaused(World))
+		{
+			UGameplayStatics::SetGamePaused(World, false);
+		}
+	}
+	AktualisierePauseBeschriftung();
+}
 
 void URTSLanguageChoice::HandleClicked()
 {
@@ -386,6 +471,7 @@ void UMapMenuWidget::NativeConstruct()
 		PauseButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnPauseClicked);
 		AktualisierePauseBeschriftung();
 	}
+	UpdatePauseButtonVisibility();
 
 	if (SurrenderButton)
 	{

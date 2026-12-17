@@ -1165,8 +1165,14 @@ void UStartLoadoutComponent::ApplyReinforcements(int32 TeamId, const FStartLoado
 	const FVector Side(-Forward.Y, Forward.X, 0.f);
 	TArray<AUnitBase*> NewUnits;
 	PlaceUnits(Set.Workers, Centre + Side * (Radius + 350.f) - Forward * 300.f, Forward, TeamId, NewUnits);
-	PlaceUnits(Set.Army, Centre + Forward * (Radius + 500.f), Forward, TeamId, NewUnits);
-	PlaceExtraArmy(Set, Centre + Forward * (Radius + 500.f), Forward, TeamId, NewUnits);
+	// The army goes to the player's production rally point and waits there (PatrolIdle). Before 12.12.2026 it kept the
+	// class's own state and SpawnSingleUnit's untagged level waypoint - the units flew off across the map.
+	const FVector ArmyAnchor = Centre + Forward * (Radius + 500.f);
+	FSpawnOptions ArmyOptions;
+	ArmyOptions.Waypoint = GetReinforcementWaypoint(TeamId, Centre, ArmyAnchor);
+	ArmyOptions.State = ArmyOptions.Waypoint ? UnitData::PatrolIdle : UnitData::None;
+	PlaceUnits(Set.Army, ArmyAnchor, Forward, TeamId, NewUnits, ArmyOptions);
+	PlaceExtraArmy(Set, ArmyAnchor, Forward, TeamId, NewUnits, ArmyOptions);
 	if (Set.bResetCooldowns)
 	{
 		ResetTeamCooldowns(TeamId);
@@ -1191,6 +1197,49 @@ void UStartLoadoutComponent::ApplyReinforcements(int32 TeamId, const FStartLoado
 	}
 	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] team %d gets %s (%d new unit(s))%s."), TeamId, *Set.Title.ToString(), NewUnits.Num(),
 		Set.bResetCooldowns ? TEXT(", cooldowns reset") : TEXT(""));
+}
+
+AWaypoint* UStartLoadoutComponent::GetReinforcementWaypoint(int32 TeamId, const FVector& Centre, const FVector& Fallback)
+{
+	// The player's rally point: the main base's, else the production building's closest to the base.
+	AWaypoint* Best = nullptr;
+	float BestDistSq = TNumericLimits<float>::Max();
+	for (TActorIterator<ABuildingBase> It(GetWorld()); It; ++It)
+	{
+		ABuildingBase* Building = *It;
+		if (!IsValid(Building) || Building->TeamId != TeamId || !Building->HasWaypoint || !IsValid(Building->NextWaypoint)
+			|| Building->GetUnitState() == UnitData::Dead)
+		{
+			continue;
+		}
+		const float DistSq = Building->IsBase ? -1.f : FVector::DistSquared2D(Building->GetActorLocation(), Centre);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			Best = Building->NextWaypoint;
+		}
+	}
+	if (Best)
+	{
+		return Best;
+	}
+
+	// No rally point set: a small waypoint where the army appears, so it waits at the base.
+	if (const TObjectPtr<AWaypoint>* Found = ReinforcementWaypoints.Find(TeamId); Found && IsValid(*Found))
+	{
+		return *Found;
+	}
+	FVector Ground = Fallback;
+	ProjectToNav(Fallback, Ground);
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AWaypoint* Waypoint = GetWorld()->SpawnActor<AWaypoint>(AWaypoint::StaticClass(), FTransform(Ground + FVector(0, 0, 50.f)), Params);
+	if (Waypoint)
+	{
+		Waypoint->PatrolCloseOffset = FVector2D(400.f, 400.f);
+		ReinforcementWaypoints.Add(TeamId, Waypoint);
+	}
+	return Waypoint;
 }
 
 AWaypoint* UStartLoadoutComponent::GetEnemyWaypoint(int32 TeamId)
