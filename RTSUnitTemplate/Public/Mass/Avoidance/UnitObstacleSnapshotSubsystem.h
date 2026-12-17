@@ -52,6 +52,9 @@ struct FUnitObstacleAgentSnapshot
 	float ColliderRadius = 0.f;
 	float PillHalfLength = 0.f;
 
+	/** FMassAgentCharacteristicsFragment::GetPushWeight (1 without the fragment). */
+	float PushWeight = 1.f;
+
 	/** Gueltigkeitsmarke: ersetzt EntityManager.IsEntityValid, ohne den EntityManager anzufassen. */
 	int32 SerialNumber = 0;
 

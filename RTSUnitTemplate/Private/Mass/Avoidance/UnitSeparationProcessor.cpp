@@ -51,6 +51,9 @@ namespace
 		bool bIsFollowing = false;
 		/** FMassAgentCharacteristicsFragment::bResistPush: pushes the others, is never pushed itself. */
 		bool bResistPush = false;
+
+		/** FMassAgentCharacteristicsFragment::GetPushWeight - who makes way for whom (RTSPushWeight::Shares). */
+		float Weight = 1.f;
 	};
 
 	static FVector Horizontal(const FVector& V)
@@ -431,6 +434,7 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 			Info.Target = Targets[i].TargetEntity;
 			Info.bIsFlying = Characs[i].bIsFlying;
 			Info.bResistPush = Characs[i].bResistPush;
+			Info.Weight = Characs[i].GetPushWeight();
 			
 			Info.bUseWorkerStrength = DoesEntityHaveTag(EntityManager, Info.Entity, FMassStateResourceExtractionTag::StaticStruct());
 
@@ -572,21 +576,38 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 
 				// GEÄNDERT: Wende die Kraft NUR an, wenn die Einheit nicht an der Wand lehnt!
 				// So stoßen die Einheiten an der Wand die Crowd zurück, lassen sich aber nicht durch die Wand quetschen.
-				// A heavy unit (bResistPush) stands its ground; the other one makes way alone.
-				// bResistPush only counts against LIGHTER units: two heavy units (two SalvoDroids) both make way,
+				// Weight (12.12.2026, tanks were shoved aside by soldiers): a clearly heavier unit stands its ground and
+				// the lighter one makes way alone; similar weights share by their ratio; two equal units behave as
+				// before. bResistPush is "infinitely heavy" - two heavy units (two SalvoDroids) still both make way,
 				// otherwise neither moved and they stayed inside each other for good (reported 02.12.2026).
-				const bool bAYields = !A.bResistPush || B.bResistPush;
-				const bool bBYields = !B.bResistPush || A.bResistPush;
-				if (!A.bIsBracingAgainstWall && bAYields)
+				float ShareA = 1.f, ShareB = 1.f;
+				RTSPushWeight::Shares(A.Weight, B.Weight, ShareA, ShareB);
+				// The light unit against a clearly heavier one that stands its ground: its push is lateral to its own
+				// heading, which is ~0 when it walks straight at the tank - it walked right through the tank (reported
+				// 14.12.2026; before the weights the tank was shoved aside instead). It slides around the heavy unit:
+				// at least half the lateral push (side from the current offset) plus a part out of the footprint.
+				constexpr float MinLateralWhenMakingWay = 0.5f;
+				constexpr float RadialWhenMakingWay = 0.5f;
+				if (ShareB <= 0.f && ShareA > 0.f)
 				{
-					AccumPush.FindOrAdd(A.Entity) += PushA;
-					AccumNudge.FindOrAdd(A.Entity) += -DirAB * (Overlap * (bBYields ? 0.5f : 1.f));
+					const float Lateral = FMath::Sign(LateralAmountA) * FMath::Max(FMath::Abs(LateralAmountA), MinLateralWhenMakingWay);
+					PushA = RightA * (-Lateral * Overlap * StrengthA) - DirAB * (Overlap * StrengthA * RadialWhenMakingWay);
+				}
+				else if (ShareA <= 0.f && ShareB > 0.f)
+				{
+					const float Lateral = FMath::Sign(LateralAmountB) * FMath::Max(FMath::Abs(LateralAmountB), MinLateralWhenMakingWay);
+					PushB = RightB * (Lateral * Overlap * StrengthB) + DirAB * (Overlap * StrengthB * RadialWhenMakingWay);
+				}
+				if (!A.bIsBracingAgainstWall && ShareA > 0.f)
+				{
+					AccumPush.FindOrAdd(A.Entity) += PushA * ShareA;
+					AccumNudge.FindOrAdd(A.Entity) += -DirAB * (Overlap * 0.5f * ShareA);
 				}
 
-				if (!B.bIsBracingAgainstWall && bBYields)
+				if (!B.bIsBracingAgainstWall && ShareB > 0.f)
 				{
-					AccumPush.FindOrAdd(B.Entity) += PushB;
-					AccumNudge.FindOrAdd(B.Entity) += DirAB * (Overlap * (bAYields ? 0.5f : 1.f));
+					AccumPush.FindOrAdd(B.Entity) += PushB * ShareB;
+					AccumNudge.FindOrAdd(B.Entity) += DirAB * (Overlap * 0.5f * ShareB);
 				}
 
 				if (Debug)

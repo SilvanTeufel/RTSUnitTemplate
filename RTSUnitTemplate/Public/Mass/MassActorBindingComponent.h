@@ -505,6 +505,13 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	float MinRange = 0.f;
+
+	/**
+	 * Ranged units with a straight projectile only shoot when landscape and buildings leave a free line to the target
+	 * (units and energy walls never block). Arc projectiles never need it. See URTSLineOfSightSubsystem.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
+	bool bRequiresLineOfSight = true;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	float MaxAcceleration = 4000.0f;
@@ -531,6 +538,14 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	bool bResistPush = false;
+
+	/**
+	 * Weight for separation and avoidance: a clearly heavier unit (2x or more) pushes lighter ones away and is not moved
+	 * by them. 0 = from the footprint (a tank is much heavier than a soldier without setting anything). See
+	 * FMassAgentCharacteristicsFragment::GetPushWeight.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass", meta = (ClampMin = "0.0"))
+	float PushWeight = 0.f;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	bool GroundAlignment = true;

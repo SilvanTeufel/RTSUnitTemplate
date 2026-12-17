@@ -917,6 +917,14 @@ struct FMassAITargetFragment : public FMassFragment
 	UPROPERTY(VisibleAnywhere, Category = "AI|Ability", Transient)
 	FVector AbilityTargetLocation = FVector::ZeroVector;
 
+	/**
+	 * The unit an ability was aimed at (the mouse hit's actor), unset for ground targets. While the caster casts,
+	 * the server moves AbilityTargetLocation along with it (UCastingStateProcessor), so a charging unit keeps turning
+	 * towards a moving target (12.12.2026: ZeroFrame railgun); clients get the location through the replication.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "AI|Ability", Transient)
+	FMassEntityHandle AbilityTargetEntity;
+
 
 	UPROPERTY(VisibleAnywhere, Category = "AI", Transient)
 	FMassEntityHandle FriendlyTargetEntity;
@@ -1059,6 +1067,10 @@ struct FMassCombatStatsFragment : public FMassFragment
    UPROPERTY(EditAnywhere, Category = "Stats")
     bool bUseProjectile = false;
 
+	/** Direct-fire ranged unit: only shoots with a free line to the target (URTSLineOfSightSubsystem). */
+	UPROPERTY(EditAnywhere, Category = "Stats")
+	bool bRequiresLineOfSight = false;
+
 	UPROPERTY(EditAnywhere, Category = "Stats")
 	bool bCanMoveWhileAttacking = false;
 	
@@ -1185,6 +1197,30 @@ struct FMassAgentCharacteristicsFragment : public FMassFragment
 
     /** UMassActorBindingComponent::bResistPush: separation pushes others away from this unit, never this unit. */
     bool bResistPush = false;
+
+    /** UMassActorBindingComponent::PushWeight: > 0 = fixed weight, 0 = from the footprint (see GetPushWeight). */
+    float PushWeight = 0.f;
+
+    /**
+     * How heavy this unit is for separation and avoidance (12.12.2026: tanks were shoved aside by soldiers).
+     * Only the ratio between two units matters. Automatic: the footprint area relative to a 40 uu soldier, so a tank
+     * with 150 uu radius weighs ~14. bResistPush = practically infinite.
+     */
+    float GetPushWeight() const
+    {
+        if (bResistPush)
+        {
+            return 1.e6f;
+        }
+        if (PushWeight > 0.f)
+        {
+            return PushWeight;
+        }
+        const float Area = (bUseBoxComponent && BoxExtent.X > 0.f && BoxExtent.Y > 0.f)
+            ? 4.f * BoxExtent.X * BoxExtent.Y
+            : PI * FMath::Square(CapsuleRadius);
+        return FMath::Max(Area / (PI * 40.f * 40.f), 0.1f);
+    }
 
 	UPROPERTY(VisibleAnywhere, Category = "AI", Transient)
 	bool CanManipulateNavMesh = true;
@@ -2728,5 +2764,37 @@ inline void VerifyChunkTags(const FMassEntityManager& EntityManager, const FMass
 			TEXT("[ChunkTagVerify] %d Chunks / %d Entitaeten geprueft, %d ABWEICHUNGEN, %d verschiedene Tag-Kombinationen"),
 			CheckedChunks, CheckedEntities, Deviations, SeenCombinations.Num());
 		CheckedChunks = 0; CheckedEntities = 0;
+	}
+}
+
+/**
+ * How two units share making way for each other (separation push, attack nudge, avoidance), relative to two equal
+ * units (= 1 each, the behaviour before 12.12.2026). Clearly heavier (HeavyRatio times or more): the heavy unit does
+ * not move at all and the light one makes way alone (2). In between: by the weight ratio. User decision: a tank
+ * pushes soldiers away completely.
+ */
+namespace RTSPushWeight
+{
+	constexpr float HeavyRatio = 2.f;
+
+	inline void Shares(const float WeightA, const float WeightB, float& OutShareA, float& OutShareB)
+	{
+		const float A = FMath::Max(WeightA, KINDA_SMALL_NUMBER);
+		const float B = FMath::Max(WeightB, KINDA_SMALL_NUMBER);
+		if (A >= B * HeavyRatio)
+		{
+			OutShareA = 0.f;
+			OutShareB = 2.f;
+		}
+		else if (B >= A * HeavyRatio)
+		{
+			OutShareA = 2.f;
+			OutShareB = 0.f;
+		}
+		else
+		{
+			OutShareA = 2.f * B / (A + B);
+			OutShareB = 2.f * A / (A + B);
+		}
 	}
 }

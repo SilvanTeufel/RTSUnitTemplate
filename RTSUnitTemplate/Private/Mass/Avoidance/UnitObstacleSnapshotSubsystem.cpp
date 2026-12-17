@@ -9,6 +9,7 @@
 #include "MassMovementFragments.h"
 #include "MassNavigationFragments.h"
 #include "Avoidance/MassAvoidanceFragments.h"
+#include "Mass/UnitMassTag.h"
 
 void UUnitObstacleSnapshotSubsystem::Rebuild(const FNavigationObstacleHashGrid2D& Grid)
 {
@@ -84,6 +85,7 @@ void UUnitObstacleSnapshotProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 	EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 	EntityQuery.AddRequirement<FMassAvoidanceColliderFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
+	EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 
 	EntityQuery.RegisterWithProcessor(*this);
 }
@@ -114,6 +116,7 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 		const TConstArrayView<FMassVelocityFragment> VelocityList = ChunkContext.GetFragmentView<FMassVelocityFragment>();
 		const TConstArrayView<FMassMoveTargetFragment> MoveTargetList = ChunkContext.GetFragmentView<FMassMoveTargetFragment>();
 		const TConstArrayView<FMassAvoidanceColliderFragment> ColliderList = ChunkContext.GetFragmentView<FMassAvoidanceColliderFragment>();
+		const TConstArrayView<FMassAgentCharacteristicsFragment> CharList = ChunkContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
 
 		// Optionale Fragmente liefern eine LEERE Sicht, wenn der Archetyp sie nicht hat.
 		const bool bHasVelocity = VelocityList.Num() > 0;
@@ -129,6 +132,7 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 			Data.Forward = Xf.GetRotation().GetForwardVector();
 			Data.AgentRadius = RadiusList[i].Radius;
 			Data.Velocity = bHasVelocity ? VelocityList[i].Value : FVector::ZeroVector;
+			Data.PushWeight = CharList.Num() > 0 ? CharList[i].GetPushWeight() : 1.f;
 
 			// Genau die Bedeutung aus dem alten Code: bCanAvoid == "hat ueberhaupt ein
 			// Bewegungsziel", und ohne Bewegungsziel gilt der Nachbar als beweglich.
