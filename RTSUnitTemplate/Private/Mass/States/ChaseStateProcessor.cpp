@@ -26,6 +26,7 @@
 #include "Async/Async.h"
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "Core/RTSLineOfSight.h"
 
 
 UChaseStateProcessor::UChaseStateProcessor(): EntityQuery()
@@ -236,7 +237,7 @@ void UChaseStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMas
 
                 // In 2D-Reichweite, aber Gelaende dazwischen (Ziel oben auf der Klippe): weiter verfolgen.
                 if (DistSq <= AttackRangeSq
-                    && !RTSUnitUtils::IsTargetBehindTerrain(World, CharFrag, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag))
+                    && !URTSLineOfSightSubsystem::IsTargetHidden(World, Entity, CharFrag, Stats, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag))
                 {
                     if (!StateFrag.SwitchingStateClient)
                     {
@@ -546,9 +547,10 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
 
             // --- In Attack Range ---
             // In 2D-Reichweite, aber Gelaende dazwischen (Ziel oben auf der Klippe): weiter verfolgen, der Pfad fuehrt
-            // ueber den Hang hinauf - siehe RTSUnitUtils::IsTargetBehindTerrain.
+            // ueber den Hang hinauf - siehe RTSUnitUtils::IsTargetBehindTerrain. Direkt schiessende Fernkaempfer brauchen
+            // zusaetzlich freie Sicht (Landschaft, Gebaeude) - URTSLineOfSightSubsystem.
             if (DistSq <= AttackRangeSq && !StateFrag.SwitchingState
-                && !RTSUnitUtils::IsTargetBehindTerrain(World, CharFrag, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag))
+                && !URTSLineOfSightSubsystem::IsTargetHidden(World, Entity, CharFrag, Stats, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag))
             {
                 if (bHasMoveTarget)
                 {
