@@ -28,6 +28,11 @@ static TAutoConsoleVariable<int32> CVarRTS_SeparationDiag(
 	TEXT("1 = log one [SepDiag] line per separation pass: units, pushed, nudges wanted / applied / blocked by the navmesh."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<int32> CVarRTS_AlliesMakeWay(
+	TEXT("RTS.Sep.MakeWay"), 1,
+	TEXT("1 = idle units step aside for allied units that run or chase through them (UUnitSeparationProcessor::bAlliesMakeWay must be on too). 0 = off."),
+	ECVF_Default);
+
 namespace
 {
 	struct FClumpUnitInfo
@@ -54,7 +59,44 @@ namespace
 
 		/** FMassAgentCharacteristicsFragment::GetPushWeight - who makes way for whom (RTSPushWeight::Shares). */
 		float Weight = 1.f;
+		/** FMassAgentCharacteristicsFragment::GetFootprintWeight - Weight ignoring bResistPush (making way when idle). */
+		float FootprintWeight = 1.f;
+
+		/** In EntityQuery (gets pushed). False = obstacle only (idle, frozen, just spawned - bStandingUnitsAreObstacles). */
+		bool bActive = true;
+		/** Attack / Pause state without bCanMoveWhileAttacking: stands while it fights and holds its ground. */
+		bool bStanding = false;
+		/** Fights in melee right now (FMassCombatStatsFragment::bUseProjectile is false). */
+		bool bMelee = false;
+		/** On a worker job (gather, deliver, build, repair): keeps the old soft behaviour - no obstacles, no hard
+		 *  depenetration - so the economy paths through a crowded base stay open. */
+		bool bWorkerJob = false;
+		/** Run state with a move goal (MoveTarget.Center): may "arrive" at a unit that already stands on its goal. */
+		bool bRunning = false;
+		FVector Goal = FVector::ZeroVector;
+		/** Run / Chase state (not on a worker job): allied idle units in its path step aside (bAlliesMakeWay). */
+		bool bMover = false;
+		/** Obstacle in the plain Idle state (not frozen / stopped): may step aside for an allied mover. */
+		bool bIdle = false;
 	};
+
+	static bool IsWorkerJobChunk(const FMassExecutionContext& C)
+	{
+		return C.DoesArchetypeHaveTag<FMassStateResourceExtractionTag>() || C.DoesArchetypeHaveTag<FMassStateGoToResourceExtractionTag>()
+			|| C.DoesArchetypeHaveTag<FMassStateGoToBaseTag>() || C.DoesArchetypeHaveTag<FMassStateGoToBuildTag>()
+			|| C.DoesArchetypeHaveTag<FMassStateBuildTag>() || C.DoesArchetypeHaveTag<FMassStateRepairTag>()
+			|| C.DoesArchetypeHaveTag<FMassStateGoToRepairTag>();
+	}
+
+	/** How much of a push a unit takes: heavy units are inert (UUnitSeparationProcessor::bHeavyUnitsAreInert). */
+	static float PushResponse(const FClumpUnitInfo& Unit, bool bInert, float MinResponse)
+	{
+		if (!bInert || Unit.Weight <= 1.f)
+		{
+			return 1.f;
+		}
+		return FMath::Max(MinResponse, FMath::InvSqrt(Unit.Weight));
+	}
 
 	static FVector Horizontal(const FVector& V)
 	{
@@ -206,7 +248,8 @@ void UUnitSeparationProcessor::ConfigureQueries(const TSharedRef<FMassEntityMana
 	EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
-	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadOnly);
+	// ReadWrite: a unit whose goal is taken by a standing unit arrives where it is (see ArriveAtOccupiedGoal).
+	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite);
 	EntityQuery.AddTagRequirement<FUnitMassTag>(EMassFragmentPresence::All);
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassStateIdleTag>(EMassFragmentPresence::None);
@@ -218,6 +261,16 @@ void UUnitSeparationProcessor::ConfigureQueries(const TSharedRef<FMassEntityMana
 	//EntityQuery.AddTagRequirement<FMassStateGoToBaseTag>(EMassFragmentPresence::None);
 	//EntityQuery.AddTagRequirement<FMassStateGoToResourceExtractionTag>(EMassFragmentPresence::None);
 	EntityQuery.RegisterWithProcessor(*this);
+
+	ObstacleQuery.Initialize(EntityManager);
+	ObstacleQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
+	ObstacleQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
+	ObstacleQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
+	ObstacleQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
+	ObstacleQuery.AddTagRequirement<FUnitMassTag>(EMassFragmentPresence::All);
+	ObstacleQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
+	ObstacleQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
+	ObstacleQuery.RegisterWithProcessor(*this);
 
 	// Every live unit, idle included - the air pass filters for bIsFlying itself.
 	AirQuery.Initialize(EntityManager);
@@ -373,12 +426,65 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 		});
 	}
 
+	// Every frame: this frame's share of the last pass's hard depenetration / attack nudge (see SpreadDepen).
+	if (SpreadDepen.Num() > 0)
+	{
+		const float DeltaSeconds = Context.GetDeltaTimeSeconds();
+		const float Share = FMath::Min(1.f, DeltaSeconds / FMath::Max(ExecutionInterval, 0.01f));
+		const float TurnDegPerSec = ShovedTurnDegreesPerSecond;
+		ObstacleQuery.ForEachEntityChunk(Context, [this, Share, DeltaSeconds, TurnDegPerSec](FMassExecutionContext& LocalContext)
+		{
+			if (LocalContext.DoesArchetypeHaveTag<FMassStateCastingTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FMassStopWhileAimingTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FMassStateRepairTag>())
+			{
+				return;
+			}
+			// Running / chasing units turn to their own movement; fighters with a target keep facing it.
+			const bool bStandChunk = LocalContext.DoesArchetypeHaveTag<FMassStateIdleTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FMassStatePatrolIdleTag>();
+			const bool bFightChunk = LocalContext.DoesArchetypeHaveTag<FMassStateAttackTag>()
+				|| LocalContext.DoesArchetypeHaveTag<FMassStatePauseTag>();
+			auto TransformList = LocalContext.GetMutableFragmentView<FTransformFragment>();
+			const auto CharList = LocalContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
+			const auto StatsList = LocalContext.GetFragmentView<FMassCombatStatsFragment>();
+			const auto TargetList = LocalContext.GetFragmentView<FMassAITargetFragment>();
+			for (int32 i = 0; i < LocalContext.GetNumEntities(); ++i)
+			{
+				const FVector* Step = SpreadDepen.Find(LocalContext.GetEntity(i));
+				if (!Step)
+				{
+					continue;
+				}
+				FTransform& Xf = TransformList[i].GetMutableTransform();
+				Xf.SetLocation(Xf.GetLocation() + *Step * Share);
+
+				const bool bMayTurn = bStandChunk || (bFightChunk && !TargetList[i].TargetEntity.IsSet());
+				if (TurnDegPerSec > 0.f && bMayTurn && CharList[i].RotatesToMovement && !CharList[i].bIsFlying
+					&& !SpreadMakeWayOnly.Contains(LocalContext.GetEntity(i)))
+				{
+					const FVector Dir = Horizontal(*Step);
+					if (Dir.SizeSquared() > 1.f)
+					{
+						FRotator Rot = Xf.GetRotation().Rotator();
+						const float OwnRate = StatsList[i].RotationSpeed * CharList[i].RotationSpeed;
+						const float Rate = OwnRate > KINDA_SMALL_NUMBER ? FMath::Min(TurnDegPerSec, OwnRate) : TurnDegPerSec;
+						Rot.Yaw = FMath::FixedTurn(Rot.Yaw, Dir.Rotation().Yaw, Rate * DeltaSeconds);
+						Xf.SetRotation(Rot.Quaternion());
+					}
+				}
+			}
+		});
+	}
+
 	if (TimeSinceLastRun < ExecutionInterval)
 	{
 		return;
 	}
 	TimeSinceLastRun -= ExecutionInterval;
 	SpreadPush.Reset();
+	SpreadDepen.Reset();
+	SpreadMakeWayOnly.Reset();
 
 	if (bAirHeightAvoidance)
 	{
@@ -435,6 +541,14 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 			Info.bIsFlying = Characs[i].bIsFlying;
 			Info.bResistPush = Characs[i].bResistPush;
 			Info.Weight = Characs[i].GetPushWeight();
+			Info.FootprintWeight = Characs[i].GetFootprintWeight();
+			Info.bStanding = (LocalContext.DoesArchetypeHaveTag<FMassStateAttackTag>() || LocalContext.DoesArchetypeHaveTag<FMassStatePauseTag>())
+				&& !CombatStats[i].bCanMoveWhileAttacking;
+			Info.bMelee = !CombatStats[i].bUseProjectile;
+			Info.bWorkerJob = IsWorkerJobChunk(LocalContext);
+			Info.bRunning = LocalContext.DoesArchetypeHaveTag<FMassStateRunTag>();
+			Info.Goal = MoveTargets[i].Center;
+			Info.bMover = (Info.bRunning || LocalContext.DoesArchetypeHaveTag<FMassStateChaseTag>()) && !Info.bWorkerJob;
 			
 			Info.bUseWorkerStrength = DoesEntityHaveTag(EntityManager, Info.Entity, FMassStateResourceExtractionTag::StaticStruct());
 
@@ -451,6 +565,59 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 	};
 
 	EntityQuery.ForEachEntityChunk(Context, GatherFromQuery);
+
+	// Units the pass does not push (idle, frozen, just spawned) are still in the way of the others.
+	if (bStandingUnitsAreObstacles && Units.Num() > 0)
+	{
+		TSet<FMassEntityHandle> ActiveSet;
+		ActiveSet.Reserve(Units.Num());
+		for (const FClumpUnitInfo& U : Units)
+		{
+			ActiveSet.Add(U.Entity);
+		}
+		ObstacleQuery.ForEachEntityChunk(Context, [&Units, &ActiveSet, this](FMassExecutionContext& LocalContext)
+		{
+			const bool bIdleChunk = LocalContext.DoesArchetypeHaveTag<FMassStateIdleTag>()
+				&& !LocalContext.DoesArchetypeHaveTag<FMassStateFrozenTag>()
+				&& !LocalContext.DoesArchetypeHaveTag<FMassStateStopMovementTag>()
+				&& !LocalContext.DoesArchetypeHaveTag<FMassStateStopSeparationTag>()
+				&& !LocalContext.DoesArchetypeHaveTag<FMassStateCastingTag>();
+			const int32 Num = LocalContext.GetNumEntities();
+			const auto Transforms = LocalContext.GetFragmentView<FTransformFragment>();
+			const auto CombatStats = LocalContext.GetFragmentView<FMassCombatStatsFragment>();
+			const auto Characs = LocalContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
+			const auto Targets = LocalContext.GetFragmentView<FMassAITargetFragment>();
+			for (int32 i = 0; i < Num; ++i)
+			{
+				const FMassEntityHandle Entity = LocalContext.GetEntity(i);
+				if (Characs[i].bIsBuilding || ActiveSet.Contains(Entity))
+				{
+					continue;
+				}
+				const FTransform& Xf = Transforms[i].GetTransform();
+				FClumpUnitInfo Info;
+				Info.Entity = Entity;
+				Info.Location = Xf.GetLocation();
+				Info.Forward = Xf.GetRotation().GetForwardVector();
+				Info.TeamId = CombatStats[i].TeamId;
+				Info.CapsuleRadius = Characs[i].CapsuleRadius;
+				Info.bUseBox = bUseBoxShapeForSeparation && Characs[i].bUseBoxComponent;
+				Info.BoxExtent = Characs[i].BoxExtent;
+				Info.Rotation = Xf.GetRotation();
+				Info.Target = Targets[i].TargetEntity;
+				Info.bIsFlying = Characs[i].bIsFlying;
+				Info.bResistPush = Characs[i].bResistPush;
+				Info.Weight = Characs[i].GetPushWeight();
+				Info.FootprintWeight = Characs[i].GetFootprintWeight();
+				Info.bActive = false;
+				Info.bStanding = true;
+				Info.bMelee = !CombatStats[i].bUseProjectile;
+				Info.bWorkerJob = IsWorkerJobChunk(LocalContext);
+				Info.bIdle = bIdleChunk;
+				Units.Add(Info);
+			}
+		});
+	}
 	
 	if (Debug)
 	{
@@ -484,6 +651,58 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 	// AttackStateProcessor zeroes their force and damps their velocity every tick, so a push never moved
 	// them and attackers stayed stacked inside each other (reported 02.12.2026 at the SalvoDroid).
 	TMap<FMassEntityHandle, FVector> AccumNudge;
+	// Units that make way alone (see "Who holds its ground"): moved out of the other footprint directly.
+	TMap<FMassEntityHandle, FVector> AccumDepen;
+	// Units walking to a point a standing unit already occupies: they arrive where they touch it.
+	TSet<FMassEntityHandle> ArriveAtOccupiedGoal;
+	// Idle units stepping out of the path of an allied mover (bAlliesMakeWay), before it touches them.
+	TMap<FMassEntityHandle, FVector> AccumMakeWay;
+	const bool bMakeWayOn = bAlliesMakeWay && MakeWayStepPerRun > 0.f && CVarRTS_AlliesMakeWay.GetValueOnGameThread() != 0;
+	// Mover ahead of Stander, Stander inside the corridor the mover sweeps: Stander steps to the near side out of it.
+	auto TryMakeWay = [this, &AccumMakeWay](const FClumpUnitInfo& Mover, const FClumpUnitInfo& Stander)
+	{
+		if (!Mover.bMover || !Stander.bIdle || Stander.bWorkerJob || Stander.bIsFlying)
+		{
+			return;
+		}
+		// A clearly heavier VEHICLE (box footprint) keeps standing - the mover drives around it (the avoidance sees it).
+		// By footprint, not bResistPush, and robots without a box step aside too (20.12.2026: idle EdgeDancers never
+		// made way - resist-push is about holding ground in a fight, not about blocking allies when idle).
+		if (Stander.bUseBox && Stander.FootprintWeight >= Mover.FootprintWeight * RTSPushWeight::HeavyRatio)
+		{
+			return;
+		}
+		const float MoverRadius = BoundingRadius(Mover);
+		const float StanderRadius = BoundingRadius(Stander);
+		// The mover is headed for this unit: it arrives there (ArriveAtOccupiedGoal), nobody has to step aside.
+		if (FVector::Dist2D(Mover.Goal, Stander.Location) <= MoverRadius + StanderRadius)
+		{
+			return;
+		}
+		const FVector Fwd = Horizontal(Mover.Forward).GetSafeNormal();
+		if (Fwd.IsNearlyZero())
+		{
+			return;
+		}
+		const FVector Rel = Horizontal(Stander.Location - Mover.Location);
+		const float Along = Rel | Fwd;
+		const float Reach = FMath::Min(MoverRadius + StanderRadius + MakeWayLookAhead,
+			FVector::Dist2D(Mover.Goal, Mover.Location) + StanderRadius);
+		if (Along <= 0.f || Along > Reach)
+		{
+			return;
+		}
+		const FVector Right(-Fwd.Y, Fwd.X, 0.f);
+		const float Lateral = Rel | Right;
+		const float Needed = MoverRadius + StanderRadius + MakeWayMargin;
+		if (FMath::Abs(Lateral) >= Needed)
+		{
+			return;
+		}
+		// Dead ahead: a fixed side per unit, so a row of units opens up and the side does not flip between passes.
+		const float Side = FMath::Abs(Lateral) > 2.f ? FMath::Sign(Lateral) : ((Stander.Entity.Index & 1) ? 1.f : -1.f);
+		AccumMakeWay.FindOrAdd(Stander.Entity) += Right * (Side * (Needed - FMath::Abs(Lateral)));
+	};
 
 	for (int32 a = 0; a < Units.Num(); ++a)
 	{
@@ -492,7 +711,12 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 		{
 			const FClumpUnitInfo& B = Units[b];
 
-			if (A.bIsFlying != B.bIsFlying)
+			if (A.bIsFlying != B.bIsFlying || (!A.bActive && !B.bActive))
+			{
+				continue;
+			}
+			// Workers on a job and the obstacles: as before 18.12.2026 (they did not see each other).
+			if ((!A.bActive || !B.bActive) && (A.bWorkerJob || B.bWorkerJob))
 			{
 				continue;
 			}
@@ -509,6 +733,15 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 
 			const FVector Delta = Horizontal(B.Location - A.Location);
 			const float DistSq = Delta.SizeSquared();
+
+			// Allies make way (before the distance cull: the look-ahead reaches further than the contact).
+			if (bMakeWayOn && bSameTeam && !A.bWorkerJob && !B.bWorkerJob
+				&& DistSq < FMath::Square(BoundingRadius(A) + BoundingRadius(B) + MakeWayLookAhead))
+			{
+				TryMakeWay(A, B);
+				TryMakeWay(B, A);
+			}
+
 			const float DistanceMultiplier = bSameTeam ? DistanceMultiplierFriendly : DistanceMultiplierEnemy;
 			// Box units (bUseBoxShapeForSeparation): the real overlap of the footprints, see FootprintPenetration.
 			// Two capsule units take the old path unchanged.
@@ -551,6 +784,19 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 
 			if (bTouching)
 			{
+				// Two units sent to the same point (18.12.2026): the first one arrives and stands, the next one is pushed
+				// off it and never reaches the goal - it circled and turned on the spot. Touching a standing unit that
+				// covers its goal counts as arrived.
+				if (bStandingUnitsAreObstacles)
+				{
+					auto GoalTaken = [](const FClumpUnitInfo& Mover, const FClumpUnitInfo& Stander)
+					{
+						return Mover.bRunning && !Stander.bActive && !Mover.bWorkerJob
+							&& FVector::Dist2D(Mover.Goal, Stander.Location) <= BoundingRadius(Stander) + BoundingRadius(Mover) * 1.1f + 30.f;
+					};
+					if (GoalTaken(A, B)) { ArriveAtOccupiedGoal.Add(A.Entity); }
+					if (GoalTaken(B, A)) { ArriveAtOccupiedGoal.Add(B.Entity); }
+				}
 
 				float StrengthA = A.bUseWorkerStrength ? RepulsionStrengthWorker : (bSameTeam ? RepulsionStrengthFriendly : RepulsionStrengthEnemy);
 				float StrengthB = B.bUseWorkerStrength ? RepulsionStrengthWorker : (bSameTeam ? RepulsionStrengthFriendly : RepulsionStrengthEnemy);
@@ -582,6 +828,61 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 				// otherwise neither moved and they stayed inside each other for good (reported 02.12.2026).
 				float ShareA = 1.f, ShareB = 1.f;
 				RTSPushWeight::Shares(A.Weight, B.Weight, ShareA, ShareB);
+
+				// Who holds its ground (18.12.2026): a unit that is not pushed at all (obstacle), a unit that stands
+				// while it fights against one that walks into it, and the target of an enemy melee attacker. The
+				// other one makes way alone - unless it is clearly heavier (a tank still shoves soldiers aside).
+				{
+					bool bAHolds = !A.bActive || (A.bStanding && !B.bStanding);
+					bool bBHolds = !B.bActive || (B.bStanding && !A.bStanding);
+					bool bMeleePair = false;
+					if (!bSameTeam && bMeleeAttackerYieldsToTarget)
+					{
+						const bool bAHitsB = A.bMelee && A.Target == B.Entity;
+						const bool bBHitsA = B.bMelee && B.Target == A.Entity;
+						if (bAHitsB != bBHitsA)
+						{
+							bAHolds = bBHitsA;
+							bBHolds = bAHitsB;
+							bMeleePair = true; // weight does not matter: a big melee unit must not shove its target
+						}
+					}
+					if (bAHolds != bBHolds)
+					{
+						const bool bHolderMuchLighter = !bMeleePair && (bAHolds
+							? (B.Weight >= A.Weight * RTSPushWeight::HeavyRatio)
+							: (A.Weight >= B.Weight * RTSPushWeight::HeavyRatio));
+						if (bHolderMuchLighter)
+						{
+							// The heavy one walks on; the light one gets out of its way.
+							ShareA = bAHolds ? 2.f : 0.f;
+							ShareB = bAHolds ? 0.f : 2.f;
+						}
+						else
+						{
+							ShareA = bAHolds ? 0.f : 2.f;
+							ShareB = bAHolds ? 2.f : 0.f;
+						}
+					}
+				}
+				// Units that are not pushed (obstacles) never take force - only the hard depenetration below.
+				if (!A.bActive && ShareA > 0.f && ShareB > 0.f) { ShareB = 2.f; ShareA = 0.f; }
+				if (!B.bActive && ShareB > 0.f && ShareA > 0.f) { ShareA = 2.f; ShareB = 0.f; }
+
+				// Hard depenetration: whoever makes way alone is moved out of the footprint directly.
+				if (HardDepenetrationPerRun > 0.f && !A.bWorkerJob && !B.bWorkerJob)
+				{
+					if (ShareB <= 0.f && ShareA > 0.f && !A.bIsBracingAgainstWall)
+					{
+						AccumDepen.FindOrAdd(A.Entity) += -DirAB * Overlap;
+					}
+					else if (ShareA <= 0.f && ShareB > 0.f && !B.bIsBracingAgainstWall)
+					{
+						AccumDepen.FindOrAdd(B.Entity) += DirAB * Overlap;
+					}
+				}
+				const float ResponseA = PushResponse(A, bHeavyUnitsAreInert, MinHeavyPushResponse);
+				const float ResponseB = PushResponse(B, bHeavyUnitsAreInert, MinHeavyPushResponse);
 				// The light unit against a clearly heavier one that stands its ground: its push is lateral to its own
 				// heading, which is ~0 when it walks straight at the tank - it walked right through the tank (reported
 				// 14.12.2026; before the weights the tank was shoved aside instead). It slides around the heavy unit:
@@ -598,16 +899,27 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 					const float Lateral = FMath::Sign(LateralAmountB) * FMath::Max(FMath::Abs(LateralAmountB), MinLateralWhenMakingWay);
 					PushB = RightB * (Lateral * Overlap * StrengthB) + DirAB * (Overlap * StrengthB * RadialWhenMakingWay);
 				}
-				if (!A.bIsBracingAgainstWall && ShareA > 0.f)
+				// Making way alone with the hard depenetration: that already takes it out of the footprint, the force
+				// only steers it aside - at full strength on top a running unit shoved by a tank got too much swing.
+				const bool bDepenActive = HardDepenetrationPerRun > 0.f && !A.bWorkerJob && !B.bWorkerJob;
+				const float AloneScaleA = (bDepenActive && ShareB <= 0.f && !A.bStanding) ? MakeWayAloneForceScale : 1.f;
+				const float AloneScaleB = (bDepenActive && ShareA <= 0.f && !B.bStanding) ? MakeWayAloneForceScale : 1.f;
+				if (A.bActive && !A.bIsBracingAgainstWall && ShareA > 0.f)
 				{
-					AccumPush.FindOrAdd(A.Entity) += PushA * ShareA;
-					AccumNudge.FindOrAdd(A.Entity) += -DirAB * (Overlap * 0.5f * ShareA);
+					AccumPush.FindOrAdd(A.Entity) += PushA * (ShareA * ResponseA * AloneScaleA);
+					if (ShareB > 0.f) // making way alone: the hard depenetration moves it
+					{
+						AccumNudge.FindOrAdd(A.Entity) += -DirAB * (Overlap * 0.5f * ShareA * ResponseA);
+					}
 				}
 
-				if (!B.bIsBracingAgainstWall && ShareB > 0.f)
+				if (B.bActive && !B.bIsBracingAgainstWall && ShareB > 0.f)
 				{
-					AccumPush.FindOrAdd(B.Entity) += PushB * ShareB;
-					AccumNudge.FindOrAdd(B.Entity) += DirAB * (Overlap * 0.5f * ShareB);
+					AccumPush.FindOrAdd(B.Entity) += PushB * (ShareB * ResponseB * AloneScaleB);
+					if (ShareA > 0.f)
+					{
+						AccumNudge.FindOrAdd(B.Entity) += DirAB * (Overlap * 0.5f * ShareB * ResponseB);
+					}
 				}
 
 				if (Debug)
@@ -618,6 +930,105 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 					DrawDebugLine(World, LineStartA, LineStartA + PushA * 0.1f, FColor::Red, false, ExecutionInterval * 2.f, 0, 2.f);
 					DrawDebugLine(World, LineStartB, LineStartB + PushB * 0.1f, FColor::Red, false, ExecutionInterval * 2.f, 0, 2.f);
 				}
+			}
+		}
+	}
+
+	// Arrived at an occupied goal: the goal moves to where the unit stands, the RunStateProcessor stops it (server).
+	if (ArriveAtOccupiedGoal.Num() > 0)
+	{
+		const UWorld* ArrWorld = Context.GetWorld();
+		if (!(ArrWorld && ArrWorld->IsNetMode(NM_Client)))
+		{
+			EntityQuery.ForEachEntityChunk(Context, [&ArriveAtOccupiedGoal](FMassExecutionContext& LocalContext)
+			{
+				if (!LocalContext.DoesArchetypeHaveTag<FMassStateRunTag>())
+				{
+					return;
+				}
+				auto MoveTargetList = LocalContext.GetMutableFragmentView<FMassMoveTargetFragment>();
+				const auto TransformList = LocalContext.GetFragmentView<FTransformFragment>();
+				for (int32 i = 0; i < LocalContext.GetNumEntities(); ++i)
+				{
+					if (ArriveAtOccupiedGoal.Contains(LocalContext.GetEntity(i)))
+					{
+						const FVector Here = TransformList[i].GetTransform().GetLocation();
+						MoveTargetList[i].Center = FVector(Here.X, Here.Y, MoveTargetList[i].Center.Z);
+					}
+				}
+			});
+			if (CVarRTS_SeparationDiag.GetValueOnGameThread() != 0)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[SepDiag] arrived at an occupied goal=%d"), ArriveAtOccupiedGoal.Num());
+			}
+		}
+	}
+
+	// Hard depenetration (server / standalone only; clients follow the replication). Any state except the ones that
+	// must not slide (cast, aim, repair); never off the navmesh.
+	{
+		const UWorld* DepWorld = Context.GetWorld();
+		const bool bDepenWanted = AccumDepen.Num() > 0 && HardDepenetrationPerRun > 0.f;
+		if ((bDepenWanted || AccumMakeWay.Num() > 0) && !(DepWorld && DepWorld->IsNetMode(NM_Client)))
+		{
+			UNavigationSystemV1* DepNav = UNavigationSystemV1::GetCurrent(Context.GetWorld());
+			const float MaxStep = HardDepenetrationPerRun;
+			const float MaxMakeWay = MakeWayStepPerRun;
+			int32 Moved = 0;
+			int32 MadeWay = 0;
+			ObstacleQuery.ForEachEntityChunk(Context, [this, &AccumDepen, &AccumMakeWay, DepNav, MaxStep, MaxMakeWay, &Moved, &MadeWay](FMassExecutionContext& LocalContext)
+			{
+				if (LocalContext.DoesArchetypeHaveTag<FMassStateCastingTag>()
+					|| LocalContext.DoesArchetypeHaveTag<FMassStopWhileAimingTag>()
+					|| LocalContext.DoesArchetypeHaveTag<FMassStateRepairTag>())
+				{
+					return;
+				}
+				const auto TransformList = LocalContext.GetFragmentView<FTransformFragment>();
+				const auto CharList = LocalContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
+				for (int32 i = 0; i < LocalContext.GetNumEntities(); ++i)
+				{
+					const FVector* Depen = MaxStep > 0.f ? AccumDepen.Find(LocalContext.GetEntity(i)) : nullptr;
+					const FVector* MakeWay = AccumMakeWay.Find(LocalContext.GetEntity(i));
+					if (!Depen && !MakeWay)
+					{
+						continue;
+					}
+					FVector Step = Depen ? Horizontal(*Depen).GetClampedToMaxSize(MaxStep) : FVector::ZeroVector;
+					if (MakeWay)
+					{
+						Step += Horizontal(*MakeWay).GetClampedToMaxSize(MaxMakeWay);
+					}
+					if (Step.SizeSquared() < 1.f)
+					{
+						continue;
+					}
+					const FVector From = TransformList[i].GetTransform().GetLocation();
+					if (DepNav && !CharList[i].bIsFlying)
+					{
+						FVector Hit;
+						if (UNavigationSystemV1::NavigationRaycast(DepNav->GetWorld(), From, From + Step.GetSafeNormal() * (Step.Size() + 40.f), Hit))
+						{
+							continue;
+						}
+					}
+					// Paid out over the next frames (SpreadDepen), not as one jump.
+					SpreadDepen.FindOrAdd(LocalContext.GetEntity(i)) += Step;
+					if (!Depen)
+					{
+						// Only stepping aside: a side step, no turn towards the step (ShovedTurnDegreesPerSecond).
+						SpreadMakeWayOnly.Add(LocalContext.GetEntity(i));
+						++MadeWay;
+					}
+					else
+					{
+						++Moved;
+					}
+				}
+			});
+			if (CVarRTS_SeparationDiag.GetValueOnGameThread() != 0)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("[SepDiag] depenetration wanted=%d moved=%d makeWayWanted=%d madeWay=%d"), AccumDepen.Num(), Moved, AccumMakeWay.Num(), MadeWay);
 			}
 		}
 	}
@@ -698,7 +1109,7 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 		constexpr float MaxNudgePerRun = 8.f;
 		UNavigationSystemV1* NudgeNav = UNavigationSystemV1::GetCurrent(Context.GetWorld());
 		int32 Nudged = 0, NavBlocked = 0, InAttackChunk = 0, NotAttacking = 0, CanMove = 0, TooSmall = 0;
-		auto NudgeQuery = [&AccumNudge, NudgeNav, MaxNudgePerRun, &Nudged, &NavBlocked, &InAttackChunk, &NotAttacking, &CanMove, &TooSmall](FMassExecutionContext& LocalContext)
+		auto NudgeQuery = [this, &AccumNudge, NudgeNav, MaxNudgePerRun, &Nudged, &NavBlocked, &InAttackChunk, &NotAttacking, &CanMove, &TooSmall](FMassExecutionContext& LocalContext)
 		{
 			const int32 Num = LocalContext.GetNumEntities();
 			if (!LocalContext.DoesArchetypeHaveTag<FMassStateAttackTag>() && !LocalContext.DoesArchetypeHaveTag<FMassStatePauseTag>())
@@ -713,7 +1124,7 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 			{
 				return;
 			}
-			auto TransformList = LocalContext.GetMutableFragmentView<FTransformFragment>();
+			const auto TransformList = LocalContext.GetFragmentView<FTransformFragment>();
 			const auto StatsList = LocalContext.GetFragmentView<FMassCombatStatsFragment>();
 			const auto CharList = LocalContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
 			for (int32 i = 0; i < Num; ++i)
@@ -735,8 +1146,7 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 					++TooSmall;
 					continue;
 				}
-				FTransform& Xf = TransformList[i].GetMutableTransform();
-				const FVector From = Xf.GetLocation();
+				const FVector From = TransformList[i].GetTransform().GetLocation();
 				if (NudgeNav && !CharList[i].bIsFlying)
 				{
 					FVector Hit;
@@ -746,7 +1156,8 @@ void UUnitSeparationProcessor::Execute(FMassEntityManager& EntityManager, FMassE
 						continue; // would leave the navmesh
 					}
 				}
-				Xf.SetLocation(From + Step);
+				// Paid out over the next frames (SpreadDepen), not as one jump.
+				SpreadDepen.FindOrAdd(LocalContext.GetEntity(i)) += Step;
 				++Nudged;
 			}
 		};
