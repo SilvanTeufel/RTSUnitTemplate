@@ -65,6 +65,10 @@ struct FUnitObstacleAgentSnapshot
 	bool bHasCollider = false;
 	bool bCanAvoid = false;
 	bool bIsMoving = true;
+	/** Has a tagged BoxCollision (vehicle): others steer around it with the clearance steering (RTS.Avoid.ClearanceGain). */
+	bool bIsVehicle = false;
+	/** In the Idle state: was in the obstacle grid before 19.12.2026 (UDynamicObstacleRegProcessor::MovingObstacleQuery). */
+	bool bIdleState = false;
 };
 
 UCLASS()

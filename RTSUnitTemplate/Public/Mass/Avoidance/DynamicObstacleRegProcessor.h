@@ -35,6 +35,17 @@ private:
 	FMassEntityQuery PauseObstacleQuery;
 	FMassEntityQuery IdleObstacleQuery; // Units standing still should also be obstacles?
 
+	/**
+	 * Moving units (19.12.2026). The engine's obstacle grid processor never added them (our entities have no
+	 * FMassNavigationObstacleGridCellLocationFragment) and this processor re-initializes the grid every run with the
+	 * standing units only - so moving units never avoided each other, only the contact separation pushed them apart
+	 * once they were already inside each other ("vehicles shoot through each other"). Infantry still ignores moving
+	 * infantry in UUnitMovingAvoidanceProcessor (crowd behaviour unchanged); everybody sees moving big units.
+	 * RTS.Avoid.MovingObstacles 0 = old.
+	 */
+	FMassEntityQuery MovingObstacleQuery;
+	void AddMovingObstacles(FMassExecutionContext& Context, UMassNavigationSubsystem& NavSys);
+
 	// Helper struct to hold data for static obstacles during processing.
 	struct FStaticObstacleDesc
 	{
