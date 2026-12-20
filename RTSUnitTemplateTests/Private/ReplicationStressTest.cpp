@@ -151,10 +151,9 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 
 	// 1. Suche nach dem Replicator (f�r alle zug�nglich)
 	AUnitRegistryReplicator* Reg = nullptr;
-	for (TActorIterator<AUnitRegistryReplicator> It(GetWorld()); It; ++It)
+	if (TActorIterator<AUnitRegistryReplicator> It(GetWorld()); It)
 	{
 		Reg = *It;
-		break;
 	}
 
 	if (Reg)

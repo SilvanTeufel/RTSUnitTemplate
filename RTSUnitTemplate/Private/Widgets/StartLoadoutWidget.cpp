@@ -33,6 +33,9 @@
 #include "Actors/PlayerColorPreviewActor.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 
 // Test helper: the widget chooses and confirms by itself in the game's own tick (a call from an editor script runs a
 // Server RPC locally, so a script cannot stand in for the click). The server takes set N, a client set N+1.
@@ -856,6 +859,40 @@ void UStartLoadoutWidget::BuildSets()
 		bAnyBonus |= !Set.Bonus.Title.IsEmpty();
 		bAnyAutoAbility |= Set.AutoAbility.IsSet();
 	}
+	// The description box needs the height of the longest text of all sets (translations are up to ~40 % longer
+	// than English - a fixed 64 let the German text run into the card grid).
+	const float DescWidth = 296.f;
+	float DescHeight = bAnyAutoAbility ? 112.f : 64.f;
+	float BonusHeight = 46.f;
+	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+	{
+		const TSharedRef<FSlateFontMeasure> FontMeasure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		// Height of a wrapped text in the 296 wide column. Word wrap leaves part of each line empty: count with 85 %
+		// of the width.
+		auto WrappedHeight = [&FontMeasure, DescWidth](const FString& Text, const FSlateFontInfo& Font)
+		{
+			TArray<FString> Paragraphs;
+			Text.ParseIntoArray(Paragraphs, TEXT("\n"), false);
+			int32 Lines = 0;
+			for (const FString& Paragraph : Paragraphs)
+			{
+				const float Width = FontMeasure->Measure(Paragraph, Font).X;
+				Lines += FMath::Max(1, FMath::CeilToInt(Width / (DescWidth * 0.85f)));
+			}
+			return Lines * FontMeasure->GetMaxCharacterHeight(Font) + 4.f;
+		};
+		const FSlateFontInfo DescFont = LoadoutFont(BodyFontPath, 12, "Regular");
+		const FSlateFontInfo BonusFont = LoadoutFont(BodyFontPath, 14, "Regular");
+		for (const FStartLoadoutSetRow& Set : Sets)
+		{
+			DescHeight = FMath::Max(DescHeight, WrappedHeight(Set.Description.ToString(), DescFont));
+			if (!Set.Bonus.Title.IsEmpty())
+			{
+				const FText BonusLine = FText::Format(NSLOCTEXT("StartLoadout", "BonusLine", "Start bonus: {0}"), Set.Bonus.Title);
+				BonusHeight = FMath::Max(BonusHeight, WrappedHeight(BonusLine.ToString(), BonusFont));
+			}
+		}
+	}
 
 	for (int32 i = 0; i < Sets.Num(); ++i)
 	{
@@ -909,7 +946,7 @@ void UStartLoadoutWidget::BuildSets()
 		{
 			USizeBox* BonusBox = WidgetTree->ConstructWidget<USizeBox>();
 			BonusBox->SetWidthOverride(296.f);
-			BonusBox->SetHeightOverride(46.f);
+			BonusBox->SetHeightOverride(BonusHeight);
 			if (!Set.Bonus.Title.IsEmpty())
 			{
 				BonusBox->AddChild(MakeText(FText::Format(NSLOCTEXT("StartLoadout", "BonusLine", "Start bonus: {0}"), Set.Bonus.Title), 14, FLinearColor(1.f, 0.78f, 0.25f, 1.f), true));
@@ -917,9 +954,9 @@ void UStartLoadoutWidget::BuildSets()
 			Add(BonusBox, 4.f);
 		}
 		USizeBox* DescBox = WidgetTree->ConstructWidget<USizeBox>();
-		DescBox->SetWidthOverride(296.f);
-		// The auto ability text (effect + cooldown) needs more lines.
-		DescBox->SetHeightOverride(bAnyAutoAbility ? 112.f : 64.f);
+		DescBox->SetWidthOverride(DescWidth);
+		// The auto ability text (effect + cooldown) needs more lines; long (translated) texts get their room.
+		DescBox->SetHeightOverride(DescHeight);
 		DescBox->AddChild(MakeText(Set.Description, 12, DimColour, true));
 		Add(DescBox, 8.f);
 

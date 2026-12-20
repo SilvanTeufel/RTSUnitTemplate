@@ -26,7 +26,11 @@ public:
 	FString ReadAction();
 
 private:
-	HANDLE MappingHandle;
+#if PLATFORM_WINDOWS
+	HANDLE MappingHandle = nullptr;
+#else
+	void* MappingHandle = nullptr;
+#endif
 	SharedData* SharedDataPtr;
 };
 

@@ -1133,6 +1133,10 @@ struct FMassAgentCharacteristicsFragment : public FMassFragment
 	UPROPERTY(EditAnywhere, Category = "Characteristics")
 	bool bKeepSpawnHeight = false;
 
+	/** The owner is an ABuildingBase. Separation leaves buildings out (the navmesh keeps units off them). */
+	UPROPERTY(VisibleAnywhere, Category = "Characteristics")
+	bool bIsBuilding = false;
+
 	UPROPERTY(EditAnywhere, Category = "Characteristics")
 	float FlyHeight = 500.f;
 
@@ -1212,6 +1216,15 @@ struct FMassAgentCharacteristicsFragment : public FMassFragment
         {
             return 1.e6f;
         }
+        return GetFootprintWeight();
+    }
+
+    /**
+     * GetPushWeight without bResistPush (20.12.2026): used where a resist-push unit acts by its real size, e.g. an
+     * idle EdgeDancer stepping aside for an allied mover (bResistPush is about holding ground in a fight).
+     */
+    float GetFootprintWeight() const
+    {
         if (PushWeight > 0.f)
         {
             return PushWeight;

@@ -38,6 +38,63 @@ static TAutoConsoleVariable<float> CVarRTS_ClientMovingAvoidanceForceScale(
 	TEXT("Client-only multiplier for moving-avoidance steering force. <1 reduces local avoidance fighting the reconciler. 1=full, 0=off."),
 	ECVF_Default);
 
+// 19.12.2026 ("tanks and robots do not make way at all while they walk"): against clearly lighter units the weight
+// share is 0, so a heavy unit had no avoidance at all and plowed through soldiers. The PREDICTIVE part (steering
+// around what lies ahead) now keeps at least this share; the contact separation stays weighted (the heavy unit is
+// still not shoved). 0 = old behaviour.
+static TAutoConsoleVariable<float> CVarRTS_HeavyMinPredictiveAvoidShare(
+	TEXT("RTS.Avoid.HeavyMinPredictiveShare"),
+	1.0f,
+	TEXT("Minimum share of predictive avoidance a heavy unit keeps against lighter units (0 = heavy units ignore light ones, old)."),
+	ECVF_Default);
+
+// 19.12.2026 ("at high relative speed two units shoot through each other"): neighbours were only seen within a fixed
+// 400 uu - two units closing at 1200 uu/s had a third of a second. The search reach now grows with the own speed
+// (closing speed assumed twice the own speed) times this many seconds, plus the own size.
+static TAutoConsoleVariable<float> CVarRTS_AvoidDetectionLookAhead(
+	TEXT("RTS.Avoid.DetectionLookAheadSeconds"),
+	1.5f,
+	TEXT("Neighbour search reach = max(fixed distance, own radius + 150 + 2 x own speed x this). 0 = fixed distance only (old)."),
+	ECVF_Default);
+
+// 19.12.2026: a vehicle steered with its capsule radius (much smaller than its box). Units with a tagged BoxCollision
+// now avoid with (half length + half width) / 2 of the box. 0 = capsule radius (old).
+static TAutoConsoleVariable<int32> CVarRTS_AvoidRealGoalDistance(
+	TEXT("RTS.Avoid.RealGoalDistance"),
+	1,
+	TEXT("1 = the end-of-path fade of the avoidance uses the real distance to the move goal (DistanceToGoal stayed 0 -> avoidance at 10 %% all the way). 0 = old."),
+	ECVF_Default);
+
+// 19.12.2026 ("at high relative speed they shoot through each other"): the predictive force is a smooth falloff of a
+// few hundred uu/s at most and the path follower pulls the velocity back to the path at MaxAcceleration - it could not
+// open a gap in time when two units close fast. This term asks how far the two would still overlap at their closest
+// approach and steers aside with (missing clearance / time until then): the less time, the harder it steers. In this
+// movement model a force acts like a velocity offset (UnitApplyMassMovementProcessor relaxes the velocity towards
+// desired + force), so this is a sideways speed. Gain 0 = off (old).
+static TAutoConsoleVariable<float> CVarRTS_AvoidClearanceGain(
+	TEXT("RTS.Avoid.ClearanceGain"),
+	1.0f,
+	TEXT("Strength of the clearance steering against a predicted overlap (missing clearance / time to closest approach). 0 = off (old)."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarRTS_AvoidClearanceMargin(
+	TEXT("RTS.Avoid.ClearanceMargin"),
+	30.f,
+	TEXT("Extra gap (uu) the clearance steering keeps on top of both radii."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarRTS_AvoidDiag(
+	TEXT("RTS.Avoid.Diag"),
+	0,
+	TEXT("1 = every 0.25 s one [AvoidDiag] line per moving unit with a BoxCollision: radius, search reach, neighbours, colliders, avoidance force, final force."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarRTS_AvoidUseBoxRadius(
+	TEXT("RTS.Avoid.UseBoxRadius"),
+	1,
+	TEXT("1 = units with a BoxCollision avoid with a radius from their box (and are a pill for others), 0 = capsule (old)."),
+	ECVF_Default);
+
  namespace UE::UnitMassAvoidance
 {
 	namespace Tweakables
@@ -101,8 +158,13 @@ static TAutoConsoleVariable<float> CVarRTS_ClientMovingAvoidanceForceScale(
 			TArray<FSortingCell, TInlineAllocator<64>> Cells;
 			const FVector QueryCenter = QueryBox.GetCenter();
 			
+			// The cell budget is PER LEVEL (19.12.2026): it used to be 512 for all levels together, and with a search reach
+			// above ~1100 uu the fine level alone used it up - the coarse level, where big units (vehicles) are stored,
+			// was never searched and vehicles did not see each other at all.
+			constexpr int32 MaxCellsPerLevel = 512;
 			for (int32 Level = 0; Level < AvoidanceObstacleGrid.NumLevels; Level++)
 			{
+				const int32 LevelStart = Cells.Num();
 				const FVector::FReal CellSize = AvoidanceObstacleGrid.GetCellSize(Level);
 				if (CellSize <= 0.) continue; // Defensive: skip invalid levels
 
@@ -127,19 +189,15 @@ static TAutoConsoleVariable<float> CVarRTS_ClientMovingAvoidanceForceScale(
 						SortCell.Level = Level;
 						SortCell.SqDist = SqDist;
 						Cells.Add(SortCell);
-						if (Cells.Num() >= 512)
+						if (Cells.Num() - LevelStart >= MaxCellsPerLevel)
 						{
 							break;
 						}
 					}
-					if (Cells.Num() >= 512)
+					if (Cells.Num() - LevelStart >= MaxCellsPerLevel)
 					{
 						break;
 					}
-				}
-				if (Cells.Num() >= 512)
-				{
-					break;
 				}
 			}
 
@@ -569,8 +627,12 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			float Radius = 0.f;
 			bool bCanAvoid = true;
 			bool bIsMoving = false;
+			/** The neighbour is a vehicle (FUnitObstacleAgentSnapshot::bIsVehicle). */
+			bool bIsVehicle = false;
 			/** Own share of making way against this neighbour (RTSPushWeight::Shares, capped): 0 = a tank ignores soldiers. */
 			float WeightScale = 1.f;
+			/** Same for the predictive avoidance, at least RTS.Avoid.HeavyMinPredictiveShare: heavy units steer around. */
+			float PredictiveWeightScale = 1.f;
 		};
 		TArray<FCollider, TInlineAllocator<16>> Colliders;
 
@@ -643,6 +705,16 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			
 			FVector SteeringForce = Force.Value;
 
+			// Vehicles (tagged BoxCollision) get the 19.12.2026 avoidance changes (real goal distance, clearance steering);
+			// infantry keeps its old crowd behaviour - with them on for everybody, marching groups wobbled (yaw reversals x3).
+			// "Vehicle" = big unit: a tagged box, or at least twice a soldier's push weight (robots without a box).
+			const bool bSelfHasBox = FlugCharList.Num() > 0 && FlugCharList[EntityIt].bUseBoxComponent
+				&& FlugCharList[EntityIt].BoxExtent.X > KINDA_SMALL_NUMBER && FlugCharList[EntityIt].BoxExtent.Y > KINDA_SMALL_NUMBER;
+			const bool bSelfIsVehicle = bSelfHasBox
+				|| (FlugCharList.Num() > 0 && FlugCharList[EntityIt].GetPushWeight() >= RTSPushWeight::HeavyRatio);
+			// Clearance steering, added after the start/end-of-path scaling (see RTS.Avoid.ClearanceGain).
+			FVector ClearanceForce = FVector::ZeroVector;
+
 			// Near start and end fades are used to subdue the avoidance at the start and end of the path.
 			FVector::FReal NearStartFade = 1.;
 			FVector::FReal NearEndFade = 1.;
@@ -659,7 +731,13 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			{
 				// Estimate approach based on current desired speed.
 				const FVector::FReal ApproachDistance = FMath::Max<FVector::FReal>(1., MovingAvoidanceParams.EndOfPathDuration * MoveTarget.DesiredSpeed.Get());
-				NearEndFade = FMath::Clamp(MoveTarget.DistanceToGoal / ApproachDistance, 0., 1.);
+				// 19.12.2026: DistanceToGoal is not kept up to date for normal move orders here (it stayed 0), so every unit
+				// counted as "arriving" and its avoidance was scaled down to EndOfPathAvoidanceScale (0.1) for the whole way -
+				// the main reason why units, vehicles above all, hardly made way. The real distance to the move goal counts too.
+				const FVector::FReal DistToGoal = (CVarRTS_AvoidRealGoalDistance.GetValueOnAnyThread() != 0 && bSelfIsVehicle)
+					? FMath::Max<FVector::FReal>(MoveTarget.DistanceToGoal, FVector::Dist2D(MoveTarget.Center, LocationList[EntityIt].GetTransform().GetLocation()))
+					: MoveTarget.DistanceToGoal;
+				NearEndFade = FMath::Clamp(DistToGoal / ApproachDistance, 0., 1.);
 			}
 			
 			const FVector::FReal NearStartScaling = FMath::Lerp<FVector::FReal>(MovingAvoidanceParams.StartOfPathAvoidanceScale, 1., NearStartFade);
@@ -976,19 +1054,33 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 
 			//////////////////////////////////////////////////////////////////////////
 			// Avoid close agents
-			const FVector::FReal SeparationAgentRadius = RadiusFragment.Radius * MovingAvoidanceParams.SeparationRadiusScale;
-			const FVector::FReal PredictiveAvoidanceAgentRadius = RadiusFragment.Radius * MovingAvoidanceParams.PredictiveAvoidanceRadiusScale;
+			// Own size for avoiding other agents: the box of a vehicle, not its (much smaller) capsule.
+			FVector::FReal SelfAvoidRadius = RadiusFragment.Radius;
+			if (CVarRTS_AvoidUseBoxRadius.GetValueOnAnyThread() != 0 && bSelfHasBox)
+			{
+				const FVector& Box = FlugCharList[EntityIt].BoxExtent;
+				if (Box.X > KINDA_SMALL_NUMBER && Box.Y > KINDA_SMALL_NUMBER)
+				{
+					SelfAvoidRadius = FMath::Max<FVector::FReal>(SelfAvoidRadius, 0.5 * (Box.X + Box.Y));
+				}
+			}
+			const FVector::FReal SeparationAgentRadius = SelfAvoidRadius * MovingAvoidanceParams.SeparationRadiusScale;
+			const FVector::FReal PredictiveAvoidanceAgentRadius = SelfAvoidRadius * MovingAvoidanceParams.PredictiveAvoidanceRadiusScale;
+			// Search reach grows with speed and size (see RTS.Avoid.DetectionLookAheadSeconds).
+			const FVector::FReal LookAheadSeconds = FMath::Max(0.f, CVarRTS_AvoidDetectionLookAhead.GetValueOnAnyThread());
+			const FVector::FReal DetectionDistance = FMath::Max<FVector::FReal>(MovingAvoidanceParams.ObstacleDetectionDistance,
+				LookAheadSeconds > 0. ? FMath::Min<FVector::FReal>(1100., SelfAvoidRadius + 150. + 2. * FMath::Max<FVector::FReal>(MoveTarget.DesiredSpeed.Get(), AgentVelocity.Size2D()) * LookAheadSeconds) : 0.);
 
 			// Update desired velocity based on avoidance so far.
 			const FVector DesAcc = UE::MassNavigation::ClampVector(SteeringForce, MaxSteerAccel);
 			const FVector DesVel = UE::MassNavigation::ClampVector(AgentVelocity + DesAcc * DeltaTime, MaximumSpeed);
 
 			// Find close obstacles
-			UE::UnitMassAvoidance::FindCloseObstacles(AgentLocation, MovingAvoidanceParams.ObstacleDetectionDistance,
+			UE::UnitMassAvoidance::FindCloseObstacles(AgentLocation, DetectionDistance,
 				AvoidanceObstacleGrid, *ObstacleSnapshot, CloseEntities, UE::UnitMassAvoidance::MaxObstacleResults);
 
 			// Remove unwanted and find the closests in the CloseEntities
-			const FVector::FReal DistanceCutOffSqr = FMath::Square(MovingAvoidanceParams.ObstacleDetectionDistance);
+			const FVector::FReal DistanceCutOffSqr = FMath::Square(DetectionDistance);
 			ClosestObstacles.Reset();
 			for (const FNavigationObstacleHashGrid2D::ItemIDType OtherEntity : CloseEntities)
 			{
@@ -1017,9 +1109,28 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				{
 					continue;
 				}
+				// The longer search reach (RTS.Avoid.DetectionLookAheadSeconds) is for big units: infantry looks that far
+				// only for vehicles, its crowd behaviour among each other stays as it was.
+				if (!bSelfIsVehicle && !OtherAgent->bIsVehicle && SqDist > FMath::Square(MovingAvoidanceParams.ObstacleDetectionDistance))
+				{
+					continue;
+				}
+				// Infantry among itself as before: it only ever saw standing (idle) infantry - moving units were not in the grid
+				// (UDynamicObstacleRegProcessor::MovingObstacleQuery).
+				if (!bSelfIsVehicle && !OtherAgent->bIsVehicle && !OtherAgent->bIdleState)
+				{
+					continue;
+				}
 
 				// Skip entities to ignore
 				if (UNLIKELY(!EntitiesToIgnore.IsEmpty()) && EntitiesToIgnore.Contains(OtherEntity.Entity))
+				{
+					continue;
+				}
+
+				// A large standing unit is in the grid as several sub-obstacles of the same entity: count it once,
+				// otherwise it filled the collider slots and hid the units next to it.
+				if (ClosestObstacles.ContainsByPredicate([&OtherEntity](const FSortedObstacle& Existing) { return Existing.ObstacleItem.Entity == OtherEntity.Entity; }))
 				{
 					continue;
 				}
@@ -1041,6 +1152,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			// Fill collider list from close agents
 			Colliders.Reset();
 			const float SelfPushWeight = FlugCharList.Num() > 0 ? FlugCharList[EntityIt].GetPushWeight() : 1.f;
+			const float HeavyMinPredictiveShare = FMath::Clamp(CVarRTS_HeavyMinPredictiveAvoidShare.GetValueOnAnyThread(), 0.f, 1.f);
 			for (int32 Index = 0; Index < ClosestObstacles.Num(); Index++)
 			{
 				constexpr int32 MaxColliders = 6;
@@ -1112,6 +1224,8 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				for (int32 NewIndex = FirstNewCollider; NewIndex < Colliders.Num(); ++NewIndex)
 				{
 					Colliders[NewIndex].WeightScale = FMath::Min(OwnShare, 1.5f);
+					Colliders[NewIndex].PredictiveWeightScale = FMath::Max(Colliders[NewIndex].WeightScale, HeavyMinPredictiveShare);
+					Colliders[NewIndex].bIsVehicle = Other.bIsVehicle;
 				}
 			}
 
@@ -1207,9 +1321,36 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				const FVector::FReal AvoidPenetration = (PredictiveAvoidanceAgentRadius + Collider.Radius + MovingAvoidanceParams.PredictiveAvoidanceDistance) - AvoidDist; // Based on future agents distance
 				const FVector::FReal AvoidMag = FMath::Square(FMath::Clamp(AvoidPenetration / MovingAvoidanceParams.PredictiveAvoidanceDistance, 0., 1.));
 				const FVector::FReal AvoidMagDist = (1. - (CPA * InvPredictiveAvoidanceTime)); // No clamp, CPA is between 0 and PredictiveAvoidanceTime
-				const FVector AvoidForce = AvoidNormal * AvoidMag * AvoidMagDist * MovingAvoidanceParams.ObstaclePredictiveAvoidanceStiffness * StandingScaling * Collider.WeightScale;
-
+				const FVector AvoidForce = AvoidNormal * AvoidMag * AvoidMagDist * MovingAvoidanceParams.ObstaclePredictiveAvoidanceStiffness * StandingScaling * Collider.PredictiveWeightScale;
 				SteeringForce += AvoidForce;
+
+				// Clearance steering (RTS.Avoid.ClearanceGain): only for real approaches, not for a crowd that walks along.
+				const float ClearanceGain = CVarRTS_AvoidClearanceGain.GetValueOnAnyThread();
+				const FVector::FReal RelSpeedSq = RelVel.SizeSquared2D();
+				if (ClearanceGain > 0.f && (bSelfIsVehicle || Collider.bIsVehicle) && RelSpeedSq > FMath::Square(150.))
+				{
+					const FVector::FReal TimeToClosest = FMath::Clamp(-FVector::DotProduct(RelPos, RelVel) / RelSpeedSq, 0., (FVector::FReal)MovingAvoidanceParams.PredictiveAvoidanceTime);
+					FVector Miss = RelPos + RelVel * TimeToClosest; // from the collider to us at the closest approach
+					Miss.Z = 0.;
+					// Full sizes, not the scaled predictive radius (PredictiveAvoidanceRadiusScale shrinks it): the gap
+					// must really fit both bodies.
+					const FVector::FReal Needed = SelfAvoidRadius + Collider.Radius + CVarRTS_AvoidClearanceMargin.GetValueOnAnyThread();
+					const FVector::FReal MissDist = Miss.Size();
+					if (TimeToClosest > 0.05 && MissDist < Needed)
+					{
+						FVector Side = MissDist > 1. ? Miss / MissDist : FVector::ZeroVector;
+						if (Side.IsZero())
+						{
+							// Dead head-on: everybody turns to its own right, so two units pick opposite sides.
+							const FVector Dir = RelVel.GetSafeNormal2D();
+							Side = FVector(-Dir.Y, Dir.X, 0.);
+						}
+						// Both make way when the other one can (each covers half the gap).
+						const FVector::FReal Half = (Collider.bCanAvoid && Collider.bIsMoving) ? 0.5 : 1.;
+						const FVector::FReal SideSpeed = ClearanceGain * Half * (Needed - MissDist) / FMath::Max<FVector::FReal>(TimeToClosest, 0.15);
+						ClearanceForce += Side * FMath::Min<FVector::FReal>(SideSpeed, MaxSteerAccel) * Collider.PredictiveWeightScale;
+					}
+				}
 
 #if WITH_MASSGAMEPLAY_DEBUG
 				// Display close agent
@@ -1264,6 +1405,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			} // close entities loop
 
 			SteeringForce *= NearStartScaling * NearEndScaling;
+			SteeringForce += ClearanceForce;
 
 			// CLIENT-ONLY: weaken so local moving-avoidance doesn't fight the authoritative reconciler.
 			// NOTE: this lambda runs on Mass WORKER threads -> must use GetValueOnAnyThread() (GetValueOnGameThread()
@@ -1271,6 +1413,15 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			const float ClientMoveAvoidScale = (World && World->IsNetMode(NM_Client))
 				? CVarRTS_ClientMovingAvoidanceForceScale.GetValueOnAnyThread() : 1.f;
 			Force.Value = UE::MassNavigation::ClampVector(SteeringForce, MaxSteerAccel) * ClientMoveAvoidScale; // Assume unit mass
+
+			if (CVarRTS_AvoidDiag.GetValueOnAnyThread() != 0 && FlugCharList.Num() > 0 && FlugCharList[EntityIt].bUseBoxComponent
+				&& FMath::Fmod(CurrentTime, 0.25) < DeltaTime)
+			{
+				const FVector AgentPart = SteeringForce - OldSteeringForce;
+				UE_LOG(LogTemp, Warning, TEXT("[AvoidDiag] raw=%d e=%d speed=%.0f desVel=%.0f maxAcc=%.0f radius=%.0f reach=%.0f close=%d colliders=%d agentForce=(%.0f,%.0f) final=(%.0f,%.0f) startScale=%.2f endScale=%.2f"),
+					CloseEntities.Num(), Entity.Index, AgentVelocity.Size2D(), DesVel.Size2D(), MaxSteerAccel, SelfAvoidRadius, DetectionDistance,
+					ClosestObstacles.Num(), Colliders.Num(), AgentPart.X, AgentPart.Y, Force.Value.X, Force.Value.Y, NearStartScaling, NearEndScaling);
+			}
 
 #if WITH_MASSGAMEPLAY_DEBUG
 			const FVector AgentAvoidSteeringForce = SteeringForce - OldSteeringForce;

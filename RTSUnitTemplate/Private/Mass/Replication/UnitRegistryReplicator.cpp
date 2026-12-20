@@ -524,7 +524,7 @@ AUnitRegistryReplicator* AUnitRegistryReplicator::GetOrSpawn(UWorld& World)
 	}
 	GLastAttempt.Add(&World, Now);
 
-	for (TActorIterator<AUnitRegistryReplicator> It(&World); It; ++It)
+	if (TActorIterator<AUnitRegistryReplicator> It(&World); It)
 	{
 		GCache.Add(&World, *It);
 		return *It;

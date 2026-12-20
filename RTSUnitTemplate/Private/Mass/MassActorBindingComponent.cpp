@@ -1245,6 +1245,7 @@ void UMassActorBindingComponent::InitializeMassEntityStatsFromOwner(FMassEntityM
             CharFrag->bIsFlying = UnitOwner->IsFlying; // Assuming direct property access
             const ABuildingBase* KeepHeightBuilding = Cast<ABuildingBase>(UnitOwner);
             CharFrag->bKeepSpawnHeight = KeepHeightBuilding && KeepHeightBuilding->bKeepSpawnHeight;
+            CharFrag->bIsBuilding = KeepHeightBuilding != nullptr;
         	CharFrag->FlyHeight = UnitOwner->FlyHeight;
 
             CharFrag->bCanOnlyAttackFlying = UnitOwner->CanOnlyAttackFlying;

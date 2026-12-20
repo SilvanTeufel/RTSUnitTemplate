@@ -56,7 +56,7 @@ AUnitRegistryReplicator* URTSWorldCacheSubsystem::GetRegistry(bool bAllowSpawnOn
 		return nullptr;
 	}
 	// Try to find existing
-	for (TActorIterator<AUnitRegistryReplicator> It(World); It; ++It)
+	if (TActorIterator<AUnitRegistryReplicator> It(World); It)
 	{
 		CachedRegistry = *It;
 		return *It;
@@ -83,7 +83,7 @@ AUnitClientBubbleInfo* URTSWorldCacheSubsystem::GetBubble(bool bAllowSpawnOnServ
 	{
 		return nullptr;
 	}
-	for (TActorIterator<AUnitClientBubbleInfo> It(World); It; ++It)
+	if (TActorIterator<AUnitClientBubbleInfo> It(World); It)
 	{
 		CachedBubble = *It;
 		return *It;

@@ -215,7 +215,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 	AUnitRegistryReplicator* RegistryActor = nullptr;
 	TMap<int32, FMassNetworkID> AuthoritativeByUnitIndex;
 	TMap<FName, FMassNetworkID> AuthoritativeByOwnerName;
-	for (TActorIterator<AUnitRegistryReplicator> It(World); It; ++It)
+	if (TActorIterator<AUnitRegistryReplicator> It(World); It)
 	{
 		RegistryActor = *It;
 		for (const FUnitRegistryItem& Item : RegistryActor->Registry.Items)
@@ -223,7 +223,6 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 			if (Item.UnitIndex != INDEX_NONE) AuthoritativeByUnitIndex.Add(Item.UnitIndex, Item.NetID);
 			if (Item.OwnerName != NAME_None) AuthoritativeByOwnerName.Add(Item.OwnerName, Item.NetID);
 		}
-		break;
 	}
 
 	TMap<uint32, FMassEntityHandle> GlobalNetToEntity;

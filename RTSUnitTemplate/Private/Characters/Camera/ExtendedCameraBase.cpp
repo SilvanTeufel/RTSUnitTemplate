@@ -1930,7 +1930,7 @@ void AExtendedCameraBase::SwitchControllerStateMachine(const FInputActionValue& 
             	{
 
             	}break;
-            case 1: CameraControllerBase->SelectUnitsWithTag(CameraControllerBase->KeyTagCtrlW, CameraControllerBase->SelectableTeamId); break; break;
+            case 1: CameraControllerBase->SelectUnitsWithTag(CameraControllerBase->KeyTagCtrlW, CameraControllerBase->SelectableTeamId); break;
             case 111: HandleState_StopMoveW(CameraControllerBase); break;
             case 2: HandleState_MoveS(CameraControllerBase); break;
             case 222: HandleState_StopMoveS(CameraControllerBase); break;

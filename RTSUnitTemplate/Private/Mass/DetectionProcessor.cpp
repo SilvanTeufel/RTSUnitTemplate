@@ -13,6 +13,15 @@
 #include "Async/Async.h"
 #include "Mass/Signals/UnitSignalingProcessor.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "HAL/IConsoleManager.h"
+
+// DIAGNOSE 20.12.2026 (boss cocoons with Health > 0 were never attacked): every 2 s, for each effect area in the
+// target list, the nearest enemy detector and every check of the target scan. 0 = off.
+static TAutoConsoleVariable<int32> CVarRTS_DiagEffectAreaTarget(
+	TEXT("RTS.Diag.EffectAreaTarget"),
+	0,
+	TEXT("1 = log why effect areas (e.g. boss cocoons) are or are not picked as targets ([EATarget])."),
+	ECVF_Default);
 
 
 
@@ -208,6 +217,17 @@ void UDetectionProcessor::Execute(
     
     TArray<FDetectorUnitInfo> DetectorUnits;
     DetectorUnits.Reserve(256);
+    int32 DiagPotentialAreas = 0;
+    if (CVarRTS_DiagEffectAreaTarget.GetValueOnGameThread() != 0)
+    {
+        for (const FMassEntityHandle& P : PotentialTargets)
+        {
+            if (EntityManager.IsEntityActive(P) && DoesEntityHaveTag(EntityManager, P, FMassIsEffectAreaTag::StaticStruct()))
+            {
+                ++DiagPotentialAreas;
+            }
+        }
+    }
     
     
     EntityQuery.ForEachEntityChunk(Context,
@@ -241,6 +261,52 @@ void UDetectionProcessor::Execute(
             });
         }
     });
+
+    if (CVarRTS_DiagEffectAreaTarget.GetValueOnGameThread() != 0)
+    {
+        static double LastDiagTime = -100.0;
+        const double DiagNow = World->GetTimeSeconds();
+        if (DiagNow - LastDiagTime > 2.0)
+        {
+            LastDiagTime = DiagNow;
+            int32 TargetAreas = 0;
+            for (const FTargetUnitInfo& Tgt : TargetUnits)
+            {
+                if (!DoesEntityHaveTag(EntityManager, Tgt.Entity, FMassIsEffectAreaTag::StaticStruct()))
+                {
+                    continue;
+                }
+                ++TargetAreas;
+                const FDetectorUnitInfo* Nearest = nullptr;
+                float NearestDistSq = TNumericLimits<float>::Max();
+                for (const FDetectorUnitInfo& Det : DetectorUnits)
+                {
+                    if (Det.Stats && Det.Stats->TeamId != Tgt.Stats->TeamId)
+                    {
+                        const float D = FVector::DistSquared2D(Det.Location, Tgt.Location);
+                        if (D < NearestDistSq) { NearestDistSq = D; Nearest = &Det; }
+                    }
+                }
+                UE_LOG(LogTemp, Warning,
+                    TEXT("[EATarget] area %d team %d hp %.0f age %.1f sinceDeath %.1f flying %d invisible %d radius %.0f | nearest enemy detector %d at %.0f: sight %.0f canAttack %d onlyGround %d onlyFlying %d focused %d target %d valid %d allied %d"),
+                    Tgt.Entity.Index, Tgt.Stats->TeamId, Tgt.Stats->Health,
+                    DiagNow - Tgt.State->BirthTime, DiagNow - Tgt.State->DeathTime,
+                    Tgt.Char ? (Tgt.Char->bIsFlying ? 1 : 0) : -1, Tgt.Char ? (Tgt.Char->bIsInvisible ? 1 : 0) : -1,
+                    Tgt.Char ? Tgt.Char->CapsuleRadius : -1.f,
+                    Nearest ? Nearest->Entity.Index : -1, Nearest ? FMath::Sqrt(NearestDistSq) : -1.f,
+                    Nearest ? Nearest->Stats->SightRadius : -1.f,
+                    Nearest ? (Nearest->State->CanAttack ? 1 : 0) : -1,
+                    Nearest && Nearest->Char ? (Nearest->Char->bCanOnlyAttackGround ? 1 : 0) : -1,
+                    Nearest && Nearest->Char ? (Nearest->Char->bCanOnlyAttackFlying ? 1 : 0) : -1,
+                    Nearest ? (Nearest->TargetFrag->IsFocusedOnTarget ? 1 : 0) : -1,
+                    Nearest ? Nearest->TargetFrag->TargetEntity.Index : -1,
+                    Nearest ? (Nearest->TargetFrag->bHasValidTarget ? 1 : 0) : -1,
+                    Nearest && Nearest->Alliance ? ((Nearest->Alliance->AlliedTeamsMask & (1LL << Tgt.Stats->TeamId)) ? 1 : 0) : -1);
+            }
+            UE_LOG(LogTemp, Warning, TEXT("[EATarget] potential areas %d, areas in target list %d, detectors %d"),
+                DiagPotentialAreas, TargetAreas, DetectorUnits.Num());
+        }
+    }
 
     // 3) For each detector, scan every other unit to pick BestEntity / CurrentStillViable
     TArray<FMassEntityHandle> AlertNeighbours; // detectors that found a new enemy this pass (AllyAlertRadius)

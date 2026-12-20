@@ -21,6 +21,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Engine/World.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "Steering/MassSteeringFragments.h"
 
 // IDEA 1 — CLIENT render smoothing. The unit ACTOR's position is hard-copied from the authoritative Mass
 // FTransformFragment every frame (no smoothing) -> any residual high-frequency jitter in the fragment (10Hz
@@ -53,6 +54,35 @@ UActorTransformSyncProcessor::UActorTransformSyncProcessor()
     bAutoRegisterWithProcessingPhases = true;
     bRequiresGameThreadExecution = true;
     // Optional ExecutionOrder settings...
+}
+
+// Units stuck between others (20.12.2026 user report: "rotation jitter when they get stuck"): their velocity is only
+// the sum of the shoves from all sides - small and turning every frame - and the hull followed it back and forth.
+// 1 = below ~60 % of the wanted speed the facing blends towards the steering direction (path direction), shoved
+// backwards it keeps facing the steering direction. 0 = old behaviour (facing follows the velocity alone).
+static TAutoConsoleVariable<int32> CVarRTS_StuckFacesSteering(
+	TEXT("RTS.Rotate.StuckFacesSteering"), 1,
+	TEXT("1 = slow / shoved units face their steering direction instead of the noisy velocity (no rotation jitter when stuck). 0 = old."),
+	ECVF_Default);
+
+/**
+ * Steering velocity for the stuck facing (CVarRTS_StuckFacesSteering), zero close to the move goal: there the steering
+ * points at the goal from wherever the unit is shoved to and swings round with every shove - in a formation move that
+ * doubled the turns of arriving units (measured 20.12.2026: 26 instead of 2 direction changes within 300 uu of the goal).
+ * Zero = the old facing (velocity only).
+ */
+static FVector SteeringForFacing(const TConstArrayView<FMassSteeringFragment>& SteeringList,
+    const TConstArrayView<FMassMoveTargetFragment>& MoveTargetList, int32 Index, const FVector& Location)
+{
+    if (SteeringList.Num() == 0)
+    {
+        return FVector::ZeroVector;
+    }
+    if (MoveTargetList.Num() > 0 && FVector::DistSquared2D(MoveTargetList[Index].Center, Location) < FMath::Square(300.f))
+    {
+        return FVector::ZeroVector;
+    }
+    return SteeringList[Index].DesiredVelocity;
 }
 
 static TAutoConsoleVariable<int32> CVarRTS_SkmDiag(
@@ -148,6 +178,7 @@ void UActorTransformSyncProcessor::ConfigureQueries(const TSharedRef<FMassEntity
         EntityQuery.Initialize(EntityManager);
         EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
         EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadOnly);
+        EntityQuery.AddRequirement<FMassSteeringFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
         EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadOnly);
         EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
         EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadWrite);
@@ -196,6 +227,7 @@ void UActorTransformSyncProcessor::ConfigureQueries(const TSharedRef<FMassEntity
 		ClientEntityQuery.Initialize(EntityManager);
 		ClientEntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
 		ClientEntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadOnly);
+		ClientEntityQuery.AddRequirement<FMassSteeringFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 		ClientEntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadOnly);
 		ClientEntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
 		ClientEntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadWrite);
@@ -703,7 +735,7 @@ void UActorTransformSyncProcessor::HandleGroundAndHeight(const AUnitBase* UnitBa
 
 }
 
-void UActorTransformSyncProcessor::RotateTowardsMovement(AUnitBase* UnitBase, const FVector& CurrentVelocity, const FMassCombatStatsFragment& Stats, const FMassAgentCharacteristicsFragment& Char, const FMassAIStateFragment& State, const FVector& CurrentActorLocation, float ActualDeltaTime, FTransform& InOutMassTransform) const
+void UActorTransformSyncProcessor::RotateTowardsMovement(AUnitBase* UnitBase, const FVector& CurrentVelocity, const FVector& DesiredVelocity, const FMassCombatStatsFragment& Stats, const FMassAgentCharacteristicsFragment& Char, const FMassAIStateFragment& State, const FVector& CurrentActorLocation, float ActualDeltaTime, FTransform& InOutMassTransform) const
 {
     FQuat CurrentQuat = InOutMassTransform.GetRotation();
     FRotator CurrentRot = CurrentQuat.Rotator();
@@ -713,6 +745,26 @@ void UActorTransformSyncProcessor::RotateTowardsMovement(AUnitBase* UnitBase, co
     {
         FVector LookAtDir = CurrentVelocity;
         LookAtDir.Z = 0.f;
+        // Stuck / shoved: blend from the velocity to the steering direction (see CVarRTS_StuckFacesSteering).
+        const FVector Desired2D(DesiredVelocity.X, DesiredVelocity.Y, 0.f);
+        const float DesiredSpeed = Desired2D.Size();
+        if (CVarRTS_StuckFacesSteering.GetValueOnAnyThread() != 0 && DesiredSpeed > 10.f)
+        {
+            const FVector DesiredDir = Desired2D / DesiredSpeed;
+            const float Speed = LookAtDir.Size();
+            const FVector VelDir = Speed > 1.f ? LookAtDir / Speed : DesiredDir;
+            // Full velocity facing between 60 % and 120 % of the wanted speed, pure steering facing below 30 % (stuck)
+            // and above 160 % (a shove from a neighbour carries it faster than it walks - measured up to 2.5x with
+            // single-frame turns of 75 deg while a Vector squeezed through a block of idle units).
+            const float SpeedRatio = Speed / DesiredSpeed;
+            float VelocityWeight = FMath::Clamp((SpeedRatio - 0.3f) / 0.3f, 0.f, 1.f)
+                * FMath::Clamp((1.6f - SpeedRatio) / 0.4f, 0.f, 1.f);
+            if ((VelDir | DesiredDir) < -0.2f)
+            {
+                VelocityWeight = 0.f; // pushed backwards: do not turn around
+            }
+            LookAtDir = VelDir * VelocityWeight + DesiredDir * (1.f - VelocityWeight);
+        }
         if (LookAtDir.Normalize())
         {
             FQuat DesiredQuat = LookAtDir.ToOrientationQuat();
@@ -723,14 +775,24 @@ void UActorTransformSyncProcessor::RotateTowardsMovement(AUnitBase* UnitBase, co
 
     // Deadzone like RotateTowardsTarget: small sideways nudges of the velocity (avoidance, separation) must not swing
     // the hull - every one of them turned the tank a little and the turn fed back into the next push (05.12.2026).
-    if (Char.RotatesToMovement && FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentRot.Yaw, TargetYaw)) < 3.f)
+    // Heavy units (18.12.2026, "tanks wobble when they touch others"): the deadzone grows with the push weight
+    // (3 deg for a soldier, up to 9 deg for a tank) and small corrections turn at half speed - a bump from a
+    // neighbour no longer swings the hull; real turns (path corners) still go at full speed.
+    const float PushWeight = Char.GetPushWeight();
+    const float Heaviness = FMath::Clamp(FMath::Loge(FMath::Max(PushWeight, 1.f)) / FMath::Loge(16.f), 0.f, 1.f);
+    const float DeltaToTarget = FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentRot.Yaw, TargetYaw));
+    if (Char.RotatesToMovement && DeltaToTarget < 3.f + 6.f * Heaviness)
     {
         TargetYaw = CurrentRot.Yaw;
     }
 
     if (Char.RotatesToMovement)
     {
-        const float RotationSpeedDeg = Stats.RotationSpeed * Char.RotationSpeed;
+        float RotationSpeedDeg = Stats.RotationSpeed * Char.RotationSpeed;
+        if (DeltaToTarget < 30.f)
+        {
+            RotationSpeedDeg *= 1.f - 0.5f * Heaviness;
+        }
         if (RotationSpeedDeg > KINDA_SMALL_NUMBER)
         {
             CurrentRot.Yaw = FMath::FixedTurn(CurrentRot.Yaw, TargetYaw, RotationSpeedDeg * ActualDeltaTime);
@@ -1144,6 +1206,8 @@ void UActorTransformSyncProcessor::ExecuteClient(FMassEntityManager& EntityManag
         const TConstArrayView<FMassCombatStatsFragment> StatsList = ChunkContext.GetFragmentView<FMassCombatStatsFragment>();
         TArrayView<FMassAgentCharacteristicsFragment> CharList = ChunkContext.GetMutableFragmentView<FMassAgentCharacteristicsFragment>();
         const TConstArrayView<FMassVelocityFragment> VelocityList = ChunkContext.GetFragmentView<FMassVelocityFragment>();
+        const TConstArrayView<FMassSteeringFragment> SteeringList = ChunkContext.GetFragmentView<FMassSteeringFragment>();
+        const TConstArrayView<FMassMoveTargetFragment> FacingMoveTargetList = ChunkContext.GetFragmentView<FMassMoveTargetFragment>();
         const TConstArrayView<FMassAIStateFragment> StateList = ChunkContext.GetFragmentView<FMassAIStateFragment>();
         TArrayView<FMassAITargetFragment> TargetList = ChunkContext.GetMutableFragmentView<FMassAITargetFragment>();
         const TConstArrayView<FMassRepresentationLODFragment> LODFragments = ChunkContext.GetFragmentView<FMassRepresentationLODFragment>();
@@ -1344,7 +1408,7 @@ void UActorTransformSyncProcessor::ExecuteClient(FMassEntityManager& EntityManag
             // (bRotatesToMovementWhileAttacking) fehlte dieselbe Ausnahme.
             else if ((!bShouldRotateToTarget && UnitBase->GetUnitState() != UnitData::Casting && (!bIsIdle || bIdleWalkingBack)) || (bRotatesToMovementWhileAttacking && bIsMoving && UnitBase->GetUnitState() != UnitData::Casting))
             {
-                RotateTowardsMovement(UnitBase, VelocityList[i].Value, StatsList[i], CharList[i], StateList[i], FinalLocation, ActualDeltaTime, MassTransform);
+                RotateTowardsMovement(UnitBase, VelocityList[i].Value, SteeringForFacing(SteeringList, FacingMoveTargetList, i, FinalLocation), StatsList[i], CharList[i], StateList[i], FinalLocation, ActualDeltaTime, MassTransform);
             }
             else
             {
@@ -1592,6 +1656,8 @@ void UActorTransformSyncProcessor::ExecuteServer(FMassEntityManager& EntityManag
         const TConstArrayView<FMassCombatStatsFragment> StatsList = ChunkContext.GetFragmentView<FMassCombatStatsFragment>();
         TArrayView<FMassAgentCharacteristicsFragment> CharList = ChunkContext.GetMutableFragmentView<FMassAgentCharacteristicsFragment>();
         const TConstArrayView<FMassVelocityFragment> VelocityList = ChunkContext.GetFragmentView<FMassVelocityFragment>();
+        const TConstArrayView<FMassSteeringFragment> SteeringList = ChunkContext.GetFragmentView<FMassSteeringFragment>();
+        const TConstArrayView<FMassMoveTargetFragment> FacingMoveTargetList = ChunkContext.GetFragmentView<FMassMoveTargetFragment>();
         const TConstArrayView<FMassAIStateFragment> StateList = ChunkContext.GetFragmentView<FMassAIStateFragment>();
         TArrayView<FMassAITargetFragment> TargetList = ChunkContext.GetMutableFragmentView<FMassAITargetFragment>();
 
@@ -1761,7 +1827,7 @@ void UActorTransformSyncProcessor::ExecuteServer(FMassEntityManager& EntityManag
             // (bRotatesToMovementWhileAttacking) fehlte dieselbe Ausnahme.
             else if ((!bShouldRotateToTarget && UnitBase->GetUnitState() != UnitData::Casting && (!bIsIdle || bIdleWalkingBack)) || (bRotatesToMovementWhileAttacking && bIsMoving && UnitBase->GetUnitState() != UnitData::Casting))
             {
-                RotateTowardsMovement(UnitBase, VelocityList[i].Value, StatsList[i], CharList[i], StateList[i], CurrentActorLocation, ActualDeltaTime, MassTransform);
+                RotateTowardsMovement(UnitBase, VelocityList[i].Value, SteeringForFacing(SteeringList, FacingMoveTargetList, i, CurrentActorLocation), StatsList[i], CharList[i], StateList[i], CurrentActorLocation, ActualDeltaTime, MassTransform);
             }
             else
             {

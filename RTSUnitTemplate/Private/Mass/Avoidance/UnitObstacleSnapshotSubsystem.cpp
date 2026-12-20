@@ -10,6 +10,7 @@
 #include "MassNavigationFragments.h"
 #include "Avoidance/MassAvoidanceFragments.h"
 #include "Mass/UnitMassTag.h"
+#include "HAL/IConsoleManager.h"
 
 void UUnitObstacleSnapshotSubsystem::Rebuild(const FNavigationObstacleHashGrid2D& Grid)
 {
@@ -108,7 +109,10 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 	// muesste UUnitMovingAvoidanceProcessor weiterhin lebende EntityViews ueber FREMDE Entitaeten
 	// bauen und koennte deshalb nicht parallel laufen.
 	Snapshot->ResetAgents();
-	EntityQuery.ForEachEntityChunk(Context, [Snapshot](FMassExecutionContext& ChunkContext)
+	// RTS.Avoid.UseBoxRadius (UnitMovingAvoidanceProcessor.cpp): vehicles are a pill of their box for the others.
+	static IConsoleVariable* UseBoxRadiusVar = IConsoleManager::Get().FindConsoleVariable(TEXT("RTS.Avoid.UseBoxRadius"));
+	const bool bUseBoxRadius = !UseBoxRadiusVar || UseBoxRadiusVar->GetInt() != 0;
+	EntityQuery.ForEachEntityChunk(Context, [Snapshot, bUseBoxRadius](FMassExecutionContext& ChunkContext)
 	{
 		const int32 Count = ChunkContext.GetNumEntities();
 		const TConstArrayView<FTransformFragment> TransformList = ChunkContext.GetFragmentView<FTransformFragment>();
@@ -122,6 +126,7 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 		const bool bHasVelocity = VelocityList.Num() > 0;
 		const bool bHasMoveTarget = MoveTargetList.Num() > 0;
 		const bool bHasColliderFragment = ColliderList.Num() > 0;
+		const bool bIdleChunk = ChunkContext.DoesArchetypeHaveTag<FMassStateIdleTag>();
 
 		for (int32 i = 0; i < Count; ++i)
 		{
@@ -133,6 +138,8 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 			Data.AgentRadius = RadiusList[i].Radius;
 			Data.Velocity = bHasVelocity ? VelocityList[i].Value : FVector::ZeroVector;
 			Data.PushWeight = CharList.Num() > 0 ? CharList[i].GetPushWeight() : 1.f;
+			Data.bIsVehicle = Data.PushWeight >= RTSPushWeight::HeavyRatio;
+			Data.bIdleState = bIdleChunk;
 
 			// Genau die Bedeutung aus dem alten Code: bCanAvoid == "hat ueberhaupt ein
 			// Bewegungsziel", und ohne Bewegungsziel gilt der Nachbar als beweglich.
@@ -155,6 +162,30 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 					Data.ColliderType = 1;
 					Data.ColliderRadius = Pill.Radius;
 					Data.PillHalfLength = Pill.HalfLength;
+				}
+
+				// Vehicles with a tagged BoxCollision (19.12.2026, "vehicles do not take their size into account"): the
+				// collider came from the capsule, which is much smaller than a tank - others avoided a small circle in
+				// the middle of it. Now a pill along the long box axis: radius = half width, ends at the box ends.
+				if (bUseBoxRadius && CharList.Num() > 0 && CharList[i].bUseBoxComponent)
+				{
+					const float Ex = CharList[i].BoxExtent.X;
+					const float Ey = CharList[i].BoxExtent.Y;
+					if (Ex > KINDA_SMALL_NUMBER && Ey > KINDA_SMALL_NUMBER)
+					{
+						const float HalfWidth = FMath::Min(Ex, Ey);
+						const float HalfLength = FMath::Abs(Ex - Ey);
+						if (Ey > Ex)
+						{
+							// Long axis is the actor's right vector; Forward is only used to lay out the pill.
+							Data.Forward = Xf.GetRotation().GetRightVector();
+						}
+						Data.ColliderRadius = FMath::Max(Data.ColliderRadius, HalfWidth);
+						Data.PillHalfLength = HalfLength;
+						Data.ColliderType = HalfLength > 1.f ? 1 : 0;
+						Data.AgentRadius = FMath::Max(Data.AgentRadius, FMath::Max(Ex, Ey));
+						Data.bIsVehicle = true;
+					}
 				}
 			}
 

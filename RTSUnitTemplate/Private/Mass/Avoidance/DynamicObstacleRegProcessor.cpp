@@ -9,7 +9,14 @@
 #include "Mass/UnitMassTag.h"
 #include "NavigationSystem.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "HAL/IConsoleManager.h"
 
+
+static TAutoConsoleVariable<int32> CVarRTS_AvoidMovingObstacles(
+	TEXT("RTS.Avoid.MovingObstacles"),
+	1,
+	TEXT("1 = moving units are in the avoidance obstacle grid (they avoid each other before they touch), 0 = only standing units (old)."),
+	ECVF_Default);
 
 namespace
 {
@@ -64,6 +71,52 @@ void UDynamicObstacleRegProcessor::ConfigureQueries(const TSharedRef<FMassEntity
 
 	SetupQuery(IdleObstacleQuery);
 	IdleObstacleQuery.AddTagRequirement<FMassStateIdleTag>(EMassFragmentPresence::All);
+
+	MovingObstacleQuery.Initialize(EntityManager);
+	MovingObstacleQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
+	MovingObstacleQuery.AddRequirement<FMassAvoidanceColliderFragment>(EMassFragmentAccess::ReadOnly);
+	MovingObstacleQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
+	MovingObstacleQuery.AddTagRequirement<FUnitMassTag>(EMassFragmentPresence::All);
+	MovingObstacleQuery.AddTagRequirement<FMassStateIdleTag>(EMassFragmentPresence::None); // IdleObstacleQuery has them
+	MovingObstacleQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
+	MovingObstacleQuery.AddTagRequirement<FMassStateDisableObstacleTag>(EMassFragmentPresence::None);
+	MovingObstacleQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
+	MovingObstacleQuery.RegisterWithProcessor(*this);
+}
+
+void UDynamicObstacleRegProcessor::AddMovingObstacles(FMassExecutionContext& Context, UMassNavigationSubsystem& NavSys)
+{
+	int32 Added = 0;
+	ON_SCOPE_EXIT
+	{
+		static IConsoleVariable* DiagVar = IConsoleManager::Get().FindConsoleVariable(TEXT("RTS.Avoid.Diag"));
+		if (DiagVar && DiagVar->GetInt() != 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[AvoidDiag] moving obstacles added=%d"), Added);
+		}
+	};
+	MovingObstacleQuery.ForEachEntityChunk(Context, [this, &NavSys, &Added](FMassExecutionContext& ChunkContext)
+	{
+		const auto Transforms = ChunkContext.GetFragmentView<FTransformFragment>();
+		const auto Colliders = ChunkContext.GetFragmentView<FMassAvoidanceColliderFragment>();
+		const auto CharList = ChunkContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
+		for (int32 i = 0; i < ChunkContext.GetNumEntities(); ++i)
+		{
+			if (CharList[i].bIsFlying || CharList[i].bIsBuilding)
+			{
+				continue;
+			}
+			// No navmesh projection here (the standing pass needs it for buildings in their nav hole): a moving unit is on
+			// the navmesh by definition, and this runs for every moving unit.
+			float Radius = Colliders[i].GetCircleCollider().Radius;
+			if (CharList[i].bUseBoxComponent)
+			{
+				Radius = FMath::Max(Radius, FMath::Max(CharList[i].BoxExtent.X, CharList[i].BoxExtent.Y));
+			}
+			AddSingleObstacleToGrid(NavSys, ChunkContext.GetEntity(i), Transforms[i].GetTransform().GetLocation(), Radius);
+			++Added;
+		}
+	});
 }
 // --- Main Execution ---
 
@@ -109,6 +162,10 @@ void UDynamicObstacleRegProcessor::Execute(FMassEntityManager& EntityManager, FM
     ProcessQuery(RepairObstacleQuery);
     ProcessQuery(PauseObstacleQuery);
     ProcessQuery(IdleObstacleQuery);
+    if (CVarRTS_AvoidMovingObstacles.GetValueOnGameThread() != 0)
+    {
+        AddMovingObstacles(Context, *NavSys);
+    }
 }
 
 void UDynamicObstacleRegProcessor::CollectAndProcessObstacles(FMassExecutionContext& Context, FMassEntityQuery& Query, UMassNavigationSubsystem& NavSys)

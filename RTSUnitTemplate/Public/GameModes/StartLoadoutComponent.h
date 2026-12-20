@@ -8,6 +8,15 @@
 #include "Core/StartLoadoutTypes.h"
 #include "StartLoadoutComponent.generated.h"
 
+class AWaypoint;
+/** Options for spawning loadout units (namespace scope: clang rejects NSDMI-based default args of nested structs). */
+struct FStartLoadoutSpawnOptions
+{
+	AWaypoint* Waypoint = nullptr;
+	bool bSelectable = true;
+	UnitData::EState State = UnitData::None;
+};
+
 class ACameraControllerBase;
 class AUnitBase;
 class AWaypoint;
@@ -274,12 +283,7 @@ private:
 		FText Hint;
 	};
 
-	struct FSpawnOptions
-	{
-		AWaypoint* Waypoint = nullptr;
-		bool bSelectable = true;
-		UnitData::EState State = UnitData::None;
-	};
+	using FSpawnOptions = FStartLoadoutSpawnOptions;
 
 	void OpenSelection(const FSelection& Selection);
 	void OpenDifficultySelection();

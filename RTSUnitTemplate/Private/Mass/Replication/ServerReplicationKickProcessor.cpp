@@ -401,10 +401,9 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 			}
 
 			ACustomControllerBase* AnyController = nullptr;
-			for (TActorIterator<ACustomControllerBase> It(World); It; ++It)
+			if (TActorIterator<ACustomControllerBase> It(World); It)
 			{
 				AnyController = *It;
-				break;
 			}
 
 			if (AnyController)

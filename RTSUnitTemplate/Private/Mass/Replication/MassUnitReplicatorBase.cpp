@@ -125,10 +125,9 @@ static float GetBubbleNetUpdateHz()
 static AUnitClientBubbleInfo* GetOrSpawnBubble(UWorld& World)
 {
 	AUnitClientBubbleInfo* Bubble = nullptr;
-	for (TActorIterator<AUnitClientBubbleInfo> It(&World); It; ++It)
+	if (TActorIterator<AUnitClientBubbleInfo> It(&World); It)
 	{
 		Bubble = *It;
-		break;
 	}
 	if (!Bubble && World.GetNetMode() != NM_Client)
 	{

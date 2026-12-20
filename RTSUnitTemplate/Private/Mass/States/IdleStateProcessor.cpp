@@ -25,6 +25,11 @@ static TAutoConsoleVariable<int32> CVarRTS_IdleDiag(
 	TEXT("RTS.IdleDiag"), 0,
 	TEXT("1 = loggt Einheiten, die mit Ziel in Idle bleiben, samt der blockierenden Bedingung."));
 
+static TAutoConsoleVariable<int32> CVarRTS_IdleStopsStaleMove(
+	TEXT("RTS.IdleStopsStaleMove"), 1,
+	TEXT("1 = a unit that stays Idle (server) has a still running move action stopped (Stand, speed 0). ")
+	TEXT("0 = old behaviour: the mover keeps driving Idle units towards an old MoveTarget."));
+
 // ...
 
 UIdleStateProcessor::UIdleStateProcessor(): EntityQuery()
@@ -458,6 +463,22 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
                     SwitchToRunState(EntityManager, ChunkContext, Entity, StateFrag);
                     continue;
                 }
+            }
+
+            // Idle means STANDING - a move action that is still running has to stop.
+            //
+            // Every way out of Idle that walks somewhere switched to Run above. A unit that gets here
+            // stays Idle, but its MoveTarget may still carry an old move with full speed: the arrival
+            // in RunStateProcessor stops it, other ways into Idle (spawn with a waypoint, abilities,
+            // state resets) do not. UnitMovementProcessor drives Idle units too, so such a unit kept
+            // walking towards that point, was pushed back by whatever blocked it, and swung there and
+            // back in its Idle state (measured 19.12.2026 at the start base: +-30 uu every half
+            // second, speed 150-480, target 125 uu away, for minutes).
+            if (CVarRTS_IdleStopsStaleMove.GetValueOnAnyThread() != 0
+                && MoveTargetList[i].GetCurrentAction() == EMassMovementAction::Move
+                && MoveTargetList[i].DesiredSpeed.Get() > KINDA_SMALL_NUMBER)
+            {
+                StopMovement(MoveTargetList[i], World);
             }
 
             // Ensure units stay where they are if target is lost later.
