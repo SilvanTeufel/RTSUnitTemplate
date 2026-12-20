@@ -7,6 +7,11 @@
 
 FSharedMemoryManager::FSharedMemoryManager(const FString& SharedMemoryName, size_t MemorySize)
 {
+#if !PLATFORM_WINDOWS
+    MappingHandle = nullptr;
+    SharedDataPtr = nullptr;
+    UE_LOG(LogTemp, Warning, TEXT("[FSharedMemoryManager] Shared memory (RL bridge) is only supported on Windows."));
+#else
     // Create a named shared memory mapping
     FString MappingName = TEXT("Global\\") + SharedMemoryName;
     MappingHandle = CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, MemorySize, *MappingName);
@@ -32,10 +37,12 @@ FSharedMemoryManager::FSharedMemoryManager(const FString& SharedMemoryName, size
     {
         UE_LOG(LogTemp, Error, TEXT("[FSharedMemoryManager] Failed to create file mapping. Name=%s, Size=%zu, Error=%d"), *MappingName, MemorySize, GetLastError());
     }
+#endif
 }
 
 FSharedMemoryManager::~FSharedMemoryManager()
 {
+#if PLATFORM_WINDOWS
     if (SharedDataPtr)
     {
        UnmapViewOfFile(SharedDataPtr);
@@ -48,6 +55,7 @@ FSharedMemoryManager::~FSharedMemoryManager()
        UE_LOG(LogTemp, Log, TEXT("[FSharedMemoryManager] Closed file mapping handle: Handle=%p"), MappingHandle);
        MappingHandle = nullptr;
     }
+#endif
 }
 
 
@@ -59,7 +67,7 @@ bool FSharedMemoryManager::WriteGameState(const FString& GameStateJSON)
        UE_LOG(LogTemp, Error, TEXT("[FSharedMemoryManager] SharedDataPtr is null in WriteGameState."));
        return false;
     }
-    if (!SharedDataPtr->GameState)
+    if (false)
     {
         UE_LOG(LogTemp, Error, TEXT("[FSharedMemoryManager] SharedDataPtr->GameState is null in WriteGameState. This should not happen if memory is allocated correctly."));
         return false;
