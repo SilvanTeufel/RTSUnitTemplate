@@ -52,6 +52,11 @@ static const FISMAnimationData* FindISMRowForStateOrIdle(UDataTable* Table, TEnu
     {
         if (const FISMAnimationData* Row = reinterpret_cast<const FISMAnimationData*>(It.Value))
         {
+            // Step rows (Left/Right/Backward) are only chosen through RTSResolveISMRow.
+            if (Row->MoveDirection != EISMAnimDirection::Forward)
+            {
+                continue;
+            }
             if (Row->AnimState == State)
             {
                 ExactMatch = Row;
@@ -74,6 +79,29 @@ static const FISMAnimationData* FindISMRowForStateOrIdle(UDataTable* Table, TEnu
     }
 
     return ExactMatch ? ExactMatch : IdleMatch;
+}
+
+// Row for State played in Direction: the step row (MoveDirection == Direction) if the table has one,
+// otherwise the ordinary row of the state. A pushed unit without side-step clips shows its run clip.
+static const FISMAnimationData* RTSResolveISMRow(UDataTable* Table, TEnumAsByte<UnitData::EState> State, uint8 Direction,
+    bool* bOutIdleFallback = nullptr)
+{
+    if (Table && Direction != static_cast<uint8>(EISMAnimDirection::Forward))
+    {
+        for (const TPair<FName, uint8*>& It : Table->GetRowMap())
+        {
+            const FISMAnimationData* Row = reinterpret_cast<const FISMAnimationData*>(It.Value);
+            if (Row && Row->AnimState == State && static_cast<uint8>(Row->MoveDirection) == Direction)
+            {
+                if (bOutIdleFallback)
+                {
+                    *bOutIdleFallback = false;
+                }
+                return Row;
+            }
+        }
+    }
+    return FindISMRowForStateOrIdle(Table, State, bOutIdleFallback);
 }
 
 // Skeletal counterpart of FindISMRowForStateOrIdle above: exact row, else the Idle row, else nullptr.
@@ -166,6 +194,17 @@ static TAutoConsoleVariable<float> CVarRTS_AnimSpeedCouplingMaxHz(
 static TAutoConsoleVariable<float> CVarRTS_AnimSpeedCouplingStep(
     TEXT("RTS.AnimSpeedCouplingStep"), 0.06f,
     TEXT("Relative change of the coupled play rate before the instance data is rewritten (fewer render updates)."),
+    ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarRTS_PushStep(
+    TEXT("RTS.PushStep"), 1,
+    TEXT("1 = a standing unit (Idle, PatrolIdle, Pause, Attack) that is pushed shows its locomotion clip - the ")
+    TEXT("Left/Right/Backward step row of its table when pushed that way. 0 = it slides in its standing pose."),
+    ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarRTS_PushStepDiag(
+    TEXT("RTS.PushStepDiag"), 0,
+    TEXT("[PushStep] for the selected unit (or all with 2): start/end of a push step, net speed and direction."),
     ECVF_Default);
 
 static TAutoConsoleVariable<int32> CVarRTS_AnimSpeedDiag(
@@ -325,6 +364,8 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 
                 bool bStandingStill = false;
                 bool bGleitet = false;
+                bool bPushStep = false;
+                uint8 ShownDirection = static_cast<uint8>(EISMAnimDirection::Forward);
                 float MeasuredSpeed = -1.f;
                 float CoupledGroundSpeed = -1.f;
                 FAnimStandWatch* DiagWatch = nullptr;
@@ -408,6 +449,7 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                         {
                             Watch.LastLocation = Location;
                             Watch.FensterStart = Location;
+                            Watch.StepWindowStart = Location;
                             Watch.bHasLocation = true;
                         }
                         else
@@ -623,12 +665,109 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                                 bGleitet = true;
                                 bStehtStill = false;
                             }
+
+                            // ---- Push step -------------------------------------------------------
+                            //
+                            // The separation pass shoves standing units (Pause and Attack hold their
+                            // ground but still yield to each other, PatrolIdle is pushed like a runner),
+                            // usually by 20-60 uu/s - far below AnimGleitTempo. They slid across the
+                            // ground in their standing pose. Now: net displacement over a short window
+                            // above PushStepMinSpeed shows the locomotion clip, and the direction of the
+                            // shove relative to the body picks the Left/Right/Backward step row.
+                            const bool bAttacking = RealState == UnitData::Attack;
+                            const bool bPushStepState = bStillstandsZustand || RealState == UnitData::Pause || bAttacking;
+                            if (CVarRTS_PushStep.GetValueOnGameThread() != 0 && bAnimStandFix && bPushStepState && !bHoldKeepsIdlePose)
+                            {
+                                Watch.StepWindowTime += ChunkDeltaTime;
+                                if (Watch.StepWindowTime >= PushStepWindowSeconds)
+                                {
+                                    FVector Disp = Location - Watch.StepWindowStart;
+                                    Disp.Z = 0.f;
+                                    const float NetSpeed = Disp.Size2D() / Watch.StepWindowTime;
+                                    const float MinSpeed = bAttacking ? PushStepMinSpeedAttacking : PushStepMinSpeed;
+                                    if (NetSpeed >= MinSpeed)
+                                    {
+                                        if (!Watch.bPushStepping)
+                                        {
+                                            Watch.PushStepShownSeconds = 0.f;
+                                        }
+                                        Watch.bPushStepping = true;
+                                        Watch.PushStepStillSeconds = 0.f;
+                                        Watch.StepDisplacement = Disp;
+                                    }
+                                    Watch.StepWindowStart = Location;
+                                    Watch.StepWindowTime = 0.f;
+                                }
+                                if (Watch.bPushStepping)
+                                {
+                                    Watch.PushStepShownSeconds += ChunkDeltaTime;
+                                    Watch.PushStepStillSeconds = (MeasuredSpeed <= AnimStandSpeedThreshold)
+                                        ? Watch.PushStepStillSeconds + ChunkDeltaTime : 0.f;
+                                    if (Watch.PushStepStillSeconds >= PushStepOffSeconds
+                                        && Watch.PushStepShownSeconds >= PushStepMinShowSeconds)
+                                    {
+                                        Watch.bPushStepping = false;
+                                    }
+                                }
+                                bPushStep = Watch.bPushStepping;
+                            }
+                            else
+                            {
+                                Watch.bPushStepping = false;
+                                Watch.StepWindowStart = Location;
+                                Watch.StepWindowTime = 0.f;
+                            }
+
+                            // Direction of the shove (or glide) seen from the body. Hysteresis of 10
+                            // degrees so a push along a sector border does not flip the clip.
+                            if (bPushStep || bGleitet)
+                            {
+                                const FVector Shove = bPushStep ? Watch.StepDisplacement : (Location - Watch.FensterStart);
+                                if (Shove.SizeSquared2D() > 1.f)
+                                {
+                                    const FVector Local = TransformList[i].GetTransform().GetRotation().UnrotateVector(Shove);
+                                    const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)); // + = right
+                                    const float AbsAngle = FMath::Abs(Angle);
+                                    auto SectorOf = [this](float A, float Abs, float Bias, uint8 Current) -> uint8
+                                    {
+                                        const float Fwd = PushStepForwardHalfAngle;
+                                        const float Bwd = 180.f - PushStepForwardHalfAngle;
+                                        const uint8 F = static_cast<uint8>(EISMAnimDirection::Forward);
+                                        const uint8 B = static_cast<uint8>(EISMAnimDirection::Backward);
+                                        const uint8 S = static_cast<uint8>(A >= 0.f ? EISMAnimDirection::Right : EISMAnimDirection::Left);
+                                        // Keep the current sector while the angle is within Bias of it.
+                                        if (Current == F && Abs <= Fwd + Bias) return F;
+                                        if (Current == B && Abs >= Bwd - Bias) return B;
+                                        if (Current == S && Abs > Fwd - Bias && Abs < Bwd + Bias) return S;
+                                        return Abs <= Fwd ? F : (Abs >= Bwd ? B : S);
+                                    };
+                                    Watch.StepDirection = SectorOf(Angle, AbsAngle, 10.f, Watch.StepDirection);
+                                }
+                                ShownDirection = Watch.StepDirection;
+                            }
+
+                            if ((bPushStep || Watch.DiagLastStepDir != 0xFF)
+                                && CVarRTS_PushStepDiag.GetValueOnGameThread() != 0
+                                && (CVarRTS_PushStepDiag.GetValueOnGameThread() == 2 || RTSDiagIstAusgewaehlt(UnitBase)))
+                            {
+                                const uint8 DiagDir = bPushStep ? ShownDirection : 0xFF;
+                                if (DiagDir != Watch.DiagLastStepDir)
+                                {
+                                    const UWorld* DiagWorld = UnitBase->GetWorld();
+                                    UE_LOG(LogTemp, Warning, TEXT("[PushStep] %s %s t=%.2f state=%d step=%d dir=%d net=%.0f shove=(%.0f,%.0f)"),
+                                        (DiagWorld && DiagWorld->GetNetMode() == NM_Client) ? TEXT("CLIENT") : TEXT("SERVER"),
+                                        *GetNameSafe(UnitBase), CurrentWorldTime, (int32)RealState.GetValue(), bPushStep ? 1 : 0,
+                                        (int32)ShownDirection, Watch.StepDisplacement.Size2D() / FMath::Max(PushStepWindowSeconds, 0.01f),
+                                        Watch.StepDisplacement.X, Watch.StepDisplacement.Y);
+                                    Watch.DiagLastStepDir = DiagDir;
+                                }
+                            }
                         }
                     }
                 }
 
                 const TEnumAsByte<UnitData::EState> CurrentState =
-                    bGleitet ? TEnumAsByte<UnitData::EState>(UnitData::Run)
+                    (bGleitet || bPushStep) ? TEnumAsByte<UnitData::EState>(UnitData::Run)
                     : (bAnimStandFix && bStandingStill) ? TEnumAsByte<UnitData::EState>(UnitData::Idle) : RealState;
 
                 // [HoldAnimDiag] One line per change of the real state, the shown state or the
@@ -677,7 +816,7 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                 }
 
                 // 1. Check for State Change and Update Targets
-                if (AnimFrag.LastProcessedState != CurrentState)
+                if (AnimFrag.LastProcessedState != CurrentState || AnimFrag.LastProcessedDirection != ShownDirection)
                 {
                     // Only latch LastProcessedState once the change has actually been applied. The
                     // skeletal and no-table paths always apply; the ISM path may defer (and retry next
@@ -741,8 +880,8 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                         {
                             // Exact row -> Idle fallback -> safe static pose (never leaves stale/zero data).
                             bool bIdleRuecktritt = false;
-                            const FISMAnimationData* RowData = FindISMRowForStateOrIdle(
-                                AnimFrag.ISMAnimationDataTable, CurrentState, &bIdleRuecktritt);
+                            const FISMAnimationData* RowData = RTSResolveISMRow(
+                                AnimFrag.ISMAnimationDataTable, CurrentState, ShownDirection, &bIdleRuecktritt);
                             if (bIdleRuecktritt)
                             {
                             }
@@ -910,6 +1049,7 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                     if (bCommitted)
                     {
                         AnimFrag.LastProcessedState = CurrentState;
+                        AnimFrag.LastProcessedDirection = ShownDirection;
                     }
                 }
 
@@ -923,7 +1063,7 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                     && CoupledGroundSpeed >= 0.f && CVarRTS_AnimSpeedCoupling.GetValueOnGameThread() != 0
                     && VisualFrag.VisualInstances.Num() > 0)
                 {
-                    const FISMAnimationData* Row = FindISMRowForStateOrIdle(AnimFrag.ISMAnimationDataTable, CurrentState);
+                    const FISMAnimationData* Row = RTSResolveISMRow(AnimFrag.ISMAnimationDataTable, CurrentState, ShownDirection);
                     UInstancedStaticMeshComponent* TargetISM = VisualFrag.VisualInstances[0].TargetISM.Get();
                     const int32 InstanceIndex = VisualFrag.VisualInstances[0].InstanceIndex;
                     if (Row && Row->NoSlideSpeed > KINDA_SMALL_NUMBER

@@ -11,6 +11,20 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "UnitAnimationProcessor.generated.h"
 
+/**
+ * Direction a locomotion clip moves the unit, seen from the unit itself.
+ * Forward is every ordinary row. Left/Right/Backward rows are only played while a standing unit is
+ * pushed (separation, crowd) in that direction - a side step instead of sliding.
+ */
+UENUM(BlueprintType)
+enum class EISMAnimDirection : uint8
+{
+    Forward,
+    Left,
+    Right,
+    Backward
+};
+
 USTRUCT(BlueprintType)
 struct FISMAnimationData : public FTableRowBase
 {
@@ -43,6 +57,14 @@ struct FISMAnimationData : public FTableRowBase
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animations", meta = (ClampMin = "0.0"))
     float NoSlideSpeed = 0.0f;
+
+    /**
+     * Forward: an ordinary row, looked up by AnimState.
+     * Left/Right/Backward: a step clip for the Run state, shown while a STANDING unit (Idle, PatrolIdle,
+     * Pause, Attack) is pushed that way. Without such a row the pushed unit shows the Run row.
+     */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animations")
+    EISMAnimDirection MoveDirection = EISMAnimDirection::Forward;
 };
 
 USTRUCT()
@@ -79,6 +101,10 @@ struct RTSUNITTEMPLATE_API FUnitAnimationFragment : public FMassFragment
 
     UPROPERTY(Transient)
     TEnumAsByte<UnitData::EState> LastProcessedState = UnitData::None;
+
+    /** EISMAnimDirection of the clip written together with LastProcessedState. */
+    UPROPERTY(Transient)
+    uint8 LastProcessedDirection = 0;
 
     /**
      * Wohin die Instanzdaten zuletzt geschrieben wurden.
@@ -258,6 +284,17 @@ protected:
         // over ~0.25 s. Per-frame speed jumps on the client (reconcile snaps), so one frame is no measure.
         float    SmoothedSpeed = 0.f;
         float    LastCoupledRateLog = -1.f;
+
+        // PUSH STEP: a standing unit that is shoved (separation, crowd) shows steps instead of sliding.
+        // Net displacement over a short window, so a reconcile wobble on the client does not count.
+        FVector  StepWindowStart = FVector::ZeroVector;
+        float    StepWindowTime = 0.f;
+        FVector  StepDisplacement = FVector::ZeroVector;
+        bool     bPushStepping = false;
+        float    PushStepShownSeconds = 0.f;
+        float    PushStepStillSeconds = 0.f;
+        uint8    StepDirection = 0;      // EISMAnimDirection
+        uint8    DiagLastStepDir = 0xFF;
     };
     TMap<FMassEntityHandle, FAnimStandWatch> AnimStandWatches;
 
@@ -332,4 +369,31 @@ protected:
 
     /** So lange ohne messbare Verschiebung, und die Laufanimation des Gleitens endet wieder. */
     float AnimGleitAusSekunden = 0.15f;
+
+    /**
+     * Push step: a unit in Idle, PatrolIdle or Pause that is shoved at least this fast (net over
+     * PushStepWindowSeconds) shows its locomotion clip - the side-step row when it is shoved sideways.
+     * Far below AnimGleitTempo: a separation push moves a unit 20-60 uu/s.
+     */
+    UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
+    float PushStepMinSpeed = 25.f;
+
+    /** Same for a unit in Attack: higher, so the attack clip is only interrupted by a real shove. */
+    UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
+    float PushStepMinSpeedAttacking = 60.f;
+
+    UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
+    float PushStepWindowSeconds = 0.2f;
+
+    /** A started step is shown at least this long (one visible step instead of a twitch). */
+    UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
+    float PushStepMinShowSeconds = 0.4f;
+
+    /** Ends after this long without displacement. */
+    UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
+    float PushStepOffSeconds = 0.2f;
+
+    /** Half width of the forward/backward sectors in degrees; the rest is left/right. */
+    UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
+    float PushStepForwardHalfAngle = 50.f;
 };
