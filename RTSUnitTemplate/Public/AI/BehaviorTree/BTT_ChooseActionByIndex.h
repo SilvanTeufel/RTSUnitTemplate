@@ -3,7 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "BehaviorTree/Tasks/BTTask_BlackboardBase.h"
-#include "Characters/Camera/RL/InferenceComponent.h"
+#include "AI/RL/InferenceComponent.h"
 #include "BTT_ChooseActionByIndex.generated.h"
 
 UCLASS()

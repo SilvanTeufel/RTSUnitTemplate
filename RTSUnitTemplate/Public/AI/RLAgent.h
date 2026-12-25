@@ -35,12 +35,12 @@ protected:
     TObjectPtr<UInferenceComponent> InferenceComponent;
 
     /**
-     * Die zuletzt gewaehlte Gruppe, die tatsaechlich Einheiten hatte (camera_state der Aktionen 0-9).
-     * -1 = noch keine. Gebraucht, weil Gruppenwahl und Faehigkeitsdruck im Aktionsraum getrennt sind:
-     * gemessen am 01.09.2026 treffen 61 % der Faehigkeitsdruecke des Netzes eine leere Auswahl,
-     * bei der Regel-KI kein einziger - die packt beides in EINE Entscheidung.
+     * The last selected group that actually had units (camera_state of actions 0-9).
+     * -1 = none yet. Needed because group selection and ability press are separate in the action space:
+     * measured on 01.09.2026, 61 % of the network's ability presses hit an empty selection,
+     * not a single one for the rule AI - it packs both into ONE decision.
      */
-    int32 LetzteAuswahlTaste = -1;
+    int32 LastSelectionKey = -1;
 
     /**
      * Spawn location, used to pick this agent's own "RLAgentCameraBounds" box when the level contains one
@@ -81,21 +81,21 @@ public:
     bool bActionAimsAtTransporter = false;
 
     /**
-     * Richtet den Angriffsbefehl der KI auf das naechste gegnerische GEBAEUDE statt auf den Boden
-     * unter dem Agenten.
+     * Directs the AI's attack command to the nearest enemy BUILDING instead of the ground
+     * under the agent.
      *
-     * Ohne das zielt der Angriffsbefehl dorthin, wo die KI-Kamera gerade steht. Fuer die Regel-KI
-     * ist das folgenlos - sie geht ueber IssueDirectAttackMove mit eigener Zielwahl. Fuer das NETZ
-     * war es der Grund, warum es ueberhaupt nie angreift: es muesste erst die Kamera an den Feind
-     * fahren und dann angreifen, und diese Verkettung gelingt ihm praktisch nie. Gemessen ueber
-     * 34 Partien: Team 1 (Netz) NULL Angriffsbefehle, Team 2 (Regeln) bis zu 90 - bei besserer
-     * Bauleistung des Netzes.
+     * Without this the attack command aims where the AI camera currently stands. For the rule AI
+     * that is irrelevant - it goes through IssueDirectAttackMove with its own target choice. For the NETWORK
+     * it was the reason why it never attacks at all: it would first have to move the camera to the enemy
+     * and then attack, and it practically never manages this chaining. Measured over
+     * 34 matches: team 1 (network) ZERO attack commands, team 2 (rules) up to 90 - with better
+     * construction performance of the network.
      *
-     * Gebaeude als Ziel, weil sie stehen bleiben; dieselbe Begruendung wie bei
-     * bPreferBuildingTargets im Regel-Entscheider. Findet sich keines, bleibt es beim
-     * urspruenglichen Punkt.
+     * Buildings as targets because they stay put; the same reasoning as for
+     * bPreferBuildingTargets in the rule decider. If none is found, the
+     * original point stays.
      *
-     * Wirkt ausschliesslich im ARLAgent, also nur fuer die KI.
+     * Only takes effect in ARLAgent, so only for the AI.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|AI")
     bool bAimAttackAtNearestEnemyBuilding = true;

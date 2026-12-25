@@ -136,23 +136,23 @@ struct FGameStateData
 	int32 LastActionIndex = -1;
 
 	/**
-	 * Verstrichene Spielzeit in Sekunden.
+	 * Elapsed game time in seconds.
 	 *
-	 * Der Lehrer liest sie unmittelbar: jede Regelzeile hat ein GameTimeCap [Min, Max], und eine
-	 * Zeile ausserhalb ihres Fensters faellt stillschweigend durch. Im Zustandsvektor kam die Zeit
-	 * bisher ueberhaupt nicht vor - dieselbe Spielsituation fuehrte damit in Minute 2 und Minute 12
-	 * zu verschiedenen richtigen Antworten, und das Klonen konnte den Unterschied nicht sehen.
+	 * The teacher reads it directly: every rule row has a GameTimeCap [Min, Max], and a
+	 * row outside its window silently falls through. So far the time did not appear in the state vector
+	 * at all - the same game situation thus led to different correct answers in minute 2 and minute 12,
+	 * and cloning could not see the difference.
 	 */
 	UPROPERTY(BlueprintReadWrite, Category = RLAgent)
 	float GameTimeSeconds = 0.0f;
 
-	// Bereits BEAUFTRAGTE, noch nicht fertige Bauten je Hotkey-Tag (die Bauwarteschlange).
+	// Already ORDERED, not yet finished buildings per hotkey tag (the build queue).
 	//
-	// Der Lehrer zaehlt in CountByClassTag mit bIncludePendingAreas=true, also einschliesslich der
-	// geplanten Flaechen - genau deshalb baut er eine MatterForge nicht zweimal. Der Vektor kannte
-	// nur die FERTIGEN Einheiten; fuer das Netz sah ein bereits erteilter Bauauftrag aus wie gar
-	// kein Auftrag, und es beauftragte erneut. Das ist einer der Innenzustaende, die der
-	// Abschlussbericht vom 29.08. als Erklaerung fuer die 54,5-Prozent-Grenze benannt hat.
+	// The teacher counts in CountByClassTag with bIncludePendingAreas=true, i.e. including the
+	// planned areas - exactly why it does not build a MatterForge twice. The vector only knew
+	// the FINISHED units; for the network an already issued build order looked like no
+	// order at all, and it ordered again. This is one of the inner states that the
+	// final report of 29.08. named as the explanation for the 54.5 percent limit.
 	UPROPERTY(BlueprintReadWrite, Category = RLAgent) int32 Alt1TagPendingBuildCount = 0;
 	UPROPERTY(BlueprintReadWrite, Category = RLAgent) int32 Alt2TagPendingBuildCount = 0;
 	UPROPERTY(BlueprintReadWrite, Category = RLAgent) int32 Alt3TagPendingBuildCount = 0;
@@ -354,19 +354,19 @@ public:
 	FString ChooseJsonAction(const FGameStateData& GameState);
 
 	/**
-	 * Aktionsindex der letzten Netz-Entscheidung, -1 solange keine gefallen ist.
-	 * Gebraucht fuer die Aufnahme im Selbstspiel: ohne den Index kann eine vom Netz gespielte
-	 * Partie nicht als Trainingsdaten zurueckfliessen (die Regel-KI hat ihren eigenen Haken im
-	 * Decider, der Modellpfad hatte keinen).
+	 * Action index of the last network decision, -1 while none has been made.
+	 * Needed for recording in self-play: without the index a match played by the network
+	 * cannot flow back as training data (the rule-based AI has its own hook in the
+	 * Decider, the model path had none).
 	 */
 	UFUNCTION(BlueprintPure, Category = "AI|RL")
 	int32 GetLastChosenActionIndex() const { return LastChosenActionIndex; }
 
 	/**
-	 * Nachtragen, was in diesem Zug tatsaechlich gespielt wurde, wenn nicht das Netz entschieden hat.
-	 * Gebraucht fuer die DAgger-Mischung (rts.rl.dagger.beta): dort uebernimmt zeitweise die Regel-KI,
-	 * und ohne dieses Nachtragen sieht das Netz im naechsten Zug ein veraltetes LastActionIndex - der
-	 * Zustandsvektor wiche dann systematisch von dem ab, auf dem trainiert wurde.
+	 * Record afterwards what was actually played in this move if it was not the network that decided.
+	 * Needed for the DAgger mix (rts.rl.dagger.beta): there the rule-based AI takes over at times,
+	 * and without this the network sees a stale LastActionIndex on the next move - the
+	 * state vector would then systematically deviate from what was trained on.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "AI|RL")
 	void SetLastChosenActionIndex(int32 ActionIndex) { LastChosenActionIndex = ActionIndex; }
@@ -463,16 +463,19 @@ private:
 	/** Action this component chose last, fed back as the LastActionIndex feature on the next inference. */
 	int32 LastChosenActionIndex = -1;
 
+	/** State of the latest network decision; the attack command (action 54) needs its tag counts. */
+	FGameStateData LastDecisionState;
+
 	/**
 	 * Turns the network's raw scores into one action - greedily, or by sampling the softmax when
 	 * rts.ai.rl.temperature is above zero. See the CVar for why a cloned policy needs the latter.
 	 */
-	// Nicht mehr static: die Aktionsmaske braucht die aktuelle Auswahl des Controllers.
+	// No longer static: the action mask needs the controller's current selection.
 	int32 SelectActionFromScores(const TArray<float>& Scores);
 
-	/** Trifft dieser Faehigkeitsdruck bei der aktuellen Auswahl ueberhaupt eine Faehigkeit?
-	 *  Nur fuer die Aktionen 10-15 relevant, alles andere ist immer moeglich. */
-	bool IstAktionMoeglich(int32 ActionIndex) const;
+	/** Does this ability press hit any ability at all with the current selection?
+	 *  Only relevant for actions 10-15, everything else is always possible. */
+	bool IsActionPossible(int32 ActionIndex) const;
 
 	static float GetSamplingTemperature();
 
@@ -488,19 +491,19 @@ private:
 	TArray<FRLAction> ActionSpace;
 
 	/**
-	 * DIAGNOSE (bleibt stehen bis abbestellt): zaehlt, welche Aktionen das Netz tatsaechlich waehlt.
+	 * DIAGNOSTICS (stays until cancelled): counts which actions the network actually picks.
 	 *
-	 * Anlass: in 34 gemessenen Partien hat Team 1 (Netz) NULL Angriffsbefehle abgesetzt, Team 2
-	 * (Regeln) bis zu 90 - bei vergleichbarer oder besserer Bauleistung des Netzes. Es baut also
-	 * eine Armee und schickt sie nie los. Ohne diese Zaehlung ist nicht zu unterscheiden, ob das
-	 * Netz den Angriffsschritt gar nicht waehlt oder ihn waehlt und er wirkungslos bleibt.
+	 * Reason: in 34 measured matches team 1 (network) issued ZERO attack orders, team 2
+	 * (rules) up to 90 - with comparable or better building performance by the network. So it builds
+	 * an army and never sends it off. Without this count it cannot be told whether the
+	 * network does not pick the attack step at all or picks it and it has no effect.
 	 */
-	TArray<int32> AktionsZaehler;
-	int32 AktionenSeitBericht = 0;
-	double LetzterAktionsBericht = 0.0;
+	TArray<int32> ActionCounter;
+	int32 ActionsSinceReport = 0;
+	double LastActionReport = 0.0;
 
-	/** Schreibt die Verteilung der gewaehlten Aktionen und setzt das Fenster zurueck. */
-	void BerichteAktionsverteilung();
+	/** Writes the distribution of chosen actions and resets the window. */
+	void ReportsActionDistribution();
 
 	// Old behavior (RL) - renamed from ChooseJsonAction
 	FString GetActionFromRLModel(const FGameStateData& GameState);

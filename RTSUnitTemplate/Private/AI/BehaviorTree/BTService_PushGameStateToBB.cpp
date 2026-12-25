@@ -1,13 +1,14 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Characters/Camera/BehaviorTree/BTService_PushGameStateToBB.h"
+#include "AI/BehaviorTree/BTService_PushGameStateToBB.h"
+#include "Core/RTSLog.h"
 
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "Kismet/GameplayStatics.h"
-#include "Characters/Camera/RLAgent.h"
+#include "AI/RLAgent.h"
 #include "Controller/PlayerController/ExtendedControllerBase.h"
-#include "Characters/Camera/RL/InferenceComponent.h" // for FGameStateData
-#include "Characters/Camera/BehaviorTree/RTSBTController.h"
+#include "AI/RL/InferenceComponent.h" // for FGameStateData
+#include "AI/BehaviorTree/RTSBTController.h"
 #include "HAL/IConsoleManager.h"
 
 // Console variable to force a TeamId at runtime (for debugging / setups without controller possession)
@@ -34,9 +35,6 @@ UBTService_PushGameStateToBB::UBTService_PushGameStateToBB()
 void UBTService_PushGameStateToBB::OnBecomeRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
 {
 	Super::OnBecomeRelevant(OwnerComp, NodeMemory);
-	if (bDebug) UE_LOG(LogTemp, Log, TEXT("BTService_PushGameStateToBB: BecomeRelevant on %s (owner=%s) Interval=%.3f RandDev=%.3f bCallTickOnSearchStart=%s bRestartTimerOnEachActivation=%s"),
-		*GetNameSafe(OwnerComp.GetCurrentTree()), *GetNameSafe(OwnerComp.GetOwner()),
-		Interval, RandomDeviation, bCallTickOnSearchStart ? TEXT("true") : TEXT("false"), bRestartTimerOnEachActivation ? TEXT("true") : TEXT("false"));
 	// Do an immediate push so we get data even if the branch deactivates quickly
 	PushOnce(OwnerComp);
 }
@@ -44,8 +42,6 @@ void UBTService_PushGameStateToBB::OnBecomeRelevant(UBehaviorTreeComponent& Owne
 void UBTService_PushGameStateToBB::OnCeaseRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
 {
 	Super::OnCeaseRelevant(OwnerComp, NodeMemory);
-	if (bDebug) UE_LOG(LogTemp, Log, TEXT("BTService_PushGameStateToBB: CeaseRelevant on %s (owner=%s)"),
-		*GetNameSafe(OwnerComp.GetCurrentTree()), *GetNameSafe(OwnerComp.GetOwner()));
 }
 
 void UBTService_PushGameStateToBB::TickNode(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds)
@@ -53,10 +49,6 @@ void UBTService_PushGameStateToBB::TickNode(UBehaviorTreeComponent& OwnerComp, u
 	Super::TickNode(OwnerComp, NodeMemory, DeltaSeconds);
 
 	TickCounter++;
-	if (bDebug && TickCounter % 10 == 1)
-	{
-		UE_LOG(LogTemp, Log, TEXT("BTService_PushGameStateToBB: TickNode entered (count=%d)"), TickCounter);
-	}
 
 	PushOnce(OwnerComp);
 }
@@ -66,14 +58,12 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 	UWorld* World = OwnerComp.GetWorld();
 	if (!World)
 	{
-		if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Early return, World is null."));
 		return;
 	}
 
 	UBlackboardComponent* BB = OwnerComp.GetBlackboardComponent();
 	if (!BB)
 	{
-		if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Early return, BlackboardComponent is null. Ensure UseBlackboard was called and a valid Blackboard asset is set on the BT."));
 		return;
 	}
 
@@ -102,7 +92,6 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 		if (CVarTeam >= 0)
 		{
 			TeamId = CVarTeam;
-			if (bDebug) UE_LOG(LogTemp, Log, TEXT("BTService_PushGameStateToBB: Using TeamId from cvar r.RTSBT.ForcedTeamId=%d"), TeamId);
 		}
 	}
 
@@ -111,7 +100,6 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 		TeamId = BB->GetValueAsInt(TeamIdBBKey);
 		if (TeamId < 0)
 		{
-			if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: TeamIdBBKey '%s' is set but value is %d. Will try other sources."), *TeamIdBBKey.ToString(), TeamId);
 		}
 	}
 
@@ -148,7 +136,6 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 
 	if (!RLAgent)
 	{
-		if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Early return, no ARLAgent found in world to provide GameState."));
 		return;
 	}
 
@@ -176,14 +163,12 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 			if (AExtendedControllerBase* AnyCtrl = Cast<AExtendedControllerBase>(AllCtrls[0]))
 			{
 				TeamId = AnyCtrl->SelectableTeamId;
-				if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Using world-fallback controller '%s' team id %d."), *GetNameSafe(AnyCtrl), TeamId);
 			}
 		}
 	}
 
 	if (TeamId < 0)
 	{
-		if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Early return, could not resolve TeamId. Consider setting ForcedTeamId or TeamIdBBKey on the service."));
 		return;
 	}
 
@@ -194,7 +179,6 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 		if (KeyName.IsNone()) return;
 		if (BB->GetKeyID(KeyName) == FBlackboard::InvalidKey)
 		{
-			if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Key '%s' NOT FOUND in Blackboard!"), *KeyName.ToString());
 			return;
 		}
 		BB->SetValueAsFloat(KeyName, Value);
@@ -205,7 +189,6 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
 		if (KeyName.IsNone()) return;
 		if (BB->GetKeyID(KeyName) == FBlackboard::InvalidKey)
 		{
-			if (bDebug) UE_LOG(LogTemp, Warning, TEXT("BTService_PushGameStateToBB: Key '%s' NOT FOUND in Blackboard!"), *KeyName.ToString());
 			return;
 		}
 		BB->SetValueAsInt(KeyName, Value);
@@ -274,20 +257,11 @@ void UBTService_PushGameStateToBB::PushOnce(UBehaviorTreeComponent& OwnerComp)
  if (bDebug && (Now - LastDebugPrintTime >= DebugPrintInterval))
  {
      LastDebugPrintTime = Now;
-     UE_LOG(LogTemp, Log, TEXT("BTService_PushGameStateToBB: Pushed BB (TeamId=%d) -> MyUnits=%d EnemyUnits=%d MyHP=%.1f EnemyHP=%.1f"),
-         TeamId, GS.MyUnitCount, GS.EnemyUnitCount, GS.MyTotalHealth, GS.EnemyTotalHealth);
-     UE_LOG(LogTemp, Log, TEXT("  Resources -> Prim=%.1f/%.1f Sec=%.1f/%.1f Ter=%.1f/%.1f Rare=%.1f/%.1f Epic=%.1f/%.1f Leg=%.1f/%.1f"),
-         GS.PrimaryResource, GS.MaxPrimaryResource, GS.SecondaryResource, GS.MaxSecondaryResource, GS.TertiaryResource, GS.MaxTertiaryResource,
-         GS.RareResource, GS.MaxRareResource, GS.EpicResource, GS.MaxEpicResource, GS.LegendaryResource, GS.MaxLegendaryResource);
-     UE_LOG(LogTemp, Log, TEXT("  Positions -> Agent=(%.0f,%.0f,%.0f) AvgFriendly=(%.0f,%.0f,%.0f) AvgEnemy=(%.0f,%.0f,%.0f)"),
-         GS.AgentPosition.X, GS.AgentPosition.Y, GS.AgentPosition.Z,
-         GS.AverageFriendlyPosition.X, GS.AverageFriendlyPosition.Y, GS.AverageFriendlyPosition.Z,
-         GS.AverageEnemyPosition.X, GS.AverageEnemyPosition.Y, GS.AverageEnemyPosition.Z);
-     UE_LOG(LogTemp, Verbose, TEXT("  Tags Friendly -> Alt=[%d,%d,%d,%d,%d,%d] Ctrl=[%d,%d,%d,%d,%d,%d] Keys[QWER]=[%d,%d,%d,%d]"),
+     UE_LOG(LogRTSAI, Verbose, TEXT("  Tags Friendly -> Alt=[%d,%d,%d,%d,%d,%d] Ctrl=[%d,%d,%d,%d,%d,%d] Keys[QWER]=[%d,%d,%d,%d]"),
          GS.Alt1TagFriendlyUnitCount, GS.Alt2TagFriendlyUnitCount, GS.Alt3TagFriendlyUnitCount, GS.Alt4TagFriendlyUnitCount, GS.Alt5TagFriendlyUnitCount, GS.Alt6TagFriendlyUnitCount,
          GS.Ctrl1TagFriendlyUnitCount, GS.Ctrl2TagFriendlyUnitCount, GS.Ctrl3TagFriendlyUnitCount, GS.Ctrl4TagFriendlyUnitCount, GS.Ctrl5TagFriendlyUnitCount, GS.Ctrl6TagFriendlyUnitCount,
          GS.CtrlQTagFriendlyUnitCount, GS.CtrlWTagFriendlyUnitCount, GS.CtrlETagFriendlyUnitCount, GS.CtrlRTagFriendlyUnitCount);
-     UE_LOG(LogTemp, Verbose, TEXT("  Tags Enemy    -> Alt=[%d,%d,%d,%d,%d,%d] Ctrl=[%d,%d,%d,%d,%d,%d] Keys[QWER]=[%d,%d,%d,%d]"),
+     UE_LOG(LogRTSAI, Verbose, TEXT("  Tags Enemy    -> Alt=[%d,%d,%d,%d,%d,%d] Ctrl=[%d,%d,%d,%d,%d,%d] Keys[QWER]=[%d,%d,%d,%d]"),
          GS.Alt1TagEnemyUnitCount, GS.Alt2TagEnemyUnitCount, GS.Alt3TagEnemyUnitCount, GS.Alt4TagEnemyUnitCount, GS.Alt5TagEnemyUnitCount, GS.Alt6TagEnemyUnitCount,
          GS.Ctrl1TagEnemyUnitCount, GS.Ctrl2TagEnemyUnitCount, GS.Ctrl3TagEnemyUnitCount, GS.Ctrl4TagEnemyUnitCount, GS.Ctrl5TagEnemyUnitCount, GS.Ctrl6TagEnemyUnitCount,
          GS.CtrlQTagEnemyUnitCount, GS.CtrlWTagEnemyUnitCount, GS.CtrlETagEnemyUnitCount, GS.CtrlRTagEnemyUnitCount);

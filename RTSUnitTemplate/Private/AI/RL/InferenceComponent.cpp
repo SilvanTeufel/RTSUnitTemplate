@@ -1,6 +1,7 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-#include "Characters/Camera/RL/InferenceComponent.h"
+#include "AI/RL/InferenceComponent.h"
+#include "Core/RTSLog.h"
 #include "NNE.h"
 #include "NNEModelData.h"
 #include "NNERuntimeCPU.h" // Important: Include the specific CPU runtime header
@@ -9,23 +10,24 @@
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "AIController.h"
-#include "Characters/Camera/RLAgent.h"
+#include "AI/RLAgent.h"
+#include "AI/BehaviorTree/RTSRuleBasedDeciderComponent.h"
 #include "Controller/PlayerController/ControllerBase.h"
 #include "Controller/PlayerController/ExtendedControllerBase.h"
 #include "Characters/Unit/UnitBase.h"
 #include "HAL/IConsoleManager.h"
 
-// Ein Faehigkeitsdruck auf einen Slot, den keine der ausgewaehlten Einheiten belegt, ist ein
-// reiner Leerzug: die Aktivierung laeuft durch, es entsteht aber keine Baustelle. Gemessen am
-// 01.09.2026 im Fenster 0-60 s: Taste 1 zu 97 % und Taste 5 zu 61 % ohne Baustelle, insgesamt
-// 209 von 522 Druecken verschenkt - waehrend die Regel-KI sich auf die zwei passenden Tasten
-// beschraenkt und dort auf 0 % kommt. Das Netz hat die Randhaeufigkeit der Tasten gelernt,
-// nicht die Bedingung "welche Gruppe ist gerade gewaehlt".
-// 1 = solche Aktionen bei der Auswahl ausblenden. Betrifft nur den KI-Pfad.
-// 2 = zusaetzlich unbezahlbare Bauaktionen ausblenden.
-// 3 = leere Gruppenwahlen ausblenden (Anlauf 4, 02.09.2026).
-// 4 = den Zweitakt "waehlen, feuern" erzwingen (Anlauf 5, 19.09.2026) - siehe IstAktionMoeglich.
-static int32 GRLActionMask = 4; // Standard seit 25.10.2026: Zweitakt waehlen/feuern fuer das Netz, siehe rts.rl.actions.per.decision
+// An ability press on a slot that none of the selected units occupies is a pure
+// wasted move: the activation runs, but no construction site appears. Measured on
+// 01.09.2026 in the 0-60 s window: key 1 97 % and key 5 61 % without a construction site, 209 of
+// 522 presses wasted in total - while the rule-based AI sticks to the two matching keys
+// and gets 0 % there. The network learned the marginal frequency of the keys,
+// not the condition "which group is currently selected".
+// 1 = mask such actions for the selection. Only affects the AI path.
+// 2 = additionally mask unaffordable build actions.
+// 3 = mask empty group selections (attempt 4, 02.09.2026).
+// 4 = enforce the two-beat "select, fire" (attempt 5, 19.09.2026) - see IsActionPossible.
+static int32 GRLActionMask = 4; // Default since 25.10.2026: two-beat select/fire for the network, see rts.rl.actions.per.decision
 static FAutoConsoleVariableRef CVarRLActionMask(
     TEXT("rts.rl.action.mask"),
     GRLActionMask,
@@ -94,12 +96,11 @@ void UInferenceComponent::BeginPlay()
     Super::BeginPlay();
 
     // Only initialize the RL model when running in RL mode. In BT mode we skip this to avoid noise and unnecessary setup.
-    // GetEffectiveBrainMode statt BrainMode: sonst meldet die Zeile "Behavior_Tree", obwohl ein
-    // Team-Override oder der Kommandozeilenschalter laengst auf das Netz zeigt - das hat beim
-    // Selbstspiel-Aufbau eine Fehlersuche gekostet. Gebaut wird das Modell ohnehin erst spaeter.
+    // GetEffectiveBrainMode instead of BrainMode: otherwise the line reports "Behavior_Tree" although a
+    // team override or the command line switch already points to the network - that cost a
+    // debugging session during the self-play setup. The model is only built later anyway.
     if (GetEffectiveBrainMode() != EBrainMode::RL_Model)
     {
-        UE_LOG(LogTemp, Log, TEXT("InferenceComponent: Skipping RL model init (BrainMode is Behavior_Tree)."));
         return;
     }
 
@@ -110,14 +111,14 @@ void UInferenceComponent::BeginPlay()
 namespace
 {
     /**
-     * Hirnmodus je Team per Kommandozeile - fuer den unbeaufsichtigten Selbstspiel-Lauf
-     * (16.08.2026). Format: "1:1,2:0" (TeamId:Modus, 1 = trainiertes Netz, 0 = Regel-KI).
+     * Brain mode per team via command line - for the unattended self-play run
+     * (16.08.2026). Format: "1:1,2:0" (TeamId:mode, 1 = trained network, 0 = rule-based AI).
      *
-     * Warum ein CVar und nicht das vorhandene rts.rl.brain-Kommando: -ExecCmds laeuft ERST NACH
-     * dem Laden der Karte. Zu dem Zeitpunkt hat die InferenceComponent ihr Modell schon
-     * uebersprungen ("Skipping RL model init (BrainMode is Behavior_Tree)") und die KI-Pawns
-     * existierten beim Ausfuehren teils noch gar nicht ("Team 1 - no AI"). Ueber -dpcvars=
-     * steht der Wert dagegen vor jeder Weltinitialisierung fest.
+     * Why a CVar and not the existing rts.rl.brain command: -ExecCmds only runs AFTER
+     * the map has loaded. By then the InferenceComponent has already skipped its model
+     * ("Skipping RL model init (BrainMode is Behavior_Tree)") and some of the AI pawns
+     * did not even exist yet when executing ("Team 1 - no AI"). Via -dpcvars=, on the other
+     * hand, the value is fixed before any world initialization.
      */
     static FString GRLBrainOverrides;
     static FAutoConsoleVariableRef CVarRLBrainOverrides(
@@ -127,20 +128,20 @@ namespace
         ECVF_Default);
 
     /**
-     * Sampling-Temperatur je Team - gemessen am 19./20.09.2026.
+     * Sampling temperature per team - measured on 19./20.09.2026.
      *
-     * Die Temperatur gehoert zum LEHRER, nicht zum Spiel. Der Xeno-Lehrer spielt eine echte
-     * Mischung; greedy liess den Agenten dort auf eine einzige Taste zusammenfallen, deshalb
-     * steht die globale Vorgabe auf 0,4. Der Singularianer-Lehrer spielt dagegen fast
-     * deterministisch: ueber 290 454 Entscheidungen folgt nach einer Gruppenwahl zu 91,3 % eine
-     * Faehigkeit, sonst zu 0,0 %. Wuerfeln zerstoert diese Politik, statt sie aufzulockern.
+     * The temperature belongs to the TEACHER, not to the game. The Xeno teacher plays a real
+     * mixture; greedy made the agent collapse onto a single key there, so the global default
+     * is 0.4. The Singularian teacher, however, plays almost deterministically: over
+     * 290,454 decisions a group selection is followed by an ability 91.3 % of the time,
+     * otherwise 0.0 %. Sampling destroys this policy instead of loosening it up.
      *
-     * Gemessen gegen PPO 33, je n = 36: Temperatur 0,4 ergab alive -68,92 (SE 8,79),
-     * Temperatur 0 ergab -22,36 (SE 2,34) - eine Differenz von +46,56 bei t = 5,12, ohne dass
-     * am Netz irgendetwas geaendert wurde.
+     * Measured against PPO 33, n = 36 each: temperature 0.4 gave alive -68.92 (SE 8.79),
+     * temperature 0 gave -22.36 (SE 2.34) - a difference of +46.56 at t = 5.12, without
+     * changing anything on the network.
      *
-     * Solange eine einzige Zahl fuer beide Fraktionen gilt, misst jede gemeinsame Reihe eine der
-     * beiden falsch. Format wie beim Hirnmodus: "1:0.4|2:0".
+     * As long as a single number applies to both factions, every joint series measures one of
+     * the two wrong. Format as for the brain mode: "1:0.4|2:0".
      */
     static FString GRLTemperatureOverrides;
     static FAutoConsoleVariableRef CVarRLTemperatureOverrides(
@@ -149,16 +150,16 @@ namespace
         TEXT("Sampling-Temperatur je Team, z.B. \"1:0.4|2:0\". Leer = globaler Wert."),
         ECVF_Default);
 
-    /** Liefert true und die Temperatur, wenn fuer dieses Team eine gesetzt ist. */
+    /** Returns true and the temperature if one is set for this team. */
     bool FindTemperatureOverride(int32 TeamId, float& OutTemperature)
     {
         if (GRLTemperatureOverrides.IsEmpty() || TeamId < 0)
         {
             return false;
         }
-        FString Normalisiert = GRLTemperatureOverrides.Replace(TEXT("|"), TEXT(","));
+        FString Normalized = GRLTemperatureOverrides.Replace(TEXT("|"), TEXT(","));
         TArray<FString> Pairs;
-        Normalisiert.ParseIntoArray(Pairs, TEXT(","), true);
+        Normalized.ParseIntoArray(Pairs, TEXT(","), true);
         for (const FString& Pair : Pairs)
         {
             FString Left, Right;
@@ -175,18 +176,18 @@ namespace
         return false;
     }
 
-    /** Liefert true und den Modus, wenn fuer dieses Team ein Override gesetzt ist. */
+    /** Returns true and the mode if an override is set for this team. */
     bool FindBrainOverride(int32 TeamId, EBrainMode& OutMode)
     {
         if (GRLBrainOverrides.IsEmpty() || TeamId < 0)
         {
             return false;
         }
-        // '|' ebenfalls als Trenner zulassen: -dpcvars= trennt seine eigenen Eintraege mit Komma,
-        // ein Komma IM Wert kaeme also gar nicht erst hier an.
-        FString Normalisiert = GRLBrainOverrides.Replace(TEXT("|"), TEXT(","));
+        // Allow '|' as a separator too: -dpcvars= separates its own entries with commas,
+        // so a comma INSIDE the value would never arrive here.
+        FString Normalized = GRLBrainOverrides.Replace(TEXT("|"), TEXT(","));
         TArray<FString> Pairs;
-        Normalisiert.ParseIntoArray(Pairs, TEXT(","), true);
+        Normalized.ParseIntoArray(Pairs, TEXT(","), true);
         for (const FString& Pair : Pairs)
         {
             FString Left, Right;
@@ -209,13 +210,13 @@ EBrainMode UInferenceComponent::GetEffectiveBrainMode() const
 {
     const int32 TeamId = ResolveOwningTeamId();
 
-    // DIAGNOSE (16.08.2026): einmal je Komponente ausgeben, was hier ankommt - ohne das laesst sich
-    // nicht unterscheiden, ob der Override leer ist oder das Team noch unbekannt.
-    static TSet<const UInferenceComponent*> Gemeldet;
-    if (!Gemeldet.Contains(this))
+    // DIAGNOSTIC (16.08.2026): print once per component what arrives here - without this you cannot
+    // tell whether the override is empty or the team is still unknown.
+    static TSet<const UInferenceComponent*> Reported;
+    if (!Reported.Contains(this))
     {
-        Gemeldet.Add(this);
-        UE_LOG(LogTemp, Warning, TEXT("[BrainDiag] TeamId=%d Override='%s' TeamMapNum=%d Default=%d"),
+        Reported.Add(this);
+        UE_LOG(LogRTSAI, Warning, TEXT("[BrainDiag] TeamId=%d Override='%s' TeamMapNum=%d Default=%d"),
                TeamId, *GRLBrainOverrides, TeamBrainMode.Num(), (int32)BrainMode);
     }
 
@@ -276,17 +277,16 @@ void UInferenceComponent::EnsureModelInitialised()
 
     if (!ModelData)
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: No ONNX model for team %d (neither a per-team entry nor QNetworkModelData)."), TeamId);
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: No ONNX model for team %d (neither a per-team entry nor QNetworkModelData)."), TeamId);
         return;
     }
 
-    UE_LOG(LogTemp, Log, TEXT("InferenceComponent: Team %d uses model '%s'."), TeamId, *GetNameSafe(ModelData));
 
     // Get the specific CPU runtime for ONNX
     TWeakInterfacePtr<INNERuntimeCPU> Runtime = GetRuntime<INNERuntimeCPU>(TEXT("NNERuntimeORTCpu"));
     if (!Runtime.IsValid())
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: NNERuntimeORTCpu could not be found!"));
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: NNERuntimeORTCpu could not be found!"));
         return;
     }
 
@@ -294,7 +294,7 @@ void UInferenceComponent::EnsureModelInitialised()
     RuntimeModel = Runtime->CreateModelCPU(ModelData);
     if (!RuntimeModel.IsValid())
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: Failed to create a CPU Model from the provided asset."));
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: Failed to create a CPU Model from the provided asset."));
         return;
     }
 
@@ -302,7 +302,7 @@ void UInferenceComponent::EnsureModelInitialised()
     ModelInstance = RuntimeModel->CreateModelInstanceCPU();
     if (!ModelInstance.IsValid())
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: Failed to create a CPU Model Instance."));
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: Failed to create a CPU Model Instance."));
         return;
     }
 
@@ -314,22 +314,36 @@ void UInferenceComponent::EnsureModelInitialised()
     // Set the input shapes for the model instance. This is a required one-time setup.
     if (ModelInstance->SetInputTensorShapes(InputShapes) != EResultStatus::Ok)
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: Failed to set the input tensor shapes."));
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: Failed to set the input tensor shapes."));
         ModelInstance.Reset(); // Invalidate the instance if setup fails
         return;
     }
 
     ModelOutputCount = ActionSpace.Num();
     {
+        // The output is [batch, actions]. Read the action count from the model's output DESCRIPTION: the
+        // resolved output shapes stay empty until the first inference, and falling back to ActionSpace.Num()
+        // then fed an older model's missing scores as 0 - measured 21.12.2026 with the 54-output zt7 after the
+        // two command actions were added: it chose them ~150 times in one match.
+        bool bResolved = false;
+        const TConstArrayView<FTensorDesc> OutDescs = ModelInstance->GetOutputTensorDescs();
+        if (OutDescs.Num() > 0)
+        {
+            const TConstArrayView<int32> Dims = OutDescs[0].GetShape().GetData();
+            if (Dims.Num() > 0 && Dims.Last() > 0)
+            {
+                ModelOutputCount = FMath::Min<int32>(ActionSpace.Num(), Dims.Last());
+                bResolved = true;
+            }
+        }
         const TConstArrayView<FTensorShape> OutShapes = ModelInstance->GetOutputTensorShapes();
-        if (OutShapes.Num() > 0 && OutShapes[0].Volume() > 0)
+        if (!bResolved && OutShapes.Num() > 0 && OutShapes[0].Volume() > 0)
         {
             // Models trained before the ability-array actions return fewer scores; size the buffer to the model.
             ModelOutputCount = FMath::Min<int32>(ActionSpace.Num(), static_cast<int32>(OutShapes[0].Volume()));
         }
     }
 
-    UE_LOG(LogTemp, Log, TEXT("InferenceComponent: Runtime model and instance created successfully (%d of %d actions)."), ModelOutputCount, ActionSpace.Num());
 }
 
 TArray<float> UInferenceComponent::ConvertStateToArray(const FGameStateData& GameStateData) const
@@ -363,69 +377,69 @@ TArray<float> UInferenceComponent::StateToArray(const FGameStateData& GameStateD
     StateArray.Add(GameStateData.MyTotalAttackDamage);
     StateArray.Add(GameStateData.EnemyTotalAttackDamage);
     
-    // Lage ORTSUNABHAENGIG statt als rohe Weltkoordinaten (20.09.2026).
+    // Situation POSITION-INDEPENDENT instead of raw world coordinates (20.09.2026).
     //
-    // Hier standen AgentPosition, AverageFriendlyPosition und AverageEnemyPosition als rohe,
-    // unnormalisierte Weltkoordinaten. Normalisiert wird aber erst beim Export, und zwar aus den
-    // TRAININGSDATEN - auf einer anderen Karte liegen genau diese neun Werte damit weit ausserhalb
-    // des Gelernten. Gemessen am 10.09.2026: bis 6,57 Sigma, waehrend die uebrigen 46 Merkmale
-    // unter 2 blieben. Auf Level_6_Survive fiel das Netz daraufhin auf drei Aktionen zusammen
-    // (1029 von 1067 Entscheidungen) und baute 3 Gebaeude, wo die Regel-KI 33 baute.
+    // AgentPosition, AverageFriendlyPosition and AverageEnemyPosition were here as raw,
+    // unnormalized world coordinates. But normalization only happens at export, from the
+    // TRAINING DATA - on another map exactly these nine values therefore lie far outside
+    // what was learned. Measured on 10.09.2026: up to 6.57 sigma, while the other 46 features
+    // stayed below 2. On Level_6_Survive the network then collapsed to three actions
+    // (1029 of 1067 decisions) and built 3 buildings where the rule-based AI built 33.
     //
-    // Die neun Werte unten tragen dieselbe Lageinformation, nur verschiebungs- und drehungsfrei:
-    // gemessen wird im Bezugssystem "eigener Schwerpunkt -> gegnerischer Schwerpunkt". Damit
-    // faellt sowohl die Verschiebung zwischen Karten weg als auch die Drehung - Level_AITest
-    // stellt die Basen diagonal, Helix_Basin nebeneinander, wodurch das eigene Y das Vorzeichen
-    // wechselte.
+    // The nine values below carry the same situational information, only free of translation and
+    // rotation: measured in the frame "own centroid -> enemy centroid". This removes both
+    // the offset between maps and the rotation - Level_AITest places the bases diagonally,
+    // Helix_Basin side by side, so the own Y changed
+    // sign.
     //
-    // Die ANZAHL bleibt neun. GetStateSize bleibt 55, die Netzform und der Python-Teil bleiben
-    // unberuehrt - aber ein mit den alten Werten trainiertes Netz ist damit wertlos und muss neu
-    // trainiert werden. Genauso die alten Aufnahmen: ihre Zeilen tragen die alten Merkmale.
+    // The COUNT stays nine. GetStateSize stays 55, the network shape and the Python part stay
+    // untouched - but a network trained with the old values is thereby worthless and must be
+    // retrained. Likewise the old recordings: their rows carry the old features.
     {
-        const FVector Eigen = GameStateData.AverageFriendlyPosition;
-        const FVector Gegner = GameStateData.AverageEnemyPosition;
+        const FVector OwnCenterValue = GameStateData.AverageFriendlyPosition;
+        const FVector Opponent = GameStateData.AverageEnemyPosition;
         const FVector Agent = GameStateData.AgentPosition;
 
-        FVector2D Vorne(Gegner.X - Eigen.X, Gegner.Y - Eigen.Y);
-        const float Basisabstand = Vorne.Size();
-        if (Basisabstand > KINDA_SMALL_NUMBER)
+        FVector2D Front(Opponent.X - OwnCenterValue.X, Opponent.Y - OwnCenterValue.Y);
+        const float BaseDistance = Front.Size();
+        if (BaseDistance > KINDA_SMALL_NUMBER)
         {
-            Vorne /= Basisabstand;
+            Front /= BaseDistance;
         }
         else
         {
-            // Fallen beide Schwerpunkte zusammen, gibt es keine Achse. Eine feste Richtung ist
-            // dann so gut wie jede andere und haelt die Werte endlich.
-            Vorne = FVector2D(1.f, 0.f);
+            // If both centroids coincide, there is no axis. A fixed direction is then
+            // as good as any and keeps the values finite.
+            Front = FVector2D(1.f, 0.f);
         }
-        const FVector2D Rechts(-Vorne.Y, Vorne.X);
+        const FVector2D RightSide(-Front.Y, Front.X);
 
-        const FVector2D ZuEigen(Agent.X - Eigen.X, Agent.Y - Eigen.Y);
-        const FVector2D ZuGegner(Agent.X - Gegner.X, Agent.Y - Gegner.Y);
+        const FVector2D ToOwnCenter(Agent.X - OwnCenterValue.X, Agent.Y - OwnCenterValue.Y);
+        const FVector2D ToEnemy(Agent.X - Opponent.X, Agent.Y - Opponent.Y);
 
-        // Der Basisabstand SELBST stand hier zuerst und fiel im Kartenvergleich mit 3,53 Sigma
-        // durch: 20199 uu auf Helix_Basin gegen 22695 uu auf Level_AITest, bei einer Streuung
-        // von nur 707 uu innerhalb einer Karte. Eine Groesse, die sich innerhalb einer Partie
-        // kaum bewegt, zwischen Karten aber deutlich, ist per Bauart ortsgebunden. Ersetzt durch
-        // den seitlichen Versatz des Agenten, auf den Basisabstand bezogen - dimensionslos.
-        StateArray.Add(Basisabstand > KINDA_SMALL_NUMBER
-            ? FVector2D::DotProduct(ZuEigen, Rechts) / Basisabstand
+        // The base distance ITSELF was here first and failed the map comparison with 3.53 sigma:
+        // 20199 uu on Helix_Basin vs. 22695 uu on Level_AITest, with a spread of
+        // only 707 uu within one map. A quantity that barely moves within a match but clearly
+        // differs between maps is location-bound by construction. Replaced by the
+        // lateral offset of the agent, relative to the base distance - dimensionless.
+        StateArray.Add(BaseDistance > KINDA_SMALL_NUMBER
+            ? FVector2D::DotProduct(ToOwnCenter, RightSide) / BaseDistance
             : 0.f);
-        StateArray.Add(FVector2D::DotProduct(ZuEigen, Vorne));
-        StateArray.Add(FVector2D::DotProduct(ZuEigen, Rechts));
-        StateArray.Add(Agent.Z - Eigen.Z);
-        StateArray.Add(FVector2D::DotProduct(ZuGegner, Vorne));
-        StateArray.Add(FVector2D::DotProduct(ZuGegner, Rechts));
-        StateArray.Add(Agent.Z - Gegner.Z);
-        // Zusaetzlich groessenunabhaengig: 0 = am eigenen Schwerpunkt, 1 = am gegnerischen.
-        StateArray.Add(Basisabstand > KINDA_SMALL_NUMBER
-            ? FVector2D::DotProduct(ZuEigen, Vorne) / Basisabstand
+        StateArray.Add(FVector2D::DotProduct(ToOwnCenter, Front));
+        StateArray.Add(FVector2D::DotProduct(ToOwnCenter, RightSide));
+        StateArray.Add(Agent.Z - OwnCenterValue.Z);
+        StateArray.Add(FVector2D::DotProduct(ToEnemy, Front));
+        StateArray.Add(FVector2D::DotProduct(ToEnemy, RightSide));
+        StateArray.Add(Agent.Z - Opponent.Z);
+        // Additionally size-independent: 0 = at the own centroid, 1 = at the enemy one.
+        StateArray.Add(BaseDistance > KINDA_SMALL_NUMBER
+            ? FVector2D::DotProduct(ToOwnCenter, Front) / BaseDistance
             : 0.f);
-        // Ebenso der rohe Hoehenunterschied der Schwerpunkte: 5,58 Sigma im Kartenvergleich
-        // (-8 uu gegen 222 uu). Als Steigung auf den Basisabstand bezogen bleibt die Aussage
-        // "liegt der Gegner hoeher oder tiefer" erhalten, ohne die Kartenhoehe mitzuschleppen.
-        StateArray.Add(Basisabstand > KINDA_SMALL_NUMBER
-            ? (Gegner.Z - Eigen.Z) / Basisabstand
+        // Likewise the raw height difference of the centroids: 5.58 sigma in the map comparison
+        // (-8 uu vs. 222 uu). As a slope relative to the base distance the statement
+        // "is the enemy higher or lower" is kept without dragging the map height along.
+        StateArray.Add(BaseDistance > KINDA_SMALL_NUMBER
+            ? (Opponent.Z - OwnCenterValue.Z) / BaseDistance
             : 0.f);
     }
 
@@ -462,10 +476,10 @@ TArray<float> UInferenceComponent::StateToArray(const FGameStateData& GameStateD
     // select-then-use decision are indistinguishable and the data cannot be learned from.
     StateArray.Add(static_cast<float>(GameStateData.LastActionIndex));
 
-    // Spielzeit und Bauwarteschlange - siehe die Begruendung an den Feldern in FGameStateData.
-    // Beides liest der Lehrer nachweislich (GameTimeCap, CountByClassTag mit bIncludePendingAreas),
-    // beides fehlte im Vektor. Anders als der zurueckgenommene 60-Werte-Versuch sind das keine
-    // plausibel klingenden Groessen, sondern genau die Abfragen aus EvaluateRuleRow.
+    // Game time and build queue - see the reasoning at the fields in FGameStateData.
+    // The teacher demonstrably reads both (GameTimeCap, CountByClassTag with bIncludePendingAreas),
+    // both were missing from the vector. Unlike the reverted 60-value attempt these are not
+    // plausible-sounding quantities but exactly the queries from EvaluateRuleRow.
     StateArray.Add(GameStateData.GameTimeSeconds);
 
     StateArray.Add(static_cast<float>(GameStateData.Alt1TagPendingBuildCount));
@@ -502,24 +516,24 @@ int32 UInferenceComponent::GetStateSize()
     // every previously trained model, so bump it deliberately and retrain - a mismatch is not reported by
     // NNE, the network just reads garbage.
     //
-    // 29.08.2026 (frueher am Tag): probeweise auf 60 erweitert (Ressourcen-Obergrenzen +
-    // Gegner-Aufteilung je Hotkey) und wieder ZURUECKGENOMMEN. Die Uebereinstimmung mit dem Lehrer
-    // blieb exakt gleich (54,5 %), im Spiel fiel der Median von 47,5 auf 30,5 ueber je 12 Partien.
-    // Die Lehre daraus: eine groessere Eingabe hilft nicht, es muessen die Groessen sein, die der
-    // Decider TATSAECHLICH abfragt.
+    // 29.08.2026 (earlier that day): tentatively extended to 60 (resource caps +
+    // enemy split per hotkey) and REVERTED again. The agreement with the teacher stayed
+    // exactly the same (54.5 %), in game the median fell from 47.5 to 30.5 over 12 matches each.
+    // The lesson: a bigger input does not help, it has to be the quantities that the
+    // decider ACTUALLY queries.
     //
-    // 29.08.2026 (Nacht): 38 -> 55. Zwei davon sind belegt, nicht vermutet:
-    //   * Spielzeit  - jede Regelzeile hat ein GameTimeCap [Min, Max] (EvaluateRuleRow).
-    //   * 16 Bauwarteschlangen-Zaehler - CountByClassTag zaehlt mit bIncludePendingAreas=true,
-    //     also die schon beauftragten Flaechen. Das ist der Grund, warum der Lehrer nicht doppelt
-    //     baut; ohne diese Zahl kann das Netz den Unterschied gar nicht sehen.
-    // Erfolgskriterium ist zuerst die Uebereinstimmung im Training (kostet keine Partie): steigt
-    // sie ueber 54,5 %, traegt der Weg. Erst dann im Spiel gegenmessen.
+    // 29.08.2026 (night): 38 -> 55. Two of them are proven, not assumed:
+    //   * Game time  - every rule row has a GameTimeCap [Min, Max] (EvaluateRuleRow).
+    //   * 16 build queue counters - CountByClassTag counts with bIncludePendingAreas=true,
+    //     i.e. also the already ordered areas. That is why the teacher does not build twice;
+    //     without this number the network cannot see the difference at all.
+    // The success criterion is first the agreement in training (costs no match): if it rises
+    // above 54.5 %, the path holds. Only then measure against it in game.
     //
-    // 24.10.2026: 65 -> 71 (sechs Xeno-Klassenzaehler, siehe EcoStateSlots).
-    // 21.10.2026: 55 -> 65. Zehn Eco-Gebaeudezaehler (fertig + geplant) am Ende, siehe
-    // FGameStateData::EcoClassCounts. Die neue Regel-KI deckelt genau diese Klassen; das Netz konnte sie nicht
-    // sehen. Das Alt-Netz ist damit ungueltig (es war ohnehin gegen die alte Regel-KI trainiert).
+    // 24.10.2026: 65 -> 71 (six Xeno class counters, see EcoStateSlots).
+    // 21.10.2026: 55 -> 65. Ten eco building counters (finished + planned) at the end, see
+    // FGameStateData::EcoClassCounts. The new rule-based AI caps exactly these classes; the network could not
+    // see them. The old network is therefore invalid (it was trained against the old rule-based AI anyway).
     return 55 + EcoStateSlots;
 }
 
@@ -527,7 +541,6 @@ FString UInferenceComponent::GetActionAsJSON(int32 ActionIndex)
 {
     if (!ActionSpace.IsValidIndex(ActionIndex))
     {
-        UE_LOG(LogTemp, Verbose, TEXT("InferenceComponent: Invalid ActionIndex %d provided."), ActionIndex);
         return TEXT("{}"); // Return an empty JSON object on error
     }
 
@@ -558,22 +571,38 @@ void UInferenceComponent::ExecuteActionFromJSON(const FString& Json)
 {
     if (Json.IsEmpty())
     {
-        UE_LOG(LogTemp, Verbose, TEXT("InferenceComponent::ExecuteActionFromJSON: Empty JSON string."));
         return;
     }
 
     ARLAgent* RLAgent = Cast<ARLAgent>(GetOwner());
     if (!RLAgent)
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::ExecuteActionFromJSON: Owner is not an ARLAgent; cannot forward action."));
         return;
     }
 
     // Helper lambda to process one object by serializing and forwarding to RLAgent
-    auto ProcessObject = [RLAgent](const TSharedPtr<FJsonObject>& Obj)
+    auto ProcessObject = [this, RLAgent](const TSharedPtr<FJsonObject>& Obj)
     {
         if (!Obj.IsValid()) return;
-        
+
+        // Command actions (54/55) are orders, not key presses: the rule decider carries them out directly.
+        FString CommandName;
+        if (Obj->TryGetStringField(TEXT("action"), CommandName) && CommandName.StartsWith(TEXT("command_")))
+        {
+            if (URTSRuleBasedDeciderComponent* Decider = RLAgent->FindComponentByClass<URTSRuleBasedDeciderComponent>())
+            {
+                if (CommandName == TEXT("command_attack"))
+                {
+                    Decider->ExecuteNetworkAttackCommand(LastDecisionState);
+                }
+                else if (CommandName == TEXT("command_defend"))
+                {
+                    Decider->ExecuteNetworkDefendCommand();
+                }
+            }
+            return;
+        }
+
         // Serialize this object back to a compact JSON string
         FString OutJson;
         TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutJson);
@@ -595,7 +624,6 @@ void UInferenceComponent::ExecuteActionFromJSON(const FString& Json)
         const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
         if (!FJsonSerializer::Deserialize(Reader, Arr))
         {
-            UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::ExecuteActionFromJSON: Failed to parse JSON array."));
             return;
         }
         for (const TSharedPtr<FJsonValue>& V : Arr)
@@ -610,7 +638,6 @@ void UInferenceComponent::ExecuteActionFromJSON(const FString& Json)
     const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
     if (!FJsonSerializer::Deserialize(Reader, Obj) || !Obj.IsValid())
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::ExecuteActionFromJSON: Failed to parse JSON object."));
         return;
     }
 
@@ -751,7 +778,13 @@ void UInferenceComponent::InitializeActionSpace()
         {"Control", 1.0f, false, false, "switch_camera_state_ability", 23, 3},
         {"Control", 1.0f, false, false, "switch_camera_state_ability", 24, 3},
         {"Control", 1.0f, false, false, "switch_camera_state_ability", 25, 3},
-        {"Control", 1.0f, false, false, "switch_camera_state_ability", 26, 3}
+        {"Control", 1.0f, false, false, "switch_camera_state_ability", 26, 3},
+
+        // Command actions (21.12.2026), executed by the rule decider instead of simulated keys:
+        // 54 = attack (the team's attack rules, now), 55 = defend / regroup at the base.
+        // Models trained before have 54 outputs and simply never pick them (ModelOutputCount).
+        {"Control", 1.0f, false, false, "command_attack", 0},
+        {"Control", 1.0f, false, false, "command_defend", 0}
     };
 }
 
@@ -760,13 +793,11 @@ int32 UInferenceComponent::ChooseAction(const TArray<float>& GameState)
     // --- Basic Checks ---
     if (!ModelInstance.IsValid())
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent: ChooseAction called but the model instance is not valid."));
         return 0;
     }
 
     if (GameState.Num() != GetStateSize())
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent: Invalid GameState size. Expected %d, got %d."), GetStateSize(), GameState.Num());
         return 0;
     }
 
@@ -792,7 +823,7 @@ int32 UInferenceComponent::ChooseAction(const TArray<float>& GameState)
     // --- Run Inference ---
     if (ModelInstance->RunSync(InputBindings, OutputBindings) != EResultStatus::Ok)
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: Model execution failed!"));
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: Model execution failed!"));
         return 0;
     }
     
@@ -819,103 +850,103 @@ int32 UInferenceComponent::ChooseAction(const TArray<float>& GameState)
 }
 
 
-bool UInferenceComponent::IstAktionMoeglich(int32 ActionIndex) const
+bool UInferenceComponent::IsActionPossible(int32 ActionIndex) const
 {
-    const ARLAgent* AgentFuerGruppe = Cast<ARLAgent>(GetOwner());
-    AExtendedControllerBase* PCFuerGruppe = AgentFuerGruppe
-        ? Cast<AExtendedControllerBase>(AgentFuerGruppe->GetController()) : nullptr;
+    const ARLAgent* AgentForGroup = Cast<ARLAgent>(GetOwner());
+    AExtendedControllerBase* PCForGroup = AgentForGroup
+        ? Cast<AExtendedControllerBase>(AgentForGroup->GetController()) : nullptr;
 
-    // Anlauf 5 (19.09.2026): den Zweitakt des Lehrers erzwingen.
+    // Attempt 5 (19.09.2026): enforce the teacher's two-beat.
     //
-    // Gemessen ueber 290 454 Regelentscheidungen der Singularianer: war die vorige Aktion eine
-    // Gruppenwahl, folgt zu 91,3 % eine Faehigkeit und zu 0,0 % eine weitere Gruppenwahl. War sie
-    // es nicht, folgt zu 0,0 % eine Faehigkeit. Der Lehrer wechselt also streng ab - waehlen,
-    // feuern, waehlen, feuern.
+    // Measured over 290,454 rule decisions of the Singularians: if the previous action was a
+    // group selection, an ability follows 91.3 % of the time and another group selection 0.0 %.
+    // If it was not, an ability follows 0.0 % of the time. So the teacher strictly alternates -
+    // select, fire, select, fire.
     //
-    // Das nachgeahmte Netz faellt aus diesem Takt heraus: es waehlt nur noch in 0,8 % der Faelle
-    // eine Gruppe (Lehrer 15,1 %) und erreicht den Zustand "Gruppe gewaehlt" damit praktisch nie.
-    // Seine 13,4 % Faehigkeitsdruecke landen folglich alle im Zweig, in dem der Lehrer
-    // Faehigkeiten NIE benutzt. Aus diesem Zweig fuehrt kein Weg zurueck, und genau deshalb waren
-    // mehr Epochen, breitere Netze und Entropiebonus wirkungslos: es ist kein Kapazitaets-,
-    // sondern ein Rueckkopplungsproblem.
+    // The imitated network falls out of this rhythm: it selects a group only 0.8 % of the time
+    // (teacher 15.1 %) and thus practically never reaches the state "group selected".
+    // Its 13.4 % ability presses consequently all land in the branch in which the teacher
+    // NEVER uses abilities. No way leads back out of that branch, and exactly that is why
+    // more epochs, wider networks and entropy bonus had no effect: it is not a capacity
+    // but a feedback problem.
     //
-    // Gesperrt werden ausschliesslich die beiden Faelle, die der Lehrer zu EXAKT 0,0 % spielt.
-    // Die 91,3 % bleiben ungezwungen - die Maske nimmt das Unmoegliche weg, sie schreibt nichts
-    // vor. Zu Partiebeginn ist LastChosenActionIndex -1, also gilt "keine Gruppe gewaehlt": das
-    // Netz muss erst waehlen, bevor es feuern darf. Das ist der gewollte Einstieg in den Takt.
+    // Only the two cases the teacher plays at EXACTLY 0.0 % are blocked.
+    // The 91.3 % stay unforced - the mask removes the impossible, it prescribes
+    // nothing. At match start LastChosenActionIndex is -1, so "no group selected" applies: the
+    // network has to select first before it may fire. That is the intended entry into the rhythm.
     if (GRLActionMask == 4)
     {
-        const bool bVorigeWarGruppenwahl = (LastChosenActionIndex >= 0 && LastChosenActionIndex <= 9);
-        const bool bIstGruppenwahl = (ActionIndex >= 0 && ActionIndex <= 9);
-        const bool bIstFaehigkeit = (ActionIndex >= 10 && ActionIndex <= 15) || (ActionIndex >= 36 && ActionIndex <= 53);
+        const bool bPreviousWasGroupSelection = (LastChosenActionIndex >= 0 && LastChosenActionIndex <= 9);
+        const bool bIsGroupSelection = (ActionIndex >= 0 && ActionIndex <= 9);
+        const bool bIsAbility = (ActionIndex >= 10 && ActionIndex <= 15) || (ActionIndex >= 36 && ActionIndex <= 53);
 
-        if (bVorigeWarGruppenwahl && bIstGruppenwahl)
+        if (bPreviousWasGroupSelection && bIsGroupSelection)
         {
             return false;
         }
-        if (!bVorigeWarGruppenwahl && bIstFaehigkeit)
+        if (!bPreviousWasGroupSelection && bIsAbility)
         {
             return false;
         }
         return true;
     }
 
-    // Anlauf 4 (02.09.2026): leere Gruppenwahlen ausblenden.
+    // Attempt 4 (02.09.2026): mask empty group selections.
     //
-    // Gemessen ueber je 12 Partien: BC waehlt in 8,9 % der Faelle eine leere Gruppe, PPO mit
-    // KL-Leine in 52,8 %. PPO driftet also in Aktionen, die nichts kosten und deshalb auch
-    // keinen Gegendruck aus der Belohnung bekommen - genau die Vermutung aus dem Plan, jetzt
-    // mit Zahlen. Die KL-Leine haelt das nicht auf (KL 0,0095 und trotzdem -40,3).
-    // Die Aktionen 0-9 sind die Gruppenwahlen, Reihenfolge wie in InitializeActionSpace.
+    // Measured over 12 matches each: BC picks an empty group 8.9 % of the time, PPO with
+    // KL leash 52.8 %. So PPO drifts into actions that cost nothing and therefore get
+    // no counter-pressure from the reward either - exactly the assumption from the plan, now
+    // with numbers. The KL leash does not stop it (KL 0.0095 and still -40.3).
+    // Actions 0-9 are the group selections, order as in InitializeActionSpace.
     if (GRLActionMask == 3)
     {
-        if (ActionIndex < 0 || ActionIndex > 9 || !PCFuerGruppe)
+        if (ActionIndex < 0 || ActionIndex > 9 || !PCForGroup)
         {
             return true;
         }
-        static const int32 Tastencodes[10] = { 18, 9, 10, 1, 21, 22, 23, 24, 25, 26 };
-        const int32 Code = Tastencodes[ActionIndex];
-        FGameplayTag Gruppentag;
+        static const int32 KeyCodes[10] = { 18, 9, 10, 1, 21, 22, 23, 24, 25, 26 };
+        const int32 Code = KeyCodes[ActionIndex];
+        FGameplayTag GroupTag;
         switch (Code)
         {
-        case 18: Gruppentag = PCFuerGruppe->KeyTagCtrlR; break;
-        case  9: Gruppentag = PCFuerGruppe->KeyTagCtrlQ; break;
-        case 10: Gruppentag = PCFuerGruppe->KeyTagCtrlE; break;
-        case  1: Gruppentag = PCFuerGruppe->KeyTagCtrlW; break;
-        case 21: Gruppentag = PCFuerGruppe->KeyTagCtrl1; break;
-        case 22: Gruppentag = PCFuerGruppe->KeyTagCtrl2; break;
-        case 23: Gruppentag = PCFuerGruppe->KeyTagCtrl3; break;
-        case 24: Gruppentag = PCFuerGruppe->KeyTagCtrl4; break;
-        case 25: Gruppentag = PCFuerGruppe->KeyTagCtrl5; break;
-        default: Gruppentag = PCFuerGruppe->KeyTagCtrl6; break;
+        case 18: GroupTag = PCForGroup->KeyTagCtrlR; break;
+        case  9: GroupTag = PCForGroup->KeyTagCtrlQ; break;
+        case 10: GroupTag = PCForGroup->KeyTagCtrlE; break;
+        case  1: GroupTag = PCForGroup->KeyTagCtrlW; break;
+        case 21: GroupTag = PCForGroup->KeyTagCtrl1; break;
+        case 22: GroupTag = PCForGroup->KeyTagCtrl2; break;
+        case 23: GroupTag = PCForGroup->KeyTagCtrl3; break;
+        case 24: GroupTag = PCForGroup->KeyTagCtrl4; break;
+        case 25: GroupTag = PCForGroup->KeyTagCtrl5; break;
+        default: GroupTag = PCForGroup->KeyTagCtrl6; break;
         }
-        if (!Gruppentag.IsValid() || !GetWorld())
+        if (!GroupTag.IsValid() || !GetWorld())
         {
-            return true; // ohne Tag nichts entscheiden
+            return true; // decide nothing without a tag
         }
-        // Dieselbe Bedingung wie AExtendedControllerBase::SelectUnitsWithTag - sonst zaehlt
-        // die Maske etwas anderes als die Auswahl spaeter findet. Ein erster Versuch mit
-        // TActorIterator und HasTag blockierte fast JEDE Gruppenwahl (1 statt ~700).
-        if (!PCFuerGruppe->RTSGameMode || PCFuerGruppe->RTSGameMode->AllUnits.Num() == 0)
+        // Same condition as AExtendedControllerBase::SelectUnitsWithTag - otherwise the mask
+        // counts something different from what the selection finds later. A first attempt with
+        // TActorIterator and HasTag blocked almost EVERY group selection (1 instead of ~700).
+        if (!PCForGroup->RTSGameMode || PCForGroup->RTSGameMode->AllUnits.Num() == 0)
         {
-            return true; // ohne Einheitenliste nichts entscheiden
+            return true; // decide nothing without a unit list
         }
-        const FGameplayTagContainer Behaelter(Gruppentag);
-        for (AActor* A : PCFuerGruppe->RTSGameMode->AllUnits)
+        const FGameplayTagContainer Container(GroupTag);
+        for (AActor* A : PCForGroup->RTSGameMode->AllUnits)
         {
             const AUnitBase* U = Cast<AUnitBase>(A);
             if (U && U->CanBeSelected && U->GetUnitState() != UnitData::Dead
-                && U->TeamId == PCFuerGruppe->SelectableTeamId
-                && U->UnitTags.HasAnyExact(Behaelter))
+                && U->TeamId == PCForGroup->SelectableTeamId
+                && U->UnitTags.HasAnyExact(Container))
             {
-                return true; // Gruppe ist besetzt
+                return true; // group is occupied
             }
         }
-        return false; // Leerzug
+        return false; // Wasted move
     }
 
-    // Nur die sechs Faehigkeitsdruecke (Aktionen 10-15) sind hier zu pruefen; alles andere
-    // bleibt unangetastet.
+    // Only the six ability presses (actions 10-15) need checking here; everything else
+    // stays untouched.
     if (ActionIndex < 10 || ActionIndex > 15)
     {
         return true;
@@ -929,24 +960,24 @@ bool UInferenceComponent::IstAktionMoeglich(int32 ActionIndex) const
     AExtendedControllerBase* PC = Cast<AExtendedControllerBase>(Agent->GetController());
     if (!PC || PC->SelectedUnits.Num() == 0)
     {
-        // Ohne Auswahl trifft der Druck ohnehin nichts - aber das ist ein anderer Fall, den
-        // die Nachwahl behandelt. Hier nicht zusaetzlich eingreifen.
+        // Without a selection the press hits nothing anyway - but that is a different case that
+        // the reselection handles. Do not intervene here as well.
         return true;
     }
 
     const EGASAbilityInputID InputID = static_cast<EGASAbilityInputID>(
         static_cast<int32>(EGASAbilityInputID::AbilityOne) + (ActionIndex - 10));
 
-    // Erster Anlauf (20:42) hat NICHTS bewirkt: der Slot ist bei Kampfeinheiten gar nicht leer,
-    // er haelt nur Ein-/Ausgraben statt eines Baus. Der Trichter blieb Zeile fuer Zeile gleich.
-    // Deshalb greift die Maske jetzt nur dort, wo der gemessene Verlust entsteht: bei einer
-    // Auswahl, die ein Arbeiter anfuehrt - denn nur dann laeuft der Abwurf des Bauplatzes an.
-    // Als Bau-Merkmal dient die ConstructionCost der Faehigkeit; Ein-/Ausgraben und Upgrades
-    // kosten dort nichts.
-    const AUnitBase* Erster = PC->SelectedUnits.IsValidIndex(0) ? PC->SelectedUnits[0] : nullptr;
-    if (!IsValid(Erster) || !Erster->IsWorker)
+    // The first attempt (20:42) had NO effect: the slot is not empty at all for combat units,
+    // it just holds burrow/unburrow instead of a building. The funnel stayed line for line the same.
+    // So the mask now only applies where the measured loss occurs: with a
+    // selection led by a worker - because only then does the building site drop run.
+    // The build marker is the ability's ConstructionCost; burrow/unburrow and upgrades
+    // cost nothing there.
+    const AUnitBase* First = PC->SelectedUnits.IsValidIndex(0) ? PC->SelectedUnits[0] : nullptr;
+    if (!IsValid(First) || !First->IsWorker)
     {
-        return true; // kein Arbeiterpfad - nicht eingreifen
+        return true; // no worker path - do not intervene
     }
 
     for (AUnitBase* Selected : PC->SelectedUnits)
@@ -957,51 +988,51 @@ bool UInferenceComponent::IstAktionMoeglich(int32 ActionIndex) const
         }
         TArray<TSubclassOf<UGameplayAbilityBase>> Array =
             PC->GetAbilityArrayForUnit(Selected, PC->AbilityArrayIndex);
-        const TSubclassOf<UGameplayAbility> Gefunden = Selected->GetAbilityForInputID(InputID, Array);
-        if (!Gefunden)
+        const TSubclassOf<UGameplayAbility> FoundResult = Selected->GetAbilityForInputID(InputID, Array);
+        if (!FoundResult)
         {
             continue;
         }
-        const UGameplayAbilityBase* CDO = Gefunden->GetDefaultObject<UGameplayAbilityBase>();
+        const UGameplayAbilityBase* CDO = FoundResult->GetDefaultObject<UGameplayAbilityBase>();
         if (!CDO)
         {
-            return true; // im Zweifel zulassen
+            return true; // when in doubt, allow
         }
         const FBuildingCost& K = CDO->ConstructionCost;
-        const bool bKostetEtwas = (K.PrimaryCost > 0 || K.SecondaryCost > 0 || K.TertiaryCost > 0
+        const bool bCostsSomething = (K.PrimaryCost > 0 || K.SecondaryCost > 0 || K.TertiaryCost > 0
             || K.RareCost > 0 || K.EpicCost > 0 || K.LegendaryCost > 0);
 
         if (GRLActionMask == 2)
         {
-            // Anlauf 3 (02.09.2026), aus der Messung abgeleitet statt geraten.
+            // Attempt 3 (02.09.2026), derived from measurement instead of guessed.
             //
-            // Gemessen ueber 12 Partien im Fenster 0-60 s: bei ALLEN 125 Abwuerfen war eine
-            // GA_BuildBuilding_* aktiv - die Annahme von Anlauf 1 und 2, der Slot halte gar
-            // keinen Bau, war falsch. Die Bauquote haengt monoton an den Kosten:
+            // Measured over 12 matches in the 0-60 s window: in ALL 125 drops a
+            // GA_BuildBuilding_* was active - the assumption of attempts 1 and 2 that the slot holds no
+            // building at all was wrong. The build rate depends monotonically on the cost:
             //   LarvalPod 50 -> 92 %,  SynapseCluser 75 -> 92 %,  CarapacePod 50+25 -> 75 %,
             //   TresherRoot 100 -> 58 %, SomaticPool 150 -> 37 %, BroodHive 400 -> 0 (0/12).
-            // Geist=0 ist also ein Bezahlbarkeitsproblem. Die Regel-KI erreichte im selben
-            // Fenster 41 von 41.
-            if (!bKostetEtwas)
+            // So Geist=0 is an affordability problem. The rule-based AI reached 41 of 41 in the same
+            // window.
+            if (!bCostsSomething)
             {
-                return true; // kein Bau - nicht eingreifen
+                return true; // not a building - do not intervene
             }
             const AResourceGameMode* RGM =
                 GetWorld() ? GetWorld()->GetAuthGameMode<AResourceGameMode>() : nullptr;
             if (!RGM)
             {
-                return true; // ohne GameMode nichts entscheiden
+                return true; // decide nothing without a GameMode
             }
             if (RGM->CanAffordConstruction(K, PC->SelectableTeamId))
             {
                 return true;
             }
-            continue; // unbezahlbar - weiter suchen, vielleicht kann eine andere Einheit
+            continue; // unaffordable - keep searching, maybe another unit can
         }
 
-        if (bKostetEtwas)
+        if (bCostsSomething)
         {
-            return true; // baut tatsaechlich etwas
+            return true; // actually builds something
         }
     }
     return false;
@@ -1014,7 +1045,7 @@ int32 UInferenceComponent::SelectActionFromScores(const TArray<float>& Scores)
         return 0;
     }
 
-    // Team-Override vor dem globalen Wert - siehe FindTemperatureOverride.
+    // Team override before the global value - see FindTemperatureOverride.
     float Temperature = GetSamplingTemperature();
     float ProTeam = 0.f;
     if (FindTemperatureOverride(ResolveOwningTeamId(), ProTeam))
@@ -1031,7 +1062,7 @@ int32 UInferenceComponent::SelectActionFromScores(const TArray<float>& Scores)
         int32 Best = INDEX_NONE;
         for (int32 i = 0; i < Scores.Num(); ++i)
         {
-            if (GRLActionMask != 0 && !IstAktionMoeglich(i))
+            if (GRLActionMask != 0 && !IsActionPossible(i))
             {
                 continue;
             }
@@ -1042,7 +1073,7 @@ int32 UInferenceComponent::SelectActionFromScores(const TArray<float>& Scores)
         }
         if (Best == INDEX_NONE)
         {
-            // Alles ausgeblendet waere schlimmer als gar keine Maske.
+            // Masking everything would be worse than no mask at all.
             Best = 0;
             for (int32 i = 1; i < Scores.Num(); ++i)
             {
@@ -1066,7 +1097,7 @@ int32 UInferenceComponent::SelectActionFromScores(const TArray<float>& Scores)
     for (int32 i = 0; i < Scores.Num(); ++i)
     {
         Weights[i] = FMath::Exp((Scores[i] - MaxScore) / Temperature);
-        if (GRLActionMask != 0 && !IstAktionMoeglich(i))
+        if (GRLActionMask != 0 && !IsActionPossible(i))
         {
             Weights[i] = 0.f;
         }
@@ -1075,7 +1106,7 @@ int32 UInferenceComponent::SelectActionFromScores(const TArray<float>& Scores)
 
     if (Total <= 0.f || !FMath::IsFinite(Total))
     {
-        // Maske hat alles weggenommen: unmaskiert weiterwuerfeln statt Aktion 0 zu erzwingen.
+        // The mask removed everything: keep sampling unmasked instead of forcing action 0.
         Total = 0.f;
         for (int32 i = 0; i < Scores.Num(); ++i)
         {
@@ -1106,6 +1137,8 @@ FString UInferenceComponent::GetActionFromRLModel(const FGameStateData& GameStat
     // the model cannot tell "nothing selected yet" from "workers selected, now press the ability".
     FGameStateData StateWithHistory = GameState;
     StateWithHistory.LastActionIndex = LastChosenActionIndex;
+    // Command 54 (attack) needs the tag counts of this decision.
+    LastDecisionState = GameState;
 
     // Convert the input struct to the flat TArray<float> the model needs
     const TArray<float> GameStateArray = ConvertStateToArray(StateWithHistory);
@@ -1113,14 +1146,13 @@ FString UInferenceComponent::GetActionFromRLModel(const FGameStateData& GameStat
     // --- Basic Checks ---
     if (!ModelInstance.IsValid())
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent: ChooseAction called but the model instance is not valid."));
         return TEXT("{}");
     }
 
     // This check is still useful to ensure the conversion function is correct
     if (GameStateArray.Num() != GetStateSize())
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: Converted GameState size is incorrect. Expected %d, got %d."), GetStateSize(), GameStateArray.Num());
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: Converted GameState size is incorrect. Expected %d, got %d."), GetStateSize(), GameStateArray.Num());
         return TEXT("{}");
     }
 
@@ -1142,7 +1174,7 @@ FString UInferenceComponent::GetActionFromRLModel(const FGameStateData& GameStat
     // --- Run Inference ---
     if (ModelInstance->RunSync(InputBindings, OutputBindings) != UE::NNE::EResultStatus::Ok)
     {
-        UE_LOG(LogTemp, Error, TEXT("InferenceComponent: Model execution failed!"));
+        UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: Model execution failed!"));
         return TEXT("{}");
     }
     
@@ -1150,23 +1182,23 @@ FString UInferenceComponent::GetActionFromRLModel(const FGameStateData& GameStat
 
     LastChosenActionIndex = BestActionIndex;
 
-    // DIAGNOSE (bleibt stehen bis abbestellt): siehe AktionsZaehler im Header.
-    if (AktionsZaehler.Num() < ActionSpace.Num())
+    // DIAGNOSTIC (stays until called off): see ActionCounter in the header.
+    if (ActionCounter.Num() < ActionSpace.Num())
     {
-        AktionsZaehler.SetNumZeroed(ActionSpace.Num());
+        ActionCounter.SetNumZeroed(ActionSpace.Num());
     }
-    if (AktionsZaehler.IsValidIndex(BestActionIndex))
+    if (ActionCounter.IsValidIndex(BestActionIndex))
     {
-        ++AktionsZaehler[BestActionIndex];
-        ++AktionenSeitBericht;
+        ++ActionCounter[BestActionIndex];
+        ++ActionsSinceReport;
     }
-    if (const UWorld* Welt = GetWorld())
+    if (const UWorld* WorldPtr = GetWorld())
     {
-        const double Jetzt = Welt->GetTimeSeconds();
-        if (AktionenSeitBericht > 0 && (Jetzt - LetzterAktionsBericht) >= 60.0)
+        const double NowSeconds = WorldPtr->GetTimeSeconds();
+        if (ActionsSinceReport > 0 && (NowSeconds - LastActionReport) >= 60.0)
         {
-            LetzterAktionsBericht = Jetzt;
-            BerichteAktionsverteilung();
+            LastActionReport = NowSeconds;
+            ReportsActionDistribution();
         }
     }
 
@@ -1174,39 +1206,39 @@ FString UInferenceComponent::GetActionFromRLModel(const FGameStateData& GameStat
     return GetActionAsJSON(BestActionIndex);
 }
 
-void UInferenceComponent::BerichteAktionsverteilung()
+void UInferenceComponent::ReportsActionDistribution()
 {
-    // Nur die belegten Eintraege, absteigend - eine Zeile je Minute Spielzeit reicht, um zu sehen,
-    // worauf das Netz seine Entscheidungen verteilt.
-    TArray<TPair<int32, int32>> Sortiert;
-    for (int32 i = 0; i < AktionsZaehler.Num(); ++i)
+    // Only the occupied entries, descending - one line per minute of game time is enough to see
+    // how the network spreads its decisions.
+    TArray<TPair<int32, int32>> Sorted;
+    for (int32 i = 0; i < ActionCounter.Num(); ++i)
     {
-        if (AktionsZaehler[i] > 0)
+        if (ActionCounter[i] > 0)
         {
-            Sortiert.Add(TPair<int32, int32>(i, AktionsZaehler[i]));
+            Sorted.Add(TPair<int32, int32>(i, ActionCounter[i]));
         }
     }
-    Sortiert.Sort([](const TPair<int32, int32>& A, const TPair<int32, int32>& B)
+    Sorted.Sort([](const TPair<int32, int32>& A, const TPair<int32, int32>& B)
     {
         return A.Value > B.Value;
     });
 
-    FString Zeile;
-    for (int32 i = 0; i < Sortiert.Num() && i < 10; ++i)
+    FString TableRow;
+    for (int32 i = 0; i < Sorted.Num() && i < 10; ++i)
     {
-        const int32 Index = Sortiert[i].Key;
+        const int32 Index = Sorted[i].Key;
         FString Name = TEXT("?");
         if (ActionSpace.IsValidIndex(Index))
         {
             Name = FString::Printf(TEXT("%s%d"), *ActionSpace[Index].Action, ActionSpace[Index].CameraState);
         }
-        Zeile += FString::Printf(TEXT("%d:%s=%d "), Index, *Name, Sortiert[i].Value);
+        TableRow += FString::Printf(TEXT("%d:%s=%d "), Index, *Name, Sorted[i].Value);
     }
 
-    UE_LOG(LogTemp, Warning, TEXT("[NetzAktion] Team=%d seit letztem Bericht=%d, haeufigste: %s"),
-        ResolveOwningTeamId(), AktionenSeitBericht, *Zeile);
+    UE_LOG(LogRTSAI, Warning, TEXT("[NetzAktion] Team=%d seit letztem Bericht=%d, haeufigste: %s"),
+        ResolveOwningTeamId(), ActionsSinceReport, *TableRow);
 
-    AktionenSeitBericht = 0;
+    ActionsSinceReport = 0;
 }
 
 FString UInferenceComponent::ChooseJsonAction(const FGameStateData& GameState)
@@ -1226,12 +1258,10 @@ FString UInferenceComponent::ChooseJsonAction(const FGameStateData& GameState)
     {
         if (!BlackboardComp || !BehaviorTreeComp)
         {
-            UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::ChooseJsonAction(BT): BlackboardComp (%p) or BehaviorTreeComp (%p) is null. Did you call InitializeBehaviorTree() with a valid AIController? Is StrategyBehaviorTree assigned?"), BlackboardComp, BehaviorTreeComp);
             return TEXT("{}");
         }
 
         // --- 2. Use the BT Brain ---
-        UE_LOG(LogTemp, Verbose, TEXT("InferenceComponent::ChooseJsonAction(BT): Updating Blackboard from GameState and ticking BT once."));
         // A. Update the Blackboard with the latest game state
         UpdateBlackboard(GameState);
 
@@ -1246,16 +1276,13 @@ FString UInferenceComponent::ChooseJsonAction(const FGameStateData& GameState)
 
         if (!ChosenAction.IsEmpty())
         {
-            UE_LOG(LogTemp, Verbose, TEXT("InferenceComponent::ChooseJsonAction(BT): SelectedActionJSON set (len=%d)."), ChosenAction.Len());
             return ChosenAction;
         }
 
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::ChooseJsonAction(BT): SelectedActionJSON is empty after BT tick. Ensure a task (e.g., UBTT_ChooseAction_RuleBased) writes to this key and the Blackboard has a String key named 'SelectedActionJSON'."));
         // Failsafe: if BT doesn't pick an action, do nothing
         return TEXT("{}"); 
     }
 
-    UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::ChooseJsonAction: No valid brain mode selected or BT not initialized."));
     return TEXT("{}");
 }
 
@@ -1263,17 +1290,14 @@ void UInferenceComponent::InitializeBehaviorTree(AController* OwnerController)
 {
     if (BrainMode != EBrainMode::Behavior_Tree)
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::InitializeBehaviorTree skipped: BrainMode is not Behavior_Tree (current=%d)."), static_cast<int32>(BrainMode));
         return;
     }
     if (!StrategyBehaviorTree)
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::InitializeBehaviorTree: StrategyBehaviorTree is NOT assigned. Assign a BT asset on the component."));
         return;
     }
     if (!OwnerController)
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::InitializeBehaviorTree: OwnerController is null. Ensure you call this after possession with a valid AI Controller."));
         return;
     }
 
@@ -1289,16 +1313,15 @@ void UInferenceComponent::InitializeBehaviorTree(AController* OwnerController)
             const bool bStarted = AI->RunBehaviorTree(StrategyBehaviorTree);
             if (!bStarted)
             {
-                UE_LOG(LogTemp, Error, TEXT("InferenceComponent: RunBehaviorTree failed for '%s'"), *StrategyBehaviorTree->GetName());
+                UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: RunBehaviorTree failed for '%s'"), *StrategyBehaviorTree->GetName());
             }
 
             BehaviorTreeComp = Cast<UBehaviorTreeComponent>(AI->GetBrainComponent());
-            UE_LOG(LogTemp, Log, TEXT("InferenceComponent: BT initialized via AAIController (UseBlackboard/RunBehaviorTree)."));
             return;
         }
         else
         {
-            UE_LOG(LogTemp, Error, TEXT("InferenceComponent: UseBlackboard failed. Check BT's Blackboard asset on '%s'."), *StrategyBehaviorTree->GetName());
+            UE_LOG(LogRTSAI, Error, TEXT("InferenceComponent: UseBlackboard failed. Check BT's Blackboard asset on '%s'."), *StrategyBehaviorTree->GetName());
         }
     }
 
@@ -1306,7 +1329,6 @@ void UInferenceComponent::InitializeBehaviorTree(AController* OwnerController)
     // Note: This path is less common; prefer owning the BT via an AAIController.
     if (bRequireAIControllerForBT)
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent: bRequireAIControllerForBT=true and OwnerController is not an AAIController. Skipping manual BT initialization. Ensure the pawn is possessed by an AAIController (e.g., ARTSBTController) which calls UseBlackboard/RunBehaviorTree."));
         return;
     }
 
@@ -1324,10 +1346,6 @@ void UInferenceComponent::InitializeBehaviorTree(AController* OwnerController)
         BehaviorTreeComp->StartTree(*StrategyBehaviorTree);
     }
 
-    if (BehaviorTreeComp && BlackboardComp)
-    {
-        UE_LOG(LogTemp, Log, TEXT("InferenceComponent: Behavior Tree initialized (manual components)."));
-    }
 }
 
 void UInferenceComponent::UpdateBlackboard(const FGameStateData& GameState)
@@ -1402,13 +1420,11 @@ void UInferenceComponent::PushBlackboardFromGameState(const FGameStateData& Game
     // Useful for controller-driven BT where we only want to mirror state.
     if (BrainMode != EBrainMode::Behavior_Tree)
     {
-        UE_LOG(LogTemp, Verbose, TEXT("InferenceComponent::PushBlackboardFromGameState called while BrainMode != Behavior_Tree (current=%d). Skipping."), static_cast<int32>(BrainMode));
         return;
     }
 
     if (!BlackboardComp)
     {
-        UE_LOG(LogTemp, Warning, TEXT("InferenceComponent::PushBlackboardFromGameState: BlackboardComp is null. Ensure InitializeBehaviorTree was called and a BT/Blackboard is running."));
         return;
     }
 

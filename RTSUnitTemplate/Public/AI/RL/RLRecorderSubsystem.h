@@ -4,7 +4,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Engine/World.h"
-#include "Characters/Camera/RL/InferenceComponent.h"   // EBrainMode, used in the panel API below
+#include "AI/RL/InferenceComponent.h"   // EBrainMode, used in the panel API below
 #include "RLRecorderSubsystem.generated.h"
 
 struct FGameStateData;
@@ -195,19 +195,19 @@ private:
 	void RegisterConsoleCommands();
 
 	// ============================================================================================
-	// Selbstspiel-Betrieb (16.08.2026): eine Partie soll ohne Editor, ohne Zuschauer und ohne
-	// Prozess-Abschuss enden. Ein hartes Kill mitten im Schreiben wuerde die letzte Zeile
-	// zerreissen UND die Ergebniszeile verschlucken - beides macht die Aufnahme fuer das
-	// Training wertlos. Deshalb: Zeitlimit in SPIELzeit (der Timer laeuft dilatiert, bei 6x
-	// sind 1800 s Spielzeit also 300 s Echtzeit), danach sauber stoppen und beenden.
+	// Self-play mode (16.08.2026): a match should end without editor, without spectators and without
+	// killing the process. A hard kill in the middle of writing would tear the last line
+	// AND swallow the result line - both make the recording worthless for
+	// training. Therefore: time limit in GAME time (the timer runs dilated, at 6x
+	// 1800 s game time are thus 300 s real time), then stop cleanly and quit.
 	// ============================================================================================
-	/** Haengt das Spielzeitlimit an eine frisch initialisierte Spielwelt. */
+	/** Attaches the game time limit to a freshly initialized game world. */
 	void ScheduleMatchLimit(UWorld* World, const UWorld::InitializationValues);
 
-	/** Limit erreicht: Ergebnis schreiben, Datei schliessen, Prozess beenden. */
+	/** Limit reached: write the result, close the file, quit the process. */
 	void OnMatchTimeUp();
 
-	/** Schreibt eine Abschlusszeile {"ep":"end",...} mit Spielzeit und lebenden Einheiten je Team. */
+	/** Writes a closing line {"ep":"end",...} with game time and living units per team. */
 	void WriteEpisodeSummary();
 
 	FTimerHandle MatchLimitTimer;

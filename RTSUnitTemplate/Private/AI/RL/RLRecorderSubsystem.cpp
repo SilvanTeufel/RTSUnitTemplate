@@ -1,12 +1,13 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Characters/Camera/RL/RLRecorderSubsystem.h"
+#include "AI/RL/RLRecorderSubsystem.h"
+#include "Core/RTSLog.h"
 
-#include "Characters/Camera/RL/InferenceComponent.h"
-#include "Characters/Camera/BehaviorTree/RTSRuleBasedDeciderComponent.h"
+#include "AI/RL/InferenceComponent.h"
+#include "AI/BehaviorTree/RTSRuleBasedDeciderComponent.h"
 #include "Controller/PlayerController/ControllerBase.h"
 #include "Core/RTSUnitTemplateSettings.h"   // AITimeScale from Project Settings
-#include "GameModes/RTSGameModeBase.h"   // CountAliveUnitsForTeam fuer die Ergebniszeile
-#include "Characters/Unit/BuildingBase.h"   // Gebaeude von Einheiten trennen
+#include "GameModes/RTSGameModeBase.h"   // CountAliveUnitsForTeam for the result line
+#include "Characters/Unit/BuildingBase.h"   // Separate buildings from units
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/PlatformFileManager.h"
@@ -38,12 +39,12 @@ namespace
 		ECVF_Default);
 
 	/**
-	 * Laenge einer Partie in SPIELsekunden; danach beendet sich der Prozess selbst.
-	 * Fuer den unbeaufsichtigten Selbstspiel-Lauf: das Skript muss den Prozess dann nicht
-	 * abschiessen, und die Aufnahme wird sauber geschlossen (letzte Zeile vollstaendig,
-	 * Ergebniszeile vorhanden). 0 = aus.
-	 * Der Timer laeuft in dilatierter Zeit, 1800 hier sind bei rts.ai.timescale 6 also
-	 * 5 Minuten Echtzeit.
+	 * Length of a match in GAME seconds; afterwards the process ends itself.
+	 * For the unattended self-play run: the script then does not have to kill the
+	 * process, and the recording is closed cleanly (last line complete,
+	 * result line present). 0 = off.
+	 * The timer runs in dilated time, so 1800 here at rts.ai.timescale 6 is
+	 * 5 minutes of real time.
 	 */
 	static float GRLMatchSeconds = 0.f;
 	static FAutoConsoleVariableRef CVarRLMatchSeconds(
@@ -152,16 +153,16 @@ void URLRecorderSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		FWorldDelegates::OnPostWorldInitialization.AddUObject(this, &URLRecorderSubsystem::ApplyTimeScaleToWorld);
 	}
 
-	// Getrennt vom Zeitraffer registriert: ein Zeitlimit ist auch bei 1x sinnvoll.
-	// BEDINGUNGSLOS anhaengen und den Wert erst bei der Weltinitialisierung pruefen: die Subsystem-
-	// Initialisierung laeuft frueher als -ExecCmds, ein hier abgefragter Wert waere also immer 0.
-	// (Sauber setzen laesst er sich per -dpcvars=... oder [SystemSettings].)
+	// Registered separately from time dilation: a time limit makes sense at 1x too.
+	// Attach UNCONDITIONALLY and only check the value at world initialization: subsystem
+	// initialization runs earlier than -ExecCmds, so a value queried here would always be 0.
+	// (It can be set cleanly via -dpcvars=... or [SystemSettings].)
 	FWorldDelegates::OnPostWorldInitialization.AddUObject(this, &URLRecorderSubsystem::ScheduleMatchLimit);
 }
 
 void URLRecorderSubsystem::ScheduleMatchLimit(UWorld* World, const UWorld::InitializationValues)
 {
-	// Nur die eine echte Spielwelt; Editor- und Vorschauwelten wuerden das Limit sonst mehrfach setzen.
+	// Only the one real game world; editor and preview worlds would otherwise set the limit several times.
 	if (!World || !World->IsGameWorld() || GRLMatchSeconds <= 0.f)
 	{
 		return;
@@ -175,13 +176,13 @@ void URLRecorderSubsystem::ScheduleMatchLimit(UWorld* World, const UWorld::Initi
 	World->GetTimerManager().SetTimer(MatchLimitTimer, FTimerDelegate::CreateUObject(
 		this, &URLRecorderSubsystem::OnMatchTimeUp), GRLMatchSeconds, false);
 
-	UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Partie endet nach %.0f s Spielzeit ('%s')."),
+	UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Partie endet nach %.0f s Spielzeit ('%s')."),
 	       GRLMatchSeconds, *World->GetName());
 }
 
 void URLRecorderSubsystem::OnMatchTimeUp()
 {
-	UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Spielzeitlimit erreicht - Aufnahme wird geschlossen."));
+	UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Spielzeitlimit erreicht - Aufnahme wird geschlossen."));
 	StopRecording();
 	FPlatformMisc::RequestExit(false);
 }
@@ -191,7 +192,7 @@ void URLRecorderSubsystem::WriteEpisodeSummary()
 	UWorld* World = MatchWorld.Get();
 	if (!World)
 	{
-		// Ohne Weltbezug (z.B. Limit aus) trotzdem versuchen: die erste Spielwelt der Engine.
+		// Try anyway without world context (e.g. limit off): the engine's first game world.
 		if (GEngine)
 		{
 			for (const FWorldContext& Ctx : GEngine->GetWorldContexts())
@@ -215,22 +216,22 @@ void URLRecorderSubsystem::WriteEpisodeSummary()
 		return;
 	}
 
-	// Lebende Einheiten je Team sind das einzige Mass, das hier ohne weitere Annahmen zu haben ist
-	// (CountAliveUnitsForTeam zaehlt auch handplatzierte Einheiten). Wer daraus einen Sieger macht,
-	// entscheidet der Trainer - hier wird nur gemessen, nicht bewertet.
+	// Living units per team are the only measure available here without further assumptions
+	// (CountAliveUnitsForTeam also counts hand-placed units). Who turns that into a winner is
+	// decided by the trainer - here it is only measured, not judged.
 	TArray<int32> Teams = GetAITeamIds();
 	Teams.Sort();
 
-	// Gebaeude und Einheiten getrennt zaehlen. "Mehr lebende Einheiten" allein bevorzugt
-	// systematisch die Fraktion mit den billigeren Einheiten - deshalb stehen hier die
-	// Bestandteile einzeln, aus denen der Trainer sein Mass bildet. Bewertet wird weiterhin
-	// dort, nicht hier.
-	TMap<int32, int32> GebaeudeJeTeam;
-	TMap<int32, int32> EinheitenJeTeam;
+	// Count buildings and units separately. "More living units" alone systematically favors
+	// the faction with the cheaper units - which is why the components are listed here
+	// individually, from which the trainer forms its measure. Evaluation still happens
+	// there, not here.
+	TMap<int32, int32> BuildingsPerTeam;
+	TMap<int32, int32> UnitsPerTeam;
 	for (int32 TeamId : Teams)
 	{
-		GebaeudeJeTeam.Add(TeamId, 0);
-		EinheitenJeTeam.Add(TeamId, 0);
+		BuildingsPerTeam.Add(TeamId, 0);
+		UnitsPerTeam.Add(TeamId, 0);
 	}
 	for (AActor* Actor : GameMode->AllUnits)
 	{
@@ -239,55 +240,55 @@ void URLRecorderSubsystem::WriteEpisodeSummary()
 		{
 			continue;
 		}
-		if (int32* Gebaeude = GebaeudeJeTeam.Find(U->TeamId))
+		if (int32* BuildingActor = BuildingsPerTeam.Find(U->TeamId))
 		{
 			if (Cast<const ABuildingBase>(U))
 			{
-				++(*Gebaeude);
+				++(*BuildingActor);
 			}
-			else if (int32* Einheiten = EinheitenJeTeam.Find(U->TeamId))
+			else if (int32* UnitList = UnitsPerTeam.Find(U->TeamId))
 			{
-				++(*Einheiten);
+				++(*UnitList);
 			}
 		}
 	}
 
-	FString TeamJson, GebaeudeJson, EinheitenJson, BasisJson, ResJson;
+	FString TeamJson, BuildingsJson, UnitsJson, BasisJson, ResJson;
 	for (int32 i = 0; i < Teams.Num(); ++i)
 	{
 		const int32 TeamId = Teams[i];
-		const TCHAR* Komma = (i == 0) ? TEXT("") : TEXT(",");
+		const TCHAR* Comma = (i == 0) ? TEXT("") : TEXT(",");
 
-		TeamJson += FString::Printf(TEXT("%s\"%d\":%d"), Komma, TeamId,
+		TeamJson += FString::Printf(TEXT("%s\"%d\":%d"), Comma, TeamId,
 			GameMode->CountAliveUnitsForTeam(TeamId, false));
-		GebaeudeJson += FString::Printf(TEXT("%s\"%d\":%d"), Komma, TeamId, GebaeudeJeTeam[TeamId]);
-		EinheitenJson += FString::Printf(TEXT("%s\"%d\":%d"), Komma, TeamId, EinheitenJeTeam[TeamId]);
+		BuildingsJson += FString::Printf(TEXT("%s\"%d\":%d"), Comma, TeamId, BuildingsPerTeam[TeamId]);
+		UnitsJson += FString::Printf(TEXT("%s\"%d\":%d"), Comma, TeamId, UnitsPerTeam[TeamId]);
 
-		// Ohne Gebaeude ist die Produktion tot. Das ist das eigentliche Siegkriterium und
-		// nicht der Einheitenbestand im Moment des Zeitablaufs.
-		BasisJson += FString::Printf(TEXT("%s\"%d\":%d"), Komma, TeamId,
-			GebaeudeJeTeam[TeamId] > 0 ? 1 : 0);
+		// Without buildings production is dead. That is the actual victory criterion and
+		// not the unit count at the moment time runs out.
+		BasisJson += FString::Printf(TEXT("%s\"%d\":%d"), Comma, TeamId,
+			BuildingsPerTeam[TeamId] > 0 ? 1 : 0);
 
-		FString Werte;
+		FString Values;
 		for (uint8 R = 0; R < static_cast<uint8>(EResourceType::MAX); ++R)
 		{
-			Werte += FString::Printf(TEXT("%s%.0f"), R == 0 ? TEXT("") : TEXT(","),
+			Values += FString::Printf(TEXT("%s%.0f"), R == 0 ? TEXT("") : TEXT(","),
 				GameMode->GetResource(TeamId, static_cast<EResourceType>(R)));
 		}
-		ResJson += FString::Printf(TEXT("%s\"%d\":[%s]"), Komma, TeamId, *Werte);
+		ResJson += FString::Printf(TEXT("%s\"%d\":[%s]"), Comma, TeamId, *Values);
 	}
 
 	const FString Line = FString::Printf(
 		TEXT("{\"ep\":\"end\",\"t\":%.2f,\"samples\":%d,\"alive\":{%s},")
 		TEXT("\"buildings\":{%s},\"units\":{%s},\"base\":{%s},\"res\":{%s}}"),
 		World->GetTimeSeconds(), SampleCount, *TeamJson,
-		*GebaeudeJson, *EinheitenJson, *BasisJson, *ResJson);
+		*BuildingsJson, *UnitsJson, *BasisJson, *ResJson);
 
 	{
 		FScopeLock Lock(&BufferLock);
 		PendingLines.Add(Line);
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Ergebnis: %s"), *Line);
+	UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Ergebnis: %s"), *Line);
 }
 
 void URLRecorderSubsystem::ApplyTimeScaleToWorld(UWorld* World, const UWorld::InitializationValues)
@@ -310,7 +311,7 @@ void URLRecorderSubsystem::ApplyTimeScaleToWorld(UWorld* World, const UWorld::In
 	}
 
 	UGameplayStatics::SetGlobalTimeDilation(World, EffectiveScale);
-	UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Time scale %.1fx applied to '%s' (source: %s)."),
+	UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Time scale %.1fx applied to '%s' (source: %s)."),
 	       EffectiveScale, *World->GetName(),
 	       FMath::IsNearlyEqual(GRLTimeScale, 1.f) ? TEXT("Project Settings") : TEXT("CVar rts.ai.timescale"));
 
@@ -321,7 +322,7 @@ void URLRecorderSubsystem::ApplyTimeScaleToWorld(UWorld* World, const UWorld::In
 	{
 		FMath::RandInit(GRLMatchSeed);
 		FMath::SRandInit(GRLMatchSeed);
-		UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Match seed %d applied to '%s'."),
+		UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Match seed %d applied to '%s'."),
 		       GRLMatchSeed, *World->GetName());
 	}
 }
@@ -548,7 +549,7 @@ void URLRecorderSubsystem::RegisterConsoleCommands()
 			const FString Label = Args.Num() > 0 ? Args[0] : TEXT("session");
 			if (StartRecording(Label))
 			{
-				UE_LOG(LogTemp, Log, TEXT("[RLRecorder] Recording to %s"), *GetCurrentFilePath());
+				UE_LOG(LogRTSAI, Log, TEXT("[RLRecorder] Recording to %s"), *GetCurrentFilePath());
 			}
 		}),
 		ECVF_Default)));
@@ -564,7 +565,7 @@ void URLRecorderSubsystem::RegisterConsoleCommands()
 			const int32 Count = GetSampleCount();
 			const FString Path = GetCurrentFilePath();
 			StopRecording();
-			UE_LOG(LogTemp, Log, TEXT("[RLRecorder] Wrote %d samples to %s"), Count, *Path);
+			UE_LOG(LogRTSAI, Log, TEXT("[RLRecorder] Wrote %d samples to %s"), Count, *Path);
 		}),
 		ECVF_Default)));
 	}
@@ -578,8 +579,8 @@ void URLRecorderSubsystem::RegisterConsoleCommands()
 		ECVF_Default)));
 	}
 
-	// Der Selbstspiel-Lauf braucht den Hirnmodus als Startargument (-ExecCmds), sonst muesste fuer
-	// jede Paarung das Blueprint-CDO umgeschrieben und gespeichert werden.
+	// The self-play run needs the brain mode as a launch argument (-ExecCmds), otherwise the
+	// Blueprint CDO would have to be rewritten and saved for every pairing.
 	if (!IConsoleManager::Get().FindConsoleObject(TEXT("rts.rl.brain")))
 	{
 		Claim(TEXT("rts.rl.brain"), (IConsoleManager::Get().RegisterConsoleCommand(
@@ -589,13 +590,13 @@ void URLRecorderSubsystem::RegisterConsoleCommands()
 		{
 			if (Args.Num() < 2)
 			{
-				UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] rts.rl.brain <TeamId> <0|1>"));
+				UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] rts.rl.brain <TeamId> <0|1>"));
 				return;
 			}
 			const int32 TeamId = FCString::Atoi(*Args[0]);
 			const bool bModel = FCString::Atoi(*Args[1]) != 0;
 			SetTeamBrainMode(TeamId, bModel ? EBrainMode::RL_Model : EBrainMode::Behavior_Tree);
-			UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Team %d -> %s"), TeamId, *DescribeTeamAI(TeamId));
+			UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Team %d -> %s"), TeamId, *DescribeTeamAI(TeamId));
 		}),
 		ECVF_Default)));
 	}
@@ -607,7 +608,7 @@ void URLRecorderSubsystem::RegisterConsoleCommands()
 		TEXT("Print whether a recording is running, how many samples it holds and where it writes."),
 		FConsoleCommandDelegate::CreateWeakLambda(this, [this]()
 		{
-			UE_LOG(LogTemp, Log, TEXT("[RLRecorder] recording=%s samples=%d file=%s dir=%s"),
+			UE_LOG(LogRTSAI, Log, TEXT("[RLRecorder] recording=%s samples=%d file=%s dir=%s"),
 				IsRecording() ? TEXT("yes") : TEXT("no"), GetSampleCount(),
 				*GetCurrentFilePath(), *GetRecordingDirectory());
 		}),
@@ -623,7 +624,7 @@ bool URLRecorderSubsystem::StartRecording(const FString& SessionLabel)
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 	if (!PlatformFile.DirectoryExists(*Directory) && !PlatformFile.CreateDirectoryTree(*Directory))
 	{
-		UE_LOG(LogTemp, Error, TEXT("[RLRecorder] Could not create '%s'; recording not started."), *Directory);
+		UE_LOG(LogRTSAI, Error, TEXT("[RLRecorder] Could not create '%s'; recording not started."), *Directory);
 		return false;
 	}
 
@@ -638,7 +639,7 @@ bool URLRecorderSubsystem::StartRecording(const FString& SessionLabel)
 	// first sample half a match later.
 	if (!FFileHelper::SaveStringToFile(FString(), *CurrentFilePath))
 	{
-		UE_LOG(LogTemp, Error, TEXT("[RLRecorder] Could not open '%s' for writing."), *CurrentFilePath);
+		UE_LOG(LogRTSAI, Error, TEXT("[RLRecorder] Could not open '%s' for writing."), *CurrentFilePath);
 		CurrentFilePath.Reset();
 		return false;
 	}
@@ -647,7 +648,7 @@ bool URLRecorderSubsystem::StartRecording(const FString& SessionLabel)
 	PendingLines.Reset();
 	bIsRecording = true;
 
-	UE_LOG(LogTemp, Log, TEXT("[RLRecorder] Recording to '%s'."), *CurrentFilePath);
+	UE_LOG(LogRTSAI, Log, TEXT("[RLRecorder] Recording to '%s'."), *CurrentFilePath);
 	return true;
 }
 
@@ -658,12 +659,12 @@ void URLRecorderSubsystem::StopRecording()
 		return;
 	}
 
-	// Ergebnis ZUERST einreihen, dann flushen - sonst steht die Abschlusszeile nie in der Datei.
+	// Queue the result FIRST, then flush - otherwise the closing line never ends up in the file.
 	WriteEpisodeSummary();
 	FlushBuffer();
 	bIsRecording = false;
 
-	UE_LOG(LogTemp, Log, TEXT("[RLRecorder] Stopped after %d samples: '%s'."), SampleCount, *CurrentFilePath);
+	UE_LOG(LogRTSAI, Log, TEXT("[RLRecorder] Stopped after %d samples: '%s'."), SampleCount, *CurrentFilePath);
 	CurrentFilePath.Reset();
 }
 
@@ -678,21 +679,21 @@ void URLRecorderSubsystem::ToggleConfigWidget()
 
 	if (GRLUiWidgetPath.IsEmpty())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] rts.rl.ui.widget is not set - nothing to open."));
+		UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] rts.rl.ui.widget is not set - nothing to open."));
 		return;
 	}
 
 	UClass* WidgetClass = LoadClass<UUserWidget>(nullptr, *GRLUiWidgetPath);
 	if (!WidgetClass)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] Could not load widget class '%s'."), *GRLUiWidgetPath);
+		UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] Could not load widget class '%s'."), *GRLUiWidgetPath);
 		return;
 	}
 
 	APlayerController* Controller = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController() : nullptr;
 	if (!Controller)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[RLRecorder] No local player controller to own the panel."));
+		UE_LOG(LogRTSAI, Warning, TEXT("[RLRecorder] No local player controller to own the panel."));
 		return;
 	}
 
@@ -738,7 +739,7 @@ int32 URLRecorderSubsystem::ClearRecordings()
 		}
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[RLRecorder] Deleted %d recording(s)."), Removed);
+	UE_LOG(LogRTSAI, Log, TEXT("[RLRecorder] Deleted %d recording(s)."), Removed);
 	return Removed;
 }
 
@@ -866,6 +867,6 @@ void URLRecorderSubsystem::FlushBuffer()
 	if (!FFileHelper::SaveStringToFile(Blob, *CurrentFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
 		&IFileManager::Get(), EFileWrite::FILEWRITE_Append))
 	{
-		UE_LOG(LogTemp, Error, TEXT("[RLRecorder] Append to '%s' failed; %d samples lost."), *CurrentFilePath, ToWrite.Num());
+		UE_LOG(LogRTSAI, Error, TEXT("[RLRecorder] Append to '%s' failed; %d samples lost."), *CurrentFilePath, ToWrite.Num());
 	}
 }

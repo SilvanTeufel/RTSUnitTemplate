@@ -1,8 +1,9 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Characters/Camera/BehaviorTree/BTT_ChooseActionByIndex.h"
+#include "AI/BehaviorTree/BTT_ChooseActionByIndex.h"
+#include "Core/RTSLog.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "AIController.h"
-#include "Characters/Camera/RL/InferenceComponent.h"
+#include "AI/RL/InferenceComponent.h"
 #include "GameFramework/Pawn.h"
 
 UBTT_ChooseActionByIndex::UBTT_ChooseActionByIndex()
@@ -26,7 +27,7 @@ EBTNodeResult::Type UBTT_ChooseActionByIndex::ExecuteTask(UBehaviorTreeComponent
     UInferenceComponent* InferenceComp = Pawn->FindComponentByClass<UInferenceComponent>();
     if (!InferenceComp)
     {
-        if (bDebug) UE_LOG(LogTemp, Error, TEXT("BTT_ChooseActionByIndex: Could not find InferenceComponent on Pawn."));
+        if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("BTT_ChooseActionByIndex: Could not find InferenceComponent on Pawn."));
         return EBTNodeResult::Failed;
     }
 

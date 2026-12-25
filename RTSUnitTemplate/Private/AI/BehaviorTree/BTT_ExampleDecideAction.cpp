@@ -1,11 +1,12 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Characters/Camera/BehaviorTree/BTT_ExampleDecideAction.h"
+#include "AI/BehaviorTree/BTT_ExampleDecideAction.h"
+#include "Core/RTSLog.h"
 
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
 #include "AIController.h"
 #include "GameFramework/Pawn.h"
-#include "Characters/Camera/RL/InferenceComponent.h"
+#include "AI/RL/InferenceComponent.h"
 
 UBTT_ExampleDecideAction::UBTT_ExampleDecideAction()
 {
@@ -43,7 +44,7 @@ EBTNodeResult::Type UBTT_ExampleDecideAction::ExecuteTask(UBehaviorTreeComponent
     UInferenceComponent* InferenceComp = Pawn->FindComponentByClass<UInferenceComponent>();
     if (!InferenceComp)
     {
-        if (bDebug) UE_LOG(LogTemp, Error, TEXT("BTT_ExampleDecideAction: Pawn has no UInferenceComponent."));
+        if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("BTT_ExampleDecideAction: Pawn has no UInferenceComponent."));
         return EBTNodeResult::Failed;
     }
 

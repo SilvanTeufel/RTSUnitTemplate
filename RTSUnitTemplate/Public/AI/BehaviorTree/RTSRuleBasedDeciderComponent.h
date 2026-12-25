@@ -6,7 +6,7 @@
 #include "Templates/SubclassOf.h"
 #include "Engine/DataTable.h"
 #include "Core/UnitData.h" // for FBuildingCost
-#include "Characters/Camera/RL/InferenceComponent.h" // for FGameStateData and UInferenceComponent
+#include "AI/RL/InferenceComponent.h" // for FGameStateData and UInferenceComponent
 #include "RTSRuleBasedDeciderComponent.generated.h"
 
 UENUM(BlueprintType)
@@ -335,17 +335,17 @@ public:
 	float GetSupplyHeadroom() const;
 
 	/**
-	 * War die zuletzt getroffene Entscheidung der Wander-Pfad?
-	 *
-	 * Der Wander-Pfad ist der Rueckfall, wenn keine Regel passt, und waehlt mit
-	 * FMath::RandRange aus einer Liste - reiner Muenzwurf. Gemessen am 29.08.: er stellt die
-	 * HAELFTE aller Entscheidungen des Lehrers (13388 von 26836). Wer diese Zeilen mit
-	 * aufzeichnet, bringt dem Netz bei, einen Wuerfel nachzuahmen; die Wahrscheinlichkeitsmasse
-	 * verteilt sich auf Aktionen, die keine Absicht tragen.
-	 *
-	 * mutable, weil RecordDecisionForTraining const ist und die Entscheidungspfade Lambdas in
-	 * einer const-Methode sind.
-	 */
+	  * Was the last decision made via the wander path?
+	  *
+	  * The wander path is the fallback when no rule matches, and picks with
+	  * FMath::RandRange from a list - a pure coin toss. Measured on 29.08.: it makes
+	  * HALF of all decisions of the teacher (13388 of 26836). Recording these lines too
+	  * teaches the net to imitate a die; the probability mass
+	  * spreads over actions that carry no intent.
+	  *
+	  * mutable, because RecordDecisionForTraining is const and the decision paths are lambdas in
+	  * a const method.
+	  */
 	mutable bool bLastDecisionWasWander = false;
 
 	// ---------------- Expansion cadence ----------------
@@ -522,38 +522,38 @@ public:
 	 * target in the call, so a second order can only ever refine the first one.
 	 */
 		/**
-	 * Angriffsziel: naechstgelegenes gegnerisches Ziel statt eines zufaelligen.
-	 *
-	 * Vorher waehlte die Zielsuche per FMath::RandRange irgendeinen Gegner aus der Liste - die Armee
-	 * lief dadurch regelmaessig quer ueber die Karte an einem naeheren Ziel vorbei, und ein Gegner,
-	 * der gerade die eigene Basis angriff, wurde genauso wahrscheinlich ignoriert wie irgendein
-	 * Aussenposten. Naechstgelegen zu waehlen heisst deshalb zugleich: Angriffe auf die eigene Basis
-	 * werden bevorzugt beantwortet, ohne dass es dafuer eine eigene Verteidigungsregel braucht.
-	 *
-	 * Bezugspunkt ist der Schwerpunkt der EIGENEN Gebaeude; gibt es keine, faellt es auf die Position
-	 * des Agenten zurueck. Auf false gesetzt verhaelt sich die Auswahl wieder wie zuvor.
-	 */
+	  * Attack target: the nearest enemy target instead of a random one.
+	  *
+	  * Previously target search picked any enemy from the list via FMath::RandRange - the army
+	  * therefore regularly ran across the map past a nearer target, and an enemy
+	  * currently attacking the own base was just as likely ignored as some
+	  * outpost. Choosing the nearest therefore also means: attacks on the own base
+	  * are answered preferentially without needing a separate defense rule.
+	  *
+	  * The reference point is the centroid of the OWN buildings; if there are none, it falls back to the position
+	  * of the agent. Set to false, the selection behaves as before.
+	  */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="RTSUnitTemplate|AI")
 	bool bAttackNearestTarget = true;
 
 	/**
-	 * Bei der Zielwahl GEBAEUDE bevorzugen und Einheiten nur nehmen, wenn kein gegnerisches Gebaeude
-	 * bekannt ist.
-	 *
-	 * Warum: die Angriffszeilen fuehren als Quellklassen BuildingBase UND UnitBase, und beide landeten
-	 * ununterschieden im selben Topf. Zusammen mit bAttackNearestTarget hiess das: es gewinnt der
-	 * naechstgelegene GEGNER-AKTOR - und das ist fast immer eine herumlaufende Einheit, kein Gebaeude.
-	 * Zwei Folgen, beide vom Nutzer beobachtet:
-	 *   - Das Ziel LAEUFT. Jeder neue Befehl zeigt woanders hin, die Armee dreht unterwegs um.
-	 *     Gemessen am 30.08. ueber drei Partien: Zielsspruenge von 1887 bis 5116 Einheiten zwischen
-	 *     zwei Befehlen an dieselbe Gruppe, im Abstand von 5,5 bis 22,5 Sekunden.
-	 *   - Die Armee erreicht die gegnerische Basis nie, weil sie nie dorthin geschickt wurde. Sie
-	 *     jagt Streuner in der Landschaft.
-	 * Gebaeude stehen still. Damit wird das Ziel stabil, die Bindung muss seltener eingreifen, und
-	 * ein Angriff geht wieder dorthin, wo etwas zu zerstoeren ist.
-	 *
-	 * Der Vorzug gilt NUR fuer die Zielwahl der KI. Auf false verhaelt es sich wie zuvor.
-	 */
+	  * Prefer BUILDINGS in target selection and only take units if no enemy building
+	  * is known.
+	  *
+	  * Why: the attack rows list BuildingBase AND UnitBase as source classes, and both ended up
+	  * indistinguishably in the same pot. Together with bAttackNearestTarget that meant: the
+	  * nearest ENEMY ACTOR wins - and that is almost always a wandering unit, not a building.
+	  * Two consequences, both observed by the user:
+	  *   - The target MOVES. Every new order points elsewhere, the army turns around on the way.
+	  *     Measured on 30.08. over three matches: target jumps of 1887 to 5116 units between
+	  *     two orders to the same group, 5.5 to 22.5 seconds apart.
+	  *   - The army never reaches the enemy base because it was never sent there. It
+	  *     chases stragglers in the landscape.
+	  * Buildings stand still. That makes the target stable, the binding has to intervene less often, and
+	  * an attack goes to where there is something to destroy again.
+	  *
+	  * The preference applies ONLY to the AI's target selection. Set to false it behaves as before.
+	  */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="RTSUnitTemplate|AI")
 	bool bPreferBuildingTargets = true;
 
@@ -628,53 +628,74 @@ private:
 
 public:
 	/**
-	 * Welche Aktion die Regel-KI zuletzt aufgezeichnet hat. Fuer die DAgger-Mischung: uebernimmt der
-	 * Lehrer einen Zug, muss das Netz denselben Wert als LastActionIndex weitergereicht bekommen.
-	 */
+	  * Which action the rule-based AI recorded last. For DAgger mixing: if the
+	  * teacher takes over a move, the net has to receive the same value as LastActionIndex.
+	  */
 	int32 GetLastRecordedActionIndex() const { return LastRecordedActionIndex; }
 
 	/**
-	 * Wie viele Entscheidungen die KI je SPIELSEKUNDE faellen darf. 0 = kein Riegel (Verhalten wie frueher).
-	 *
-	 * VORGABE 0 = AUS. Der Riegel wurde gebaut, um eine vermutete fps-Abhaengigkeit der KI zu
-	 * beheben, und die Messung hat die Vermutung WIDERLEGT. Er bleibt als Werkzeug erhalten.
-	 *
-	 * Gemessen (Zeitdehnung 6, zwei gleichzeitige Instanzen derselben Partie):
-	 *
-	 *   Bildrate    Frames je Spielsekunde    Entscheidungen je Spielsekunde
-	 *     6,5 fps            1,1                        0,21
-	 *   105   fps           17,5                        0,67
-	 *   131   fps (Dehnung 1) 131                       0,80
-	 *
-	 * Die Entscheidungsdichte SAETTIGT bei rund 0,8 - sie waechst nicht mit der Bildrate, sondern
-	 * bricht nur ein, wenn zu wenige Frames da sind. Der Unterschied zwischen den Regimen ist also
-	 * ein MANGEL unten, kein UEBERSCHUSS oben. Ein Deckel kann Mangel nicht beheben.
-	 *
-	 * Zwingt man die Dichte per Riegel gleich (0,13 gegen 0,16 statt 0,21 gegen 0,67), bleibt das
-	 * Ergebnis unveraendert vernichtend. Die eigentliche Ursache ist, dass bei hoher Bildrate die
-	 * gesamte Simulation oefter laeuft - Mass, Kampf, Wegfindung, Wirtschaft - und nicht, dass die
-	 * KI oefter entscheidet. Das liegt ausserhalb der KI.
-	 *
-	 * Der Riegel misst in SPIELZEIT (UWorld::GetTimeSeconds), nicht in Realzeit - damit wirkt er
-	 * unabhaengig von der Zeitdehnung, genau wie die Abklingzeiten der einzelnen Regelzeilen.
-	 * Er kann nur DECKELN, nicht nachholen; reicht die Bildrate nicht, warnt ConsumeDecisionSlot
-	 * einmal je Partie mit Soll- und Istwert.
+	 * Reflex layer for the NETWORK brain (21.12.2026, rts.rl.net.defence). The network path of the decision task
+	 * never called this component, so a network-driven team had no base defence at all while the rule AI runs
+	 * EvaluateDefence every DefenceCheckIntervalSeconds. Same interval, same code - only for AI agents.
 	 */
+	void TickDefenceForNetworkBrain();
+
+	/**
+	 * Command action 54 of the network ("attack"): runs the attack rules of this team now. Row caps, game-time
+	 * windows and cooldowns still apply - the network decides WHEN, the tables decide WHO and WHERE.
+	 * Returns true if an attack order was issued.
+	 */
+	bool ExecuteNetworkAttackCommand(const FGameStateData& GS);
+
+	/**
+	 * Command action 55 of the network ("defend / regroup"): answers a threat in the base right away
+	 * (EvaluateDefence) and pulls idle fighters that stand far from the base back to its centre.
+	 * Returns true if any unit was ordered.
+	 */
+	bool ExecuteNetworkDefendCommand();
+
+	/**
+	  * How many decisions the AI may make per GAME SECOND. 0 = no gate (behaviour as before).
+	 *
+	  * DEFAULT 0 = OFF. The gate was built to fix a suspected fps dependence of the AI,
+	  * and the measurement DISPROVED the suspicion. It stays as a tool.
+	  *
+	  * Measured (time dilation 6, two simultaneous instances of the same match):
+	  *
+	  *   Frame rate  Frames per game second   Decisions per game second
+	  *     6.5 fps            1.1                        0.21
+	  *   105   fps           17.5                        0.67
+	  *   131   fps (dilation 1) 131                      0.80
+	  *
+	  * The decision density SATURATES at about 0.8 - it does not grow with the frame rate, it only
+	  * collapses when there are too few frames. So the difference between the regimes is
+	  * a SHORTAGE at the bottom, not an EXCESS at the top. A cap cannot fix a shortage.
+	  *
+	  * If the density is forced equal via the gate (0.13 vs. 0.16 instead of 0.21 vs. 0.67), the
+	  * result stays just as devastating. The actual cause is that at a high frame rate the
+	  * whole simulation runs more often - Mass, combat, pathfinding, economy - and not that the
+	  * AI decides more often. That lies outside the AI.
+	  *
+	  * The gate measures in GAME TIME (UWorld::GetTimeSeconds), not real time - so it works
+	  * independently of time dilation, just like the cooldowns of the individual rule rows.
+	  * It can only CAP, not catch up; if the frame rate is not enough, ConsumeDecisionSlot warns
+	  * once per match with target and actual value.
+	  */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Rule|Takt", meta=(ClampMin="0.0"))
 	float DecisionsPerGameSecond = 0.f;
 
 	/**
-	 * Ist jetzt eine Entscheidung faellig? Verbraucht dabei den Zeitschlitz.
-	 * Gibt true zurueck, wenn seit der letzten Entscheidung genug SPIELZEIT vergangen ist.
+	  * Is a decision due now? Consumes the time slot.
+	  * Returns true if enough GAME TIME has passed since the last decision.
 	 */
 	bool ConsumeDecisionSlot();
 
 private:
 
-	// Spielzeitpunkt der letzten gefaellten Entscheidung. Negativ = noch keine, erste ist sofort faellig.
+	// Game time of the last decision made. Negative = none yet, the first is due immediately.
 	float LastDecisionGameTime = -1000000.f;
 
-	// Diagnose: wie oft der Riegel gegriffen bzw. durchgelassen hat, plus die einmalige Warnung.
+	// Diagnostics: how often the gate blocked or let through, plus the one-time warning.
 	int32 DecisionsGranted = 0;
 	int32 DecisionsBlocked = 0;
 	bool bDecisionStarvationReported = false;
@@ -693,41 +714,41 @@ private:
 	// Location to return the RLAgent to after the attack sequence finishes
 	FVector AttackReturnLocation = FVector::ZeroVector;
 
-	// NUR DIAGNOSE (Nutzerpunkt 6: Einheiten laufen hin und her statt anzugreifen).
-	// Der Angriffsbefehl schickt die Einheiten an die Position, an der der RLAgent im
-	// Befehlsmoment steht. Springt diese Position zwischen zwei Aktivierungen weit, bekommen
-	// dieselben Einheiten laufend neue, weit auseinanderliegende Ziele - das waere das
-	// Hin-und-her. Hier wird die vorige Befehlsposition und der Zeitpunkt gemerkt, um Takt
-	// und Sprungweite messen zu koennen. Kein Eingriff.
+	// DIAGNOSTICS ONLY (user point 6: units run back and forth instead of attacking).
+	// The attack order sends the units to the position where the RLAgent stands at the
+	// moment of the order. If this position jumps far between two activations, the
+	// same units keep getting new targets far apart - that would be the
+	// back-and-forth. Here the previous order position and time are remembered, to be able to measure
+	// cadence and jump distance. No intervention.
 	/**
-	 * Bestandsmeldung: alle N Sekunden die Truppenstaerke je Kontrollgruppe ins Log.
-	 *
-	 * Grund: die Endzahl "lebende Einheiten" ist bei einer Fraktion, die jede Partie auf 0 endet,
-	 * als Messgroesse unbrauchbar - sie kann eine Teilverbesserung nicht anzeigen. Diese Zeile
-	 * zeigt den HOECHSTSTAND und den Zeitpunkt des Einbruchs, und erst daran ist zu erkennen, ob
-	 * eine Aenderung ueberhaupt etwas bewirkt hat.
-	 */
+	  * Stock report: every N seconds the troop strength per control group into the log.
+	  *
+	  * Reason: the final number "living units" is useless as a metric for a faction that ends every match
+	  * at 0 - it cannot show a partial improvement. This line
+	  * shows the PEAK and the time of collapse, and only from that can you tell whether
+	  * a change had any effect at all.
+	  */
 	UPROPERTY(EditAnywhere, Category="AI|Diagnose", meta=(ClampMin="0.0", ClampMax="300.0"))
-	float BestandsmeldungIntervallSekunden = 30.f;
+	float InventoryReportIntervalSeconds = 30.f;
 
-	float LetzteBestandsmeldung = -1.f;
+	float LastInventoryReport = -1.f;
 
-	FVector LetzteAngriffsBefehlPos = FVector::ZeroVector;
-	float LetzteAngriffsBefehlZeit = -1.f;
+	FVector LastAttackCommandPos = FVector::ZeroVector;
+	float LastAttackCommandTime = -1.f;
 
 	/**
-	 * Einheiten, die gerade einen Angriffsbefehl abmarschieren.
-	 *
-	 * Die Verteidigungsroutine sammelt sonst JEDE Einheit ein, die nicht Attack/Chase/Casting/Build
-	 * ist - und eine marschierende Armee hat den Zustand Run. Folge: der Angriff wird auf halbem Weg
-	 * abgebrochen, die Einheiten laufen heim, die naechste Angriffsregel schickt sie wieder los. Genau
-	 * das Pendeln zwischen den Basen, das der Nutzer am 09.09.2026 gemeldet hat.
-	 *
-	 * Solange AttackCommitSeconds seit LetzteAngriffsBefehlZeit nicht abgelaufen sind, bleiben diese
-	 * Einheiten der Verteidigung entzogen. Schwache Zeiger, damit gefallene Einheiten von selbst
-	 * herausfallen.
-	 */
-	TSet<TWeakObjectPtr<AUnitBase>> MarschierendeEinheiten;
+	  * Units currently marching out an attack order.
+	  *
+	  * The defense routine otherwise collects EVERY unit that is not Attack/Chase/Casting/Build
+	  * - and a marching army has the Run state. Result: the attack is aborted halfway,
+	  * the units run home, the next attack rule sends them off again. Exactly
+	  * the ping-ponging between bases the user reported on 09.09.2026.
+	  *
+	  * As long as AttackCommitSeconds since LastAttackCommandTime have not elapsed, these
+	  * units stay withdrawn from defense. Weak pointers, so that fallen units drop out
+	  * by themselves.
+	  */
+	TSet<TWeakObjectPtr<AUnitBase>> MarchingUnits;
 
 	// Helper to handle the return move and post-return actions
 	void FinalizeAttackReturn();

@@ -1,7 +1,8 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 
-#include "Characters/Camera/RLAgent.h"
+#include "AI/RLAgent.h"
+#include "Core/RTSLog.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
 #include "Controller/PlayerController/ExtendedControllerBase.h"
 #include "GameModes/UpgradeGameMode.h"
@@ -13,17 +14,17 @@
 #include "Components/PrimitiveComponent.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "EngineUtils.h"
-#include "Actors/WorkArea.h"   // Bauwarteschlange im Zustandsvektor
+#include "Actors/WorkArea.h"   // Build queue in the state vector
 #include "Components/SceneComponent.h"
 #include "Characters/Unit/BuildingBase.h"
 #include "GameplayTagContainer.h"
 #include "HAL/IConsoleManager.h"
 
-// Gruppenwahl (Aktionen 0-9) und Faehigkeitsdruck (10-15) sind im Aktionsraum getrennt. Zwischen
-// beiden liegen im Schnitt mehrere andere Zuege - 27 % davon Kamerafahrten - und die Auswahl
-// ueberlebt das nicht. Die Regel-KI hat das Problem nicht, weil BuildCompositeActionJSON Wahl und
-// Druck in EINE Entscheidung packt; Verhaltensklonen kann diese Kopplung deshalb gar nicht lernen.
-// 1 = der Druck stellt bei leerer Auswahl die zuletzt erfolgreiche Gruppe wieder her.
+// Group selection (actions 0-9) and ability press (10-15) are separate in the action space. Between
+// the two there are on average several other moves - 27 % of them camera moves - and the selection
+// does not survive that. The rule-based AI does not have the problem because BuildCompositeActionJSON packs
+// selection and press into ONE decision; behaviour cloning therefore cannot learn this coupling at all.
+// 1 = with an empty selection the press restores the last successful group.
 static int32 GRLAbilityReselect = 0;
 static FAutoConsoleVariableRef CVarRLAbilityReselect(
     TEXT("rts.rl.ability.reselect"),
@@ -43,7 +44,7 @@ void ARLAgent::BeginPlay()
 {
     Super::BeginPlay();
     CameraBoundsReference = GetActorLocation();
-    if (bDebug) UE_LOG(LogTemp, Log, TEXT("[RLAgent] BeginPlay on %s Controller=%s HasAuthority=%s"), *GetNameSafe(this), *GetNameSafe(GetController()), HasAuthority() ? TEXT("true") : TEXT("false"));
+    if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[RLAgent] BeginPlay on %s Controller=%s HasAuthority=%s"), *GetNameSafe(this), *GetNameSafe(GetController()), HasAuthority() ? TEXT("true") : TEXT("false"));
 }
 
 
@@ -67,13 +68,13 @@ void ARLAgent::AgentInitialization()
             // Create SharedMemoryManager only if explicitly enabled
             if (bEnableSharedMemoryIO)
             {
-                if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] Creating SharedMemoryManager (bEnableSharedMemoryIO=true)."));
+                if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] Creating SharedMemoryManager (bEnableSharedMemoryIO=true)."));
                 SharedMemoryManager = new FSharedMemoryManager(*MemoryName, sizeof(SharedData));
             }
             else
             {
                 SharedMemoryManager = nullptr;
-                if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] SharedMemory disabled (bEnableSharedMemoryIO=false), skipping creation."));
+                if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] SharedMemory disabled (bEnableSharedMemoryIO=false), skipping creation."));
             }
         }
 
@@ -87,7 +88,6 @@ void ARLAgent::AgentInitialization()
             }
             else
             {
-                if (bDebug) UE_LOG(LogTemp, Warning, TEXT("ARLAgent: Skipping InferenceComponent::InitializeBehaviorTree because controller is not an AAIController. Expect ARTSBTController::OnPossess to start the BT."));
             }
         }
     }
@@ -98,11 +98,11 @@ void ARLAgent::AgentInitialization()
     {
         if (SharedMemoryManager)
         {
-            if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] SharedMemoryManager created successfully with name: %s and size: %lld."), *MemoryName, MemorySizeNeeded);
+            if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] SharedMemoryManager created successfully with name: %s and size: %lld."), *MemoryName, MemorySizeNeeded);
         }
         else
         {
-            if (bDebug) UE_LOG(LogTemp, Error, TEXT("[ARLAgent] Failed to create SharedMemoryManager."));
+            if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("[ARLAgent] Failed to create SharedMemoryManager."));
         }
     }
 
@@ -118,7 +118,6 @@ void ARLAgent::AgentInitialization()
     // In BT mode (or whenever SharedMemory IO is disabled), expect a BT Service to feed the Blackboard.
     if (!bEnableSharedMemoryIO)
     {
-        if (bDebug) UE_LOG(LogTemp, Log, TEXT("ARLAgent: Expecting BT Service (UBTService_PushGameStateToBB) to feed Blackboard (no agent-side or controller-side BB timer)."));
     }
 }
 
@@ -151,7 +150,7 @@ FString ARLAgent::CreateGameStateJSON(const FGameStateData& GameState)
 
 void ARLAgent::UpdateGameState()
 {
-   // UE_LOG(LogTemp, Log, TEXT("UpdateGameState"));
+   // UE_LOG(LogRTSAI, Log, TEXT("UpdateGameState"));
 
     ACameraControllerBase* CameraControllerBase = Cast<ACameraControllerBase>(GetController());
     if (!CameraControllerBase) return;
@@ -182,7 +181,6 @@ void ARLAgent::Tick(float DeltaTime)
 void ARLAgent::ReceiveRLAction(FString ActionJSON)
 {
 
-    if (bDebug) UE_LOG(LogTemp, Warning, TEXT("ARLAgent::ReceiveRLAction: %s"), *ActionJSON);
     const FString UTF8_BOM = TEXT("\xEF\xBB\xBF");
     
     if (!ActionJSON.IsEmpty())
@@ -202,7 +200,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
         {
             if (!Action.IsValid())
             {
-                if (bDebug) UE_LOG(LogTemp, Warning, TEXT("[ARLAgent] Received invalid Action JSON."));
+                if (bDebug) UE_LOG(LogRTSAI, Warning, TEXT("[ARLAgent] Received invalid Action JSON."));
                 return;
             }
 
@@ -213,7 +211,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
             AExtendedControllerBase* ExtendedController = Cast<AExtendedControllerBase>(GetController());
             if (!ExtendedController)
             {
-                if (bDebug) UE_LOG(LogTemp, Error, TEXT("[ARLAgent] Could not cast Controller to AExtendedControllerBase."));
+                if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("[ARLAgent] Could not cast Controller to AExtendedControllerBase."));
                 return;
             }
             
@@ -221,24 +219,24 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
             if (Action->HasField(TEXT("input_value")))
             {
                 InputActionValue = FInputActionValue(static_cast<float>(Action->GetNumberField(TEXT("input_value"))));
-                if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] Setting Input Value to: %.2f"), InputActionValue.Get<float>());
+                if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] Setting Input Value to: %.2f"), InputActionValue.Get<float>());
             }
             if (Action->HasField(TEXT("alt")))
             {
                 ExtendedController->AltIsPressed = Action->GetBoolField(TEXT("alt"));
-                if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] Setting Alt to: %s"), ExtendedController->AltIsPressed ? TEXT("True") : TEXT("False"));
+                if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] Setting Alt to: %s"), ExtendedController->AltIsPressed ? TEXT("True") : TEXT("False"));
             }
             if (Action->HasField(TEXT("ctrl")))
             {
                 ExtendedController->IsCtrlPressed = Action->GetBoolField(TEXT("ctrl"));
-                if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] Setting Ctrl to: %s"), ExtendedController->IsCtrlPressed ? TEXT("True") : TEXT("False"));
+                if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] Setting Ctrl to: %s"), ExtendedController->IsCtrlPressed ? TEXT("True") : TEXT("False"));
             }
             // ExtendedController->SetModifierKeys(AltIsPressed, CtrlIsPressed);
 
             if (Action->HasField(TEXT("camera_state")))
             {
                 NewCameraState = static_cast<int32>(Action->GetNumberField(TEXT("camera_state")));
-                // if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] NewCameraState: %d"), NewCameraState);
+                // if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] NewCameraState: %d"), NewCameraState);
             }
 
             // Intent flag for the click that follows. Reset every action so it never leaks into the
@@ -260,7 +258,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
             }
 
             /*
-            if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] Pre-Action State: ActionName=%s, SelectedUnits=%d, IsCtrl=%s, Alt=%s"), 
+            if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] Pre-Action State: ActionName=%s, SelectedUnits=%d, IsCtrl=%s, Alt=%s"), 
                 *ActionName, ExtendedController->SelectedUnits.Num(), 
                 ExtendedController->IsCtrlPressed ? TEXT("True") : TEXT("False"), 
                 ExtendedController->AltIsPressed ? TEXT("True") : TEXT("False"));
@@ -328,7 +326,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                                         const FBoxSphereBounds B = Prim->Bounds;
                                         BoundsBox = FBox(B.Origin - B.BoxExtent, B.Origin + B.BoxExtent);
                                         bHasBounds = true;
-                                        if (bDebug) UE_LOG(LogTemp, Log, TEXT("[RLAgent] Camera bounds from Component tag on: %s.%s"), *BoundsActor->GetName(), *Comp->GetName());
+                                        if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[RLAgent] Camera bounds from Component tag on: %s.%s"), *BoundsActor->GetName(), *Comp->GetName());
                                     }
                                     else
                                     {
@@ -337,7 +335,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                                         BoundsActor->GetActorBounds(true, Origin, Extent);
                                         BoundsBox = FBox(Origin - Extent, Origin + Extent);
                                         bHasBounds = true;
-                                        if (bDebug) UE_LOG(LogTemp, Log, TEXT("[RLAgent] Camera bounds from non-primitive Component tag on: %s.%s (using owner bounds)"), *BoundsActor->GetName(), *Comp->GetName());
+                                        if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[RLAgent] Camera bounds from non-primitive Component tag on: %s.%s (using owner bounds)"), *BoundsActor->GetName(), *Comp->GetName());
                                     }
                                     break;
                                 }
@@ -350,7 +348,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                                 BoundsActor->GetActorBounds(true, Origin, Extent);
                                 BoundsBox = FBox(Origin - Extent, Origin + Extent);
                                 bHasBounds = true;
-                                if (bDebug) UE_LOG(LogTemp, Log, TEXT("[RLAgent] Camera bounds from Actor tag on: %s (no tagged component found; using actor bounds)"), *BoundsActor->GetName());
+                                if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[RLAgent] Camera bounds from Actor tag on: %s (no tagged component found; using actor bounds)"), *BoundsActor->GetName());
                             }
                         }
                     }
@@ -401,24 +399,24 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                 // the worker that took the last build order is exactly the one carrying a BuildArea, so
                 // from then on every further ability action was dropped until it finished. Whole factions
                 // built nothing because of this. Only give up when NOBODY in the selection is free.
-                const bool bIstFaehigkeitsdruck = ActionName.StartsWith("switch_camera_state_ability");
+                const bool bIsAbilityPress = ActionName.StartsWith("switch_camera_state_ability");
 
-                // Nur eingreifen, wenn die Auswahl leer IST - ein Druck mit gueltiger Auswahl
-                // bleibt unveraendert. Der Eingriff betrifft ausschliesslich den KI-Pfad.
-                if (bIstFaehigkeitsdruck && GRLAbilityReselect != 0
-                    && ExtendedController->SelectedUnits.Num() == 0 && LetzteAuswahlTaste >= 0)
+                // Only intervene if the selection IS empty - a press with a valid selection
+                // stays unchanged. The intervention only affects the AI path.
+                if (bIsAbilityPress && GRLAbilityReselect != 0
+                    && ExtendedController->SelectedUnits.Num() == 0 && LastSelectionKey >= 0)
                 {
-                    // Die Gruppenwahl-Aktionen tragen ctrl=true, der Faehigkeitsdruck ctrl=false -
-                    // und ReceiveRLAction hat das oben bereits auf den Controller geschrieben. Ohne
-                    // das Setzen hier druecke ich "1" statt "Ctrl+1", was gar keine Gruppenwahl ist:
-                    // gemessen am 01.09.2026 waren 869 von 869 Nachwahlen erfolglos.
-                    const bool bCtrlVorher = ExtendedController->IsCtrlPressed;
+                    // The group selection actions carry ctrl=true, the ability press ctrl=false -
+                    // and ReceiveRLAction already wrote that to the controller above. Without
+                    // setting it here I press "1" instead of "Ctrl+1", which is not a group selection at all:
+                    // measured on 01.09.2026, 869 of 869 re-selections failed.
+                    const bool bCtrlWasDown = ExtendedController->IsCtrlPressed;
                     ExtendedController->IsCtrlPressed = true;
-                    SwitchControllerStateMachine(InputActionValue, LetzteAuswahlTaste);
-                    ExtendedController->IsCtrlPressed = bCtrlVorher;
-                    UE_LOG(LogTemp, Warning,
+                    SwitchControllerStateMachine(InputActionValue, LastSelectionKey);
+                    ExtendedController->IsCtrlPressed = bCtrlWasDown;
+                    UE_LOG(LogRTSAI, Warning,
                         TEXT("[NetzDruck] Team %d Nachwahl Gruppe=%d -> Auswahl=%d"),
-                        ExtendedController->SelectableTeamId, LetzteAuswahlTaste,
+                        ExtendedController->SelectableTeamId, LastSelectionKey,
                         ExtendedController->SelectedUnits.Num());
                 }
 
@@ -433,40 +431,40 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                         }
                     }
 
-                    // [NetzDruck] Gemessen am 01.09.2026: das Netz waehlt in 24,1 % seiner Zuege eine
-                    // Faehigkeit (Regel-KI: 36,6 %), loest ueber eine ganze Messreihe aber nur 118
-                    // Ablehnungen in ActivateAbilityByInputID aus - gegen 14 710 der Regel-KI. Seine
-                    // Bauwuensche kommen dort also gar nicht erst an. Diese Zeile sagt, wie weit sie
-                    // kommen; ohne sie ist eine leere Auswahl von einem gelungenen Bau nicht zu
-                    // unterscheiden.
-                    if (bIstFaehigkeitsdruck)
+                    // [NetzDruck] Measured on 01.09.2026: the network picks an ability in 24.1 % of its moves
+                    // (rule-based AI: 36.6 %), but over a whole measurement series triggers only 118
+                    // rejections in ActivateAbilityByInputID - versus 14,710 for the rule-based AI. So its
+                    // build requests do not even arrive there. This line says how far they
+                    // get; without it an empty selection cannot be told apart from a successful
+                    // build.
+                    if (bIsAbilityPress)
                     {
-                        // Welche Faehigkeit eine Taste ausloest, haengt nicht nur an der Taste,
-                        // sondern am Array-Index - und daran, WELCHE Einheiten ausgewaehlt sind:
-                        // der Druck feuert auf alle. Gemessen am 01.09.2026 loeste das Netz
-                        // ueberwiegend Ein-/Ausgraben aus (4 von 147 Aktivierungen waren ein Bau).
-                        // Diese beiden Felder trennen "falscher Index" von "falsche Einheiten".
-                        int32 Arbeiter = 0;
+                        // Which ability a key triggers depends not only on the key
+                        // but on the array index - and on WHICH units are selected:
+                        // the press fires on all of them. Measured on 01.09.2026, the network mostly
+                        // triggered burrow/unburrow (4 of 147 activations were a build).
+                        // These two fields separate "wrong index" from "wrong units".
+                        int32 WorkerUnit = 0;
                         for (AUnitBase* Selected : ExtendedController->SelectedUnits)
                         {
-                            if (IsValid(Selected) && Selected->IsWorker) { ++Arbeiter; }
+                            if (IsValid(Selected) && Selected->IsWorker) { ++WorkerUnit; }
                         }
-                        UE_LOG(LogTemp, Warning,
+                        UE_LOG(LogRTSAI, Warning,
                             TEXT("[NetzDruck] Team %d Taste=%d Auswahl=%d frei=%d Index=%d Arbeiter=%d"),
                             ExtendedController->SelectableTeamId, NewCameraState,
                             ExtendedController->SelectedUnits.Num(), bAnyFree ? 1 : 0,
-                            ExtendedController->AbilityArrayIndex, Arbeiter);
+                            ExtendedController->AbilityArrayIndex, WorkerUnit);
                     }
 
                     if (!bAnyFree && ExtendedController->SelectedUnits.Num() > 0)
                     {
-                        if (bIstFaehigkeitsdruck)
+                        if (bIsAbilityPress)
                         {
-                            UE_LOG(LogTemp, Warning,
+                            UE_LOG(LogRTSAI, Warning,
                                 TEXT("[NetzDruck] Team %d VERWORFEN: alle %d ausgewaehlten Einheiten bauen schon"),
                                 ExtendedController->SelectableTeamId, ExtendedController->SelectedUnits.Num());
                         }
-                        if (bDebug) UE_LOG(LogTemp, Error, TEXT("[ARLAgent] Every selected unit is already building."));
+                        if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("[ARLAgent] Every selected unit is already building."));
                         return;
                     }
                 }
@@ -490,21 +488,21 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                     SwitchControllerStateMachine(InputActionValue, NewCameraState);
                 }
 
-                // [NetzDruck] Ohne diese Zeile sind zwei Ursachen nicht zu trennen: das Netz waehlt
-                // Gruppen, die gar keine Einheiten haben - oder die Auswahl geht bis zum Druck
-                // wieder verloren. Erst der Vergleich beider Zeilen entscheidet das.
+                // [NetzDruck] Without this line two causes cannot be separated: the network selects
+                // groups that have no units at all - or the selection is lost again before the
+                // press. Only comparing both lines decides that.
                 if (ActionName == "switch_camera_state")
                 {
-                    const int32 NachDerWahl = ExtendedController->SelectedUnits.Num();
-                    UE_LOG(LogTemp, Warning, TEXT("[NetzDruck] Team %d Gruppenwahl=%d Auswahl=%d"),
-                        ExtendedController->SelectableTeamId, NewCameraState, NachDerWahl);
-                    if (NachDerWahl > 0)
+                    const int32 AfterChoice = ExtendedController->SelectedUnits.Num();
+                    UE_LOG(LogRTSAI, Warning, TEXT("[NetzDruck] Team %d Gruppenwahl=%d Auswahl=%d"),
+                        ExtendedController->SelectableTeamId, NewCameraState, AfterChoice);
+                    if (AfterChoice > 0)
                     {
-                        LetzteAuswahlTaste = NewCameraState;
+                        LastSelectionKey = NewCameraState;
                     }
                 }
 
-                // if (bDebug) UE_LOG(LogTemp, Log, TEXT("[ARLAgent] Post-Switch State: SelectedUnits=%d"), ExtendedController->SelectedUnits.Num());
+                // if (bDebug) UE_LOG(LogRTSAI, Log, TEXT("[ARLAgent] Post-Switch State: SelectedUnits=%d"), ExtendedController->SelectedUnits.Num());
                 
                 if (ActionName.StartsWith("switch_camera_state_ability"))
                 {
@@ -515,7 +513,6 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
 
                     if (bIsWorker)
                     {
-                        if (bDebug) UE_LOG(LogTemp, Warning, TEXT("TRYING DROPPING WORKAREA"));
 
                         if (ExtendedController->SelectedUnits.Num() > 0 && ExtendedController->SelectedUnits[0])
                         {
@@ -549,31 +546,31 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                                     {
                                         if (!WeakController.IsValid() || !WeakWorker.IsValid()) return;
                                         WeakController->SetWorkArea(DropTransform);
-                                        // Ohne Geist gibt es nichts abzuwerfen: dann hat die Faehigkeit
-                                        // oben keine Baustelle erzeugt, der Druck war also schon vorher
-                                        // wirkungslos. DropWorkAreaForUnit verlaesst diesen Fall auf
-                                        // Verbose und damit unsichtbar - gemessen am 01.09.2026 blieben
-                                        // 165 von 210 Fehlschlaegen ohne jeden benannten Grund.
-                                        const bool bHatteGeist = WeakWorker->CurrentDraggedWorkArea != nullptr;
-                                        const bool bAbwurfGelang = WeakController->DropWorkAreaForUnit(
+                                        // Without a ghost there is nothing to drop: then the ability above
+                                        // created no build site, so the press was already ineffective before.
+                                        // DropWorkAreaForUnit leaves this case at
+                                        // Verbose and thus invisible - measured on 01.09.2026,
+                                        // 165 of 210 failures remained without any named reason.
+                                        const bool bHadGhost = WeakWorker->CurrentDraggedWorkArea != nullptr;
+                                        const bool bDropSucceeded = WeakController->DropWorkAreaForUnit(
                                             WeakWorker.Get(), false, WeakController->DropWorkAreaFailedSound);
-                                        // Der Bauplatz ist die Kameraposition des Agenten. Scheitert der
-                                        // Abwurf, war der Druck umsonst - bisher lautlos.
-                                        UE_LOG(LogTemp, Warning,
+                                        // The build site is the agent's camera position. If the
+                                        // drop fails, the press was wasted - so far silently.
+                                        UE_LOG(LogRTSAI, Warning,
                                             TEXT("[NetzDruck] Team %d Abwurf %s Geist=%d bei (%.0f,%.0f)"),
                                             WeakController->SelectableTeamId,
-                                            bAbwurfGelang ? TEXT("OK") : TEXT("FEHLGESCHLAGEN"),
-                                            bHatteGeist ? 1 : 0,
+                                            bDropSucceeded ? TEXT("OK") : TEXT("FEHLGESCHLAGEN"),
+                                            bHadGhost ? 1 : 0,
                                             DropTransform.GetLocation().X, DropTransform.GetLocation().Y);
                                     }));
                             }
                         }
                         else
                         {
-                            UE_LOG(LogTemp, Warning,
+                            UE_LOG(LogRTSAI, Warning,
                                 TEXT("[NetzDruck] Team %d VERWORFEN: keine Einheit fuer den Abwurf ausgewaehlt"),
                                 ExtendedController->SelectableTeamId);
-                            if (bDebug) UE_LOG(LogTemp, Warning, TEXT("[ARLAgent] switch_camera_state_ability: No unit selected to drop work area for."));
+                            if (bDebug) UE_LOG(LogRTSAI, Warning, TEXT("[ARLAgent] switch_camera_state_ability: No unit selected to drop work area for."));
                         }
                     }
                 }
@@ -596,7 +593,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                 }
                 else
                 {
-                    if (bDebug) UE_LOG(LogTemp, Warning, TEXT("[ARLAgent] Left Click: No ground hit found."));
+                    if (bDebug) UE_LOG(LogRTSAI, Warning, TEXT("[ARLAgent] Left Click: No ground hit found."));
                 }
         
                 //if (NewCameraState == 2)
@@ -616,7 +613,7 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
                 }
                 else
                 {
-                    if (bDebug) UE_LOG(LogTemp, Warning, TEXT("[ARLAgent] Right Click: No ground hit found."));
+                    if (bDebug) UE_LOG(LogRTSAI, Warning, TEXT("[ARLAgent] Right Click: No ground hit found."));
                 }
             }  else if (ActionName == "resource_management")
             {
@@ -635,7 +632,6 @@ void ARLAgent::ReceiveRLAction(FString ActionJSON)
             }
         } else
         {
-            if (bDebug) UE_LOG(LogTemp, Warning, TEXT("JSON Error: %s"), *JsonReader->GetErrorMessage());
         }
     }
 
@@ -650,7 +646,7 @@ void ARLAgent::PerformRightClickAction(const FHitResult& HitResult)
     ACustomControllerBase* ExtendedController = Cast<ACustomControllerBase>(GetController());
     if (!ExtendedController)
     {
-        if (bDebug) UE_LOG(LogTemp, Error, TEXT("[ARLAgent] Could not cast Controller to AExtendedControllerBase in PerformRightClickAction."));
+        if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("[ARLAgent] Could not cast Controller to AExtendedControllerBase in PerformRightClickAction."));
         return;
     }
 
@@ -681,7 +677,7 @@ void ARLAgent::PerformRightClickAction(const FHitResult& HitResult)
         {
             // Logged BEFORE the guards, not after - a log inside the block only ever fires on success
             // and tells nothing about which condition rejected the click.
-            UE_LOG(LogTemp, Warning, TEXT("[Load] aim=1 selected=%d loadable=%d hitActorIsUnit=%d"),
+            UE_LOG(LogRTSAI, Warning, TEXT("[Load] aim=1 selected=%d loadable=%d hitActorIsUnit=%d"),
                    ExtendedController->SelectedUnits.Num(), bHasLoadableWorker ? 1 : 0,
                    Cast<AUnitBase>(HitResult.GetActor()) ? 1 : 0);
         }
@@ -714,7 +710,7 @@ void ARLAgent::PerformRightClickAction(const FHitResult& HitResult)
             // one while giving an ordinary move order - that ambiguity is exactly what the flag removes.
             if (bActionAimsAtTransporter)
             {
-                UE_LOG(LogTemp, Warning, TEXT("[Load] transporterFound=%d dist=%.0f"),
+                UE_LOG(LogRTSAI, Warning, TEXT("[Load] transporterFound=%d dist=%.0f"),
                        BestTransporter ? 1 : 0,
                        BestTransporter ? FMath::Sqrt(BestDistSq) : -1.0);
             }
@@ -754,7 +750,7 @@ void ARLAgent::PerformRightClickAction(const FHitResult& HitResult)
                         if (BestTransporter->CurrentUnitsLoaded > Before) ++Loaded;
                     }
 
-                    UE_LOG(LogTemp, Warning,
+                    UE_LOG(LogRTSAI, Warning,
                            TEXT("[Load] team %d -> %s: attempted=%d loaded=%d now=%d/%d"),
                            ExtendedController->SelectableTeamId, *BestTransporter->GetName(),
                            Attempted, Loaded,
@@ -772,30 +768,30 @@ void ARLAgent::PerformRightClickAction(const FHitResult& HitResult)
         {
             if (!ExtendedController->CheckClickOnWorkArea(EffectiveHit))
             {
-                // Arbeiter aus dem Marschbefehl herausnehmen - aber NUR hier, im KI-Pfad.
+                // Take workers out of the march order - but ONLY here, in the AI path.
                 //
-                // RunUnitsAndSetWaypointsMass laeuft ueber die gesamte Auswahl und kennt keinen
-                // Arbeiterausschluss; PerformLeftClickAction hat ihn in beiden Zweigen. Der
-                // Rechtsklick zieht deshalb die Arbeiter mit, und StopWorkOnSelectedUnit nimmt
-                // ihnen dabei die Arbeit ab - genau das Bild "die KI schickt alle Arbeiter weg".
-                // Ausgeloest wird es von Regelzeilen, die Aktion 29 (RightClick1) tragen; in der
-                // Singularianer-Tabelle tut das Load_Antimatter.
+                // RunUnitsAndSetWaypointsMass runs over the whole selection and has no
+                // worker exclusion; PerformLeftClickAction has it in both branches. The
+                // right click therefore drags the workers along, and StopWorkOnSelectedUnit takes
+                // away their work - exactly the picture "the AI sends all workers away".
+                // It is triggered by rule rows that carry action 29 (RightClick1); in the
+                // Singularian table Load_Antimatter does that.
                 //
-                // Der Ausschluss darf NICHT in RunUnitsAndSetWaypointsMass selbst stehen: dort
-                // laeuft auch der Rechtsklick des Spielers (CustomControllerBase.cpp:2167) und der
-                // Minimap-Befehl (:2202) durch. Ein Filter dort haette dem Spieler die Kontrolle
-                // ueber seine Arbeiter genommen.
-                TArray<AUnitBase*> AuswahlVorher = ExtendedController->SelectedUnits;
+                // The exclusion must NOT be in RunUnitsAndSetWaypointsMass itself: the player's
+                // right click (CustomControllerBase.cpp:2167) and the
+                // minimap command (:2202) run through it too. A filter there would have taken away
+                // the player's control over his workers.
+                TArray<AUnitBase*> SelectionBefore = ExtendedController->SelectedUnits;
                 ExtendedController->SelectedUnits.RemoveAll([](const AUnitBase* U)
                 {
                     return U && U->IsWorker;
                 });
 
-                const int32 Entfernt = AuswahlVorher.Num() - ExtendedController->SelectedUnits.Num();
-                if (Entfernt > 0)
+                const int32 Removed = SelectionBefore.Num() - ExtendedController->SelectedUnits.Num();
+                if (Removed > 0)
                 {
-                    UE_LOG(LogTemp, Warning, TEXT("[ArbeiterSchutz] Team %d: %d von %d Arbeitern vom Marschbefehl ausgenommen"),
-                        ExtendedController->SelectableTeamId, Entfernt, AuswahlVorher.Num());
+                    UE_LOG(LogRTSAI, Warning, TEXT("[ArbeiterSchutz] Team %d: %d von %d Arbeitern vom Marschbefehl ausgenommen"),
+                        ExtendedController->SelectableTeamId, Removed, SelectionBefore.Num());
                 }
 
                 if (ExtendedController->SelectedUnits.Num() > 0)
@@ -803,7 +799,7 @@ void ARLAgent::PerformRightClickAction(const FHitResult& HitResult)
                     ExtendedController->RunUnitsAndSetWaypointsMass(EffectiveHit);
                 }
 
-                ExtendedController->SelectedUnits = AuswahlVorher;
+                ExtendedController->SelectedUnits = SelectionBefore;
             }
         }
     }
@@ -837,7 +833,7 @@ void ARLAgent::PerformLeftClickAction(const FHitResult& HitResult, bool AttackTo
     ACustomControllerBase* CustomControllerBase = Cast<ACustomControllerBase>(GetController());
     if (!CustomControllerBase)
     {
-        if (bDebug) UE_LOG(LogTemp, Error, TEXT("[ARLAgent] Could not cast Controller to AExtendedControllerBase in PerformLeftClickAction."));
+        if (bDebug) UE_LOG(LogRTSAI, Error, TEXT("[ARLAgent] Could not cast Controller to AExtendedControllerBase in PerformLeftClickAction."));
         return;
     }
     
@@ -857,75 +853,75 @@ void ARLAgent::PerformLeftClickAction(const FHitResult& HitResult, bool AttackTo
     {
         AWaypoint* BWaypoint = nullptr;
 
-        // Der Angriffsbefehl der KI zielte bisher auf den Boden UNTER DEM AGENTEN - also dorthin, wo
-        // die KI-Kamera gerade steht. Fuer die Regel-KI ist das folgenlos, sie geht ueber
-        // IssueDirectAttackMove mit eigener Zielwahl. Fuer das NETZ war es der Grund, warum es nie
-        // angreift: es muesste erst die Kamera an den Feind fahren und dann angreifen, und diese
-        // Verkettung gelingt ihm praktisch nie. Gemessen ueber 34 Partien: Team 1 (Netz) NULL
-        // Angriffsbefehle, Team 2 (Regeln) bis zu 90 - bei besserer Bauleistung des Netzes.
+        // The AI's attack order so far targeted the ground UNDER THE AGENT - i.e. wherever
+        // the AI camera happens to be. For the rule-based AI this is harmless, it goes via
+        // IssueDirectAttackMove with its own target selection. For the NETWORK it was the reason it never
+        // attacks: it would first have to move the camera to the enemy and then attack, and it practically
+        // never manages this chaining. Measured over 34 matches: team 1 (network) ZERO
+        // attack orders, team 2 (rules) up to 90 - with better building performance by the network.
         //
-        // Deshalb bekommt der Angriffsbefehl hier dieselbe Zielwahl wie die Regel-KI: das naechste
-        // gegnerische GEBAEUDE zum eigenen Schwerpunkt. Gebaeude, weil sie stehen bleiben (siehe
-        // bPreferBuildingTargets im Entscheider). Findet sich keines, bleibt es beim urspruenglichen
-        // Punkt, das Verhalten ist dann wie zuvor.
+        // Therefore the attack order gets the same target selection here as the rule-based AI: the enemy
+        // BUILDING closest to the own centroid. Buildings because they stay put (see
+        // bPreferBuildingTargets in the decider). If none is found, the original
+        // point stays, and the behaviour is as before.
         //
-        // Dieser Zweig liegt in ARLAgent und wird ausschliesslich von der KI durchlaufen - der
-        // Spieler ist nicht betroffen.
-        FHitResult ZielTreffer = HitResult;
+        // This branch is in ARLAgent and is only run by the AI - the
+        // player is not affected.
+        FHitResult TargetHit = HitResult;
         if (bAimAttackAtNearestEnemyBuilding)
         {
-            if (const UWorld* Welt = GetWorld())
+            if (const UWorld* WorldPtr = GetWorld())
             {
-                const int32 EigenesTeam = CustomControllerBase->SelectableTeamId;
+                const int32 OwnTeam = CustomControllerBase->SelectableTeamId;
 
-                FVector EigenerSchwerpunkt = FVector::ZeroVector;
-                int32 EigeneZahl = 0;
-                FVector BestesZiel = FVector::ZeroVector;
-                bool bZielGefunden = false;
+                FVector OwnCentroid = FVector::ZeroVector;
+                int32 OwnCount = 0;
+                FVector BestTarget = FVector::ZeroVector;
+                bool bTargetFound = false;
 
-                TArray<ABuildingBase*> Gegnerische;
-                for (TActorIterator<ABuildingBase> It(Welt); It; ++It)
+                TArray<ABuildingBase*> EnemyOwned;
+                for (TActorIterator<ABuildingBase> It(WorldPtr); It; ++It)
                 {
-                    ABuildingBase* Gebaeude = *It;
-                    if (!IsValid(Gebaeude)) continue;
-                    if (Gebaeude->TeamId == EigenesTeam)
+                    ABuildingBase* BuildingActor = *It;
+                    if (!IsValid(BuildingActor)) continue;
+                    if (BuildingActor->TeamId == OwnTeam)
                     {
-                        EigenerSchwerpunkt += Gebaeude->GetActorLocation();
-                        ++EigeneZahl;
+                        OwnCentroid += BuildingActor->GetActorLocation();
+                        ++OwnCount;
                     }
                     else
                     {
-                        Gegnerische.Add(Gebaeude);
+                        EnemyOwned.Add(BuildingActor);
                     }
                 }
 
-                const FVector Bezug = (EigeneZahl > 0)
-                    ? (EigenerSchwerpunkt / (float)EigeneZahl)
+                const FVector Reference = (OwnCount > 0)
+                    ? (OwnCentroid / (float)OwnCount)
                     : GetActorLocation();
 
-                double BesteDistSq = TNumericLimits<double>::Max();
-                for (const ABuildingBase* Gegner : Gegnerische)
+                double BestDistanceSq = TNumericLimits<double>::Max();
+                for (const ABuildingBase* Opponent : EnemyOwned)
                 {
-                    const double DistSq = FVector::DistSquared2D(Gegner->GetActorLocation(), Bezug);
-                    if (DistSq < BesteDistSq)
+                    const double DistSq = FVector::DistSquared2D(Opponent->GetActorLocation(), Reference);
+                    if (DistSq < BestDistanceSq)
                     {
-                        BesteDistSq = DistSq;
-                        BestesZiel = Gegner->GetActorLocation();
-                        bZielGefunden = true;
+                        BestDistanceSq = DistSq;
+                        BestTarget = Opponent->GetActorLocation();
+                        bTargetFound = true;
                     }
                 }
 
-                if (bZielGefunden)
+                if (bTargetFound)
                 {
-                    ZielTreffer.Location = BestesZiel;
-                    ZielTreffer.ImpactPoint = BestesZiel;
-                    UE_LOG(LogTemp, Warning,
+                    TargetHit.Location = BestTarget;
+                    TargetHit.ImpactPoint = BestTarget;
+                    UE_LOG(LogRTSAI, Warning,
                         TEXT("[NetzAngriff] Team=%d Angriffsziel auf naechstes Gegnergebaeude gesetzt: (%.0f, %.0f), %d Kandidaten"),
-                        EigenesTeam, BestesZiel.X, BestesZiel.Y, Gegnerische.Num());
+                        OwnTeam, BestTarget.X, BestTarget.Y, EnemyOwned.Num());
                 }
             }
         }
-        const FHitResult& HitResultZiel = ZielTreffer;
+        const FHitResult& HitResultTarget = TargetHit;
 
         // Use the same formation solver the human paths use, so GridFormationShape means the same
         // thing for an RL agent as for a player. The ring and wedge layouts size each ring from the
@@ -955,7 +951,7 @@ void ARLAgent::PerformLeftClickAction(const FHitResult& HitResult, bool AttackTo
 
             const TArray<FVector> Offsets = CustomControllerBase->ComputeSlotOffsetsDirectional(
                 SortedUnits, -1.f,
-                CustomControllerBase->ComputeApproachDirection(SortedUnits, HitResultZiel.Location));
+                CustomControllerBase->ComputeApproachDirection(SortedUnits, HitResultTarget.Location));
 
             for (int32 s = 0; s < SortedUnits.Num() && s < Offsets.Num(); ++s)
             {
@@ -977,7 +973,7 @@ void ARLAgent::PerformLeftClickAction(const FHitResult& HitResult, bool AttackTo
             {
                 // FindRef yields a zero offset for buildings (never inserted), which is exactly the
                 // "use the raw hit location" case the ternary already handled.
-                FVector RunLocation = Cast<ABuildingBase>(U) ? (FVector)HitResultZiel.Location : (FVector)HitResultZiel.Location + RLFormationOffsets.FindRef(U);
+                FVector RunLocation = Cast<ABuildingBase>(U) ? (FVector)HitResultTarget.Location : (FVector)HitResultTarget.Location + RLFormationOffsets.FindRef(U);
                 bool HitNavModifier;
                 RunLocation = CustomControllerBase->TraceRunLocation(RunLocation, HitNavModifier);
                 if (HitNavModifier) continue;
@@ -1009,7 +1005,7 @@ void ARLAgent::PerformLeftClickAction(const FHitResult& HitResult, bool AttackTo
             }
 
             if (U)
-                CustomControllerBase->FireAbilityMouseHit(U, HitResultZiel);
+                CustomControllerBase->FireAbilityMouseHit(U, HitResultTarget);
         }
 
         if (BuildingUnits.Num() > 0)
@@ -1065,20 +1061,16 @@ void ARLAgent::RemoveWorkerFromResource(EResourceType ResourceType, int TeamId)
 void ARLAgent::Server_PlayGame_Implementation(int32 SelectableTeamId)
 {
     // Log entry point of the function
-    if (bDebug) UE_LOG(LogTemp, Log, TEXT("ARLAgent::Server_PlayGame_Implementation --- Called for Team ID: %d ---"), SelectableTeamId);
 
     // 1. Get the current game state (you need to implement this part)
     FGameStateData GameState = GatherGameState(SelectableTeamId);
-    if (bDebug) UE_LOG(LogTemp, Log, TEXT("Step 1/3: Game state gathered."));
 
     // 2. Get the action JSON from the inference component
     FString ActionJSON = InferenceComponent->ChooseJsonAction(GameState);
 
     // Log the action chosen by the model. This is the most important log.
-    if (bDebug) UE_LOG(LogTemp, Log, TEXT("Step 2/3: Inference component returned ActionJSON: %s"), *ActionJSON);
 
     // 3. Process the action using your existing function
-    if (bDebug) UE_LOG(LogTemp, Log, TEXT("Step 3/3: Passing ActionJSON to ReceiveRLAction for processing."));
     ReceiveRLAction(ActionJSON);
 }
 
@@ -1109,7 +1101,6 @@ void ARLAgent::Client_ReceiveGameState_Implementation(const FGameStateData& Game
     }
     else
     {
-        if (bDebug) UE_LOG(LogTemp, Warning, TEXT("SharedMemoryManager is not valid, cannot write game state."));
     }
     
     // Check for new actions
@@ -1243,16 +1234,16 @@ FGameStateData ARLAgent::GatherGameState(int32 SelectableTeamId)
         }
     }
     
-    // Spielzeit und Bauwarteschlange - die beiden Innenzustaende, die der Regel-Lehrer abfragt und
-    // die im Zustandsvektor bisher fehlten. Begruendung an den Feldern in FGameStateData.
+    // Game time and build queue - the two inner states that the rule teacher queries and
+    // that were so far missing from the state vector. Reasoning at the fields in FGameStateData.
     if (UWorld* StateWorld = GetWorld())
     {
         GameState.GameTimeSeconds = StateWorld->GetTimeSeconds();
 
-        // Geplante, noch nicht fertige Bauten. Gezaehlt wird ueber die Gebaeudeklasse der Flaeche -
-        // genau so, wie CountByClassTag es mit bIncludePendingAreas=true tut. Eine Flaeche, deren
-        // Gebaeude schon steht, ist keine Warteschlange mehr und faellt ueber Building heraus.
-        auto ZaehlePending = [](const FGameplayTag& T, const AUnitBase* CDO, int32& Counter)
+        // Planned, not yet finished buildings. Counted by the building class of the area -
+        // exactly as CountByClassTag does with bIncludePendingAreas=true. An area whose
+        // building already stands is no longer a queue and drops out via Building.
+        auto CountPending = [](const FGameplayTag& T, const AUnitBase* CDO, int32& Counter)
         {
             if (T.IsValid() && CDO && CDO->UnitTags.HasTagExact(T))
             {
@@ -1265,32 +1256,32 @@ FGameStateData ARLAgent::GatherGameState(int32 SelectableTeamId)
             const AWorkArea* Area = *It;
             if (!IsValid(Area) || Area->Type != WorkAreaData::BuildArea) continue;
             if (Area->TeamId != SelectableTeamId) continue;
-            if (Area->Building || Area->bFinalBuildingSpawned) continue;   // schon gebaut
+            if (Area->Building || Area->bFinalBuildingSpawned) continue;   // already built
             if (!Area->BuildingClass) continue;
 
             const AUnitBase* BuildingCDO = Cast<AUnitBase>(Area->BuildingClass->GetDefaultObject());
             if (!BuildingCDO) continue;
 
-            ZaehlePending(TagAlt1, BuildingCDO, GameState.Alt1TagPendingBuildCount);
-            ZaehlePending(TagAlt2, BuildingCDO, GameState.Alt2TagPendingBuildCount);
-            ZaehlePending(TagAlt3, BuildingCDO, GameState.Alt3TagPendingBuildCount);
-            ZaehlePending(TagAlt4, BuildingCDO, GameState.Alt4TagPendingBuildCount);
-            ZaehlePending(TagAlt5, BuildingCDO, GameState.Alt5TagPendingBuildCount);
-            ZaehlePending(TagAlt6, BuildingCDO, GameState.Alt6TagPendingBuildCount);
-            ZaehlePending(TagCtrl1, BuildingCDO, GameState.Ctrl1TagPendingBuildCount);
-            ZaehlePending(TagCtrl2, BuildingCDO, GameState.Ctrl2TagPendingBuildCount);
-            ZaehlePending(TagCtrl3, BuildingCDO, GameState.Ctrl3TagPendingBuildCount);
-            ZaehlePending(TagCtrl4, BuildingCDO, GameState.Ctrl4TagPendingBuildCount);
-            ZaehlePending(TagCtrl5, BuildingCDO, GameState.Ctrl5TagPendingBuildCount);
-            ZaehlePending(TagCtrl6, BuildingCDO, GameState.Ctrl6TagPendingBuildCount);
-            ZaehlePending(TagCtrlQ, BuildingCDO, GameState.CtrlQTagPendingBuildCount);
-            ZaehlePending(TagCtrlW, BuildingCDO, GameState.CtrlWTagPendingBuildCount);
-            ZaehlePending(TagCtrlE, BuildingCDO, GameState.CtrlETagPendingBuildCount);
-            ZaehlePending(TagCtrlR, BuildingCDO, GameState.CtrlRTagPendingBuildCount);
+            CountPending(TagAlt1, BuildingCDO, GameState.Alt1TagPendingBuildCount);
+            CountPending(TagAlt2, BuildingCDO, GameState.Alt2TagPendingBuildCount);
+            CountPending(TagAlt3, BuildingCDO, GameState.Alt3TagPendingBuildCount);
+            CountPending(TagAlt4, BuildingCDO, GameState.Alt4TagPendingBuildCount);
+            CountPending(TagAlt5, BuildingCDO, GameState.Alt5TagPendingBuildCount);
+            CountPending(TagAlt6, BuildingCDO, GameState.Alt6TagPendingBuildCount);
+            CountPending(TagCtrl1, BuildingCDO, GameState.Ctrl1TagPendingBuildCount);
+            CountPending(TagCtrl2, BuildingCDO, GameState.Ctrl2TagPendingBuildCount);
+            CountPending(TagCtrl3, BuildingCDO, GameState.Ctrl3TagPendingBuildCount);
+            CountPending(TagCtrl4, BuildingCDO, GameState.Ctrl4TagPendingBuildCount);
+            CountPending(TagCtrl5, BuildingCDO, GameState.Ctrl5TagPendingBuildCount);
+            CountPending(TagCtrl6, BuildingCDO, GameState.Ctrl6TagPendingBuildCount);
+            CountPending(TagCtrlQ, BuildingCDO, GameState.CtrlQTagPendingBuildCount);
+            CountPending(TagCtrlW, BuildingCDO, GameState.CtrlWTagPendingBuildCount);
+            CountPending(TagCtrlE, BuildingCDO, GameState.CtrlETagPendingBuildCount);
+            CountPending(TagCtrlR, BuildingCDO, GameState.CtrlRTagPendingBuildCount);
 
             for (int32 EcoIdx = 0; EcoIdx < EcoTags.Num(); ++EcoIdx)
             {
-                ZaehlePending(EcoTags[EcoIdx], BuildingCDO, GameState.EcoClassCounts[EcoIdx]);
+                CountPending(EcoTags[EcoIdx], BuildingCDO, GameState.EcoClassCounts[EcoIdx]);
             }
         }
     }

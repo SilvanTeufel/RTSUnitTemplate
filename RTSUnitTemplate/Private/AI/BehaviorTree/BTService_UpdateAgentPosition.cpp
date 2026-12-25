@@ -1,5 +1,5 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Characters/Camera/BehaviorTree/BTService_UpdateAgentPosition.h"
+#include "AI/BehaviorTree/BTService_UpdateAgentPosition.h"
 
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
