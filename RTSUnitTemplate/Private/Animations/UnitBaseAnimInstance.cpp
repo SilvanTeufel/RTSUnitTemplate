@@ -2,6 +2,7 @@
 
 
 #include "Animations/UnitBaseAnimInstance.h"
+#include "Core/RTSLog.h"
 
 #include "Characters/Unit/SpeakingUnit.h"
 #include "Characters/Unit/UnitBase.h"
@@ -10,18 +11,18 @@
 #include "Net/UnrealNetwork.h"
 #include "Animation/AnimMontage.h"
 #include "MassEntitySubsystem.h"
-#include "MassMovementFragments.h" // LUX-ANPASSUNG (16.08.2026): FMassVelocityFragment fuer MassSpeed
+#include "MassMovementFragments.h" // LUX-ANPASSUNG (16.08.2026): FMassVelocityFragment for MassSpeed
 #include "Mass/MassActorBindingComponent.h"
-#include "Animations/UnitAnimationProcessor.h"   // RTSDiagIstAusgewaehlt
+#include "Animations/UnitAnimationProcessor.h"   // RTSDiagIsSelected
 #include "HAL/IConsoleManager.h"
 
 /**
- * Vergleichsmessung Soldier gegen MassShooter.
- *
- * Drei Erklaerungen fuer "Mischung aus Schuss- und Idle-Animation" waren nicht zu unterscheiden:
- * falsche Mischpunkte, falsche Laufrichtung, oder ein Zustand der zu schnell hin und her
- * schaltet. Die Zeile zeigt alle drei Groessen nebeneinander - dann entscheidet die Messung.
- */
+  * Comparison measurement Soldier vs. MassShooter.
+  *
+  * Three explanations for "a mix of shooting and idle animation" could not be told apart:
+  * wrong blend points, wrong move direction, or a state that toggles too quickly.
+  * The line shows all three quantities side by side - then the measurement decides.
+  */
 static TAutoConsoleVariable<int32> CVarRTS_AnimBlendDiag(
 	TEXT("rts.anim.blend.diag"),
 	0,
@@ -57,8 +58,8 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 	*/
 	AActor* OwningActor = GetOwningActor();
 
-	// Nur fuer echte Einheiten neu bestimmt (unten). Ein Replay-Stellvertreter setzt Tempo und
-	// Gueltigkeit von aussen - hier geloescht, sah sein AnimBP nie eine gueltige Geschwindigkeit.
+	// Only recomputed for real units (below). A replay stand-in sets speed and
+	// validity from outside - cleared here, its AnimBP never saw a valid velocity.
 	if (Cast<AUnitBase>(OwningActor))
 	{
 		bMassSpeedValid = false;
@@ -96,17 +97,17 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 								ContinuousAnimationPosition = AnimFrag->AnimationPosition;
 
 								// ============================================================
-								// LUX-ANPASSUNG (16.08.2026) â€” Mass-Geschwindigkeit fuer den
-								// AnimBP. Siehe Kommentar an MassSpeed in der .h.
+								// LUX-ANPASSUNG (16.08.2026) — Mass velocity for the
+								// AnimBP. See the comment on MassSpeed in the .h.
 								//
-								// Bewusst HIER und nicht im UnitAnimationProcessor: dessen
-								// AnimInstance-Zugriff steht in einem Zweig, der nur bei
-								// ZUSTANDSWECHSELN laeuft (LastProcessedState != CurrentState).
-								// Gemessen blieb MassSpeed dort auf 0, obwohl die Einheit lief.
-								// Pro Frame ginge es dort nur mit einem zusaetzlichen
-								// GetAnimInstance() + Cast je Entity - teurer als der eine
-								// Fragment-Lookup hier, der zudem nur fuer sichtbare Einheiten
-								// laeuft (IsOnViewport). Rein additiv.
+								// Deliberately HERE and not in the UnitAnimationProcessor: its
+								// AnimInstance access sits in a branch that only runs on
+								// STATE CHANGES (LastProcessedState != CurrentState).
+								// Measured, MassSpeed stayed at 0 there although the unit was walking.
+								// Per frame it would only work there with an additional
+								// GetAnimInstance() + Cast per entity - more expensive than the one
+								// fragment lookup here, which moreover only runs for visible units
+								// (IsOnViewport). Purely additive.
 								// ============================================================
 								if (const FMassVelocityFragment* VelFrag =
 									EntityManager.GetFragmentDataPtr<FMassVelocityFragment>(Entity))
@@ -118,9 +119,6 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 								// ===================== ENDE LUX-ANPASSUNG ===================
 
 								/*
-								if (World && World->GetNetMode() == NM_Client)
-								{
-								}
 								*/
 							}
 							else
@@ -133,11 +131,11 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 
 			CharAnimState = UnitBase->GetUnitState();
 
-			// Anzeige-Zustand einer Faehigkeit hat Vorrang, solange er laeuft. Siehe
-			// AnimStateOverride in der .h - der echte Zustand der Einheit bleibt unberuehrt.
-			bool bStateBlendPointVorrang = false;
-			float StateBlendPointVorrang_1 = 0.f;
-			float StateBlendPointVorrang_2 = 0.f;
+			// An ability's display state takes precedence while it runs. See
+			// AnimStateOverride in the .h - the unit's real state stays untouched.
+			bool bStateBlendPointPriority = false;
+			float StateBlendPointPriority_1 = 0.f;
+			float StateBlendPointPriority_2 = 0.f;
 			if (AnimStateOverride != UnitData::None)
 			{
 				const UWorld* OverrideWorld = UnitBase->GetWorld();
@@ -145,28 +143,28 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 				{
 					CharAnimState = AnimStateOverride;
 
-					// Die MISCHPUNKTE muessen mit - sonst ist der Vorrang wirkungslos.
+					// The BLEND POINTS must come along - otherwise the precedence has no effect.
 					//
-					// Gemessen (26.09.2026): die Mischpunkte kommen vom UUnitAnimationProcessor
-					// aus der Zeile des ECHTEN Zustands. Steht die Einheit auf Idle, sind das
-					// (25, 75). Ein bloss umgeschriebenes CharAnimState laesst den
-					// Attack-Zustand dann BS_Wraith bei (25, 75) abtasten - dort liegt
-					// Idle_NonCombat, nicht Fire_A_Slow bei (25, 25). Das ergibt die gemeldete
-					// "Mischung aus Schuss- und Idle-Animation".
+					// Measured (26.09.2026): the blend points come from UUnitAnimationProcessor
+					// from the row of the REAL state. If the unit is on Idle, those are
+					// (25, 75). A merely rewritten CharAnimState then makes the
+					// attack state sample BS_Wraith at (25, 75) - that is where
+					// Idle_NonCombat lies, not Fire_A_Slow at (25, 25). That produces the reported
+					// "mix of shooting and idle animation".
 					//
-					// Beim WeaponModule-Charakter wechselt der ECHTE Zustand, deshalb setzt der
-					// Prozessor dort die Attack-Zeile und es sieht richtig aus.
+					// With the WeaponModule character the REAL state changes, so the
+					// processor sets the attack row there and it looks right.
 					if (AnimDataTable)
 					{
-						for (const TPair<FName, uint8*>& Eintrag : AnimDataTable->GetRowMap())
+						for (const TPair<FName, uint8*>& ListEntry : AnimDataTable->GetRowMap())
 						{
-							const FUnitAnimData* Zeile = reinterpret_cast<const FUnitAnimData*>(Eintrag.Value);
-							if (Zeile && Zeile->AnimState == AnimStateOverride)
+							const FUnitAnimData* TableRow = reinterpret_cast<const FUnitAnimData*>(ListEntry.Value);
+							if (TableRow && TableRow->AnimState == AnimStateOverride)
 							{
-								// NUR die Zustandswerte - CurrentBlendPoint gehoert den Beinen.
-								StateBlendPointVorrang_1 = Zeile->BlendPoint_1;
-								StateBlendPointVorrang_2 = Zeile->BlendPoint_2;
-								bStateBlendPointVorrang = true;
+								// ONLY the state values - CurrentBlendPoint belongs to the legs.
+								StateBlendPointPriority_1 = TableRow->BlendPoint_1;
+								StateBlendPointPriority_2 = TableRow->BlendPoint_2;
+								bStateBlendPointPriority = true;
 								break;
 							}
 						}
@@ -178,124 +176,111 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 				}
 			}
 
-			// Der Anzeige-Zustand bringt seine eigenen Zustandswerte mit.
-			if (bStateBlendPointVorrang)
+			// The display state brings its own state values.
+			if (bStateBlendPointPriority)
 			{
-				CurrentBlendPoint_1 = StateBlendPointVorrang_1;
-				CurrentBlendPoint_2 = StateBlendPointVorrang_2;
+				CurrentBlendPoint_1 = StateBlendPointPriority_1;
+				CurrentBlendPoint_2 = StateBlendPointPriority_2;
 			}
 
-			// Vollkoerper-Todespose: siehe bIsDeadPose in der .h.
+			// Full-body death pose: see bIsDeadPose in the .h.
 			bIsDeadPose = (CharAnimState == UnitData::Dead);
 
-			// Vergleichsmessung, siehe rts.anim.blend.diag.
+			// Comparison measurement, see rts.anim.blend.diag.
 			if (CVarRTS_AnimBlendDiag.GetValueOnGameThread() != 0)
 			{
-				++BlendDiagZaehler;
-				if (BlendDiagZaehler % 20 == 1)
-				{
-					UE_LOG(LogTemp, Warning,
-						TEXT("[AnimMisch] %s Zustand=%d (Einheit=%d Vorrang=%d) Mischpunkte=(%.1f, %.1f) Tempo=%.0f gueltig=%d Richtung=%.0f"),
-						*GetNameSafe(UnitBase), (int32)CharAnimState.GetValue(),
-						(int32)UnitBase->GetUnitState(), (int32)AnimStateOverride.GetValue(),
-						CurrentBlendPoint_1, CurrentBlendPoint_2, MassSpeed,
-						bMassSpeedValid ? 1 : 0, LocomotionDirection);
-				}
+				++BlendDiagCounter;
 			}
 
 			// ================================================================================
-			// LUX-ANPASSUNG (26.08.2026) - Laufrichtung und Tempo. Siehe Kommentar an
-			// LocomotionDirection in der .h.
+			// LUX-ANPASSUNG (26.08.2026) - move direction and speed. See the comment on
+			// LocomotionDirection in the .h.
 			//
-			// Bewusst hier und nicht im UnitAnimationProcessor: dessen AnimInstance-Zweig
-			// laeuft nur bei Zustandswechseln, Richtung und Tempo brauchen aber jeden Frame
-			// einen frischen Wert. Rein additiv - beschreibt nur neue Felder.
+			// Deliberately here and not in the UnitAnimationProcessor: its AnimInstance branch
+			// only runs on state changes, but direction and speed need a fresh
+			// value every frame. Purely additive - only writes new fields.
 			// ================================================================================
 			if (bMassSpeedValid && MassSpeed > IdleAnimSpeedThreshold)
 			{
-				// Geschwindigkeit in den lokalen Raum der Einheit drehen: X = vorwaerts,
-				// Y = rechts. Atan2(Y, X) ergibt damit direkt den Winkel gegen die
-				// Blickrichtung, 0 = vorwaerts, +/-180 = rueckwaerts.
-				const FVector LokaleGeschwindigkeit =
+				// Rotate the velocity into the unit's local space: X = forward,
+				// Y = right. Atan2(Y, X) thus directly gives the angle against the
+				// view direction, 0 = forward, +/-180 = backward.
+				const FVector LocalVelocity =
 					UnitBase->GetMassActorRotation().UnrotateVector(MassVelocity);
 				LocomotionDirection = FMath::RadiansToDegrees(
-					FMath::Atan2(LokaleGeschwindigkeit.Y, LokaleGeschwindigkeit.X));
+					FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
 
-				const float Referenz = FMath::Max(LocomotionReferenceSpeed, 1.0f);
-				LocomotionPlayRate = FMath::Clamp(MassSpeed / Referenz,
+				const float Reference = FMath::Max(LocomotionReferenceSpeed, 1.0f);
+				LocomotionPlayRate = FMath::Clamp(MassSpeed / Reference,
 					LocomotionMinPlayRate, LocomotionMaxPlayRate);
 			}
 			else
 			{
-				// Im Stand keinen Winkel aus dem Restrauschen ableiten - das liesse die
-				// Beine auf der Stelle rotieren. Tempo zurueck auf neutral.
+				// When standing don't derive an angle from the residual noise - that would make the
+				// legs rotate on the spot. Speed back to neutral.
 				LocomotionDirection = 0.0f;
 				LocomotionPlayRate = 1.0f;
 			}
 
-			// Umleitung der Blendpunkte auf die Bewegung - nur wenn ausdruecklich gewuenscht.
-			// Der Wert aus dem Fragment wurde weiter oben gelesen und wird hier bewusst
-			// ueberschrieben; der Fragment-Wert ist zustandsbasiert und kennt keine Richtung.
-			// KORREKTUR (26.09.2026): im Tod NICHT ueberschreiben - sonst faellt die
-			// Todesanimation aus.
+			// Redirect the blend points to movement - only if explicitly wanted.
+			// The value from the fragment was read further up and is deliberately
+			// overwritten here; the fragment value is state-based and knows no direction.
+			// CORRECTION (26.09.2026): do NOT overwrite in death - otherwise the
+			// death animation does not play.
 			//
-			// Der Block lief bisher jeden Frame und ungefiltert. Beim Tod setzt der
-			// UUnitAnimationProcessor die Mischpunkte aus der Zeile "Dead" der
-			// DT_UnitAnimData auf (100, 0) - zwei Zeilen spaeter standen hier aber wieder
-			// Richtung (~0) und Tempo (0). Der Dead-Zustand des AnimBP tastet seinen
-			// Blendspace damit bei (0,0) ab statt bei (100,0): die Todesanimation ist
-			// vorhanden und auf dem richtigen Skelett, sie wird nur nie angesteuert.
+			// The block previously ran every frame and unfiltered. On death
+			// UUnitAnimationProcessor sets the blend points from the "Dead" row of
+			// DT_UnitAnimData to (100, 0) - but two lines later direction (~0) and
+			// speed (0) were written here again. The AnimBP's Dead state thus samples its
+			// blendspace at (0,0) instead of (100,0): the death animation exists
+			// and is on the right skeleton, it just never gets driven.
 			//
-			// Betrifft nur Einheiten mit bUseDirectionalLocomotion - also den
-			// BP_Soldier_Weapon_AH; an den Xeno-AnimBPs steht der Schalter auf false,
-			// weshalb deren Todesanimation immer lief.
+			// Only affects units with bUseDirectionalLocomotion - i.e.
+			// BP_Soldier_Weapon_AH; on the Xeno AnimBPs the switch is false,
+			// which is why their death animation always played.
 			//
-			// CharAnimState ist hier schon frisch: es wird weiter oben aus
-			// UnitBase->GetUnitState() gesetzt.
+			// CharAnimState is already fresh here: it is set further up from
+			// UnitBase->GetUnitState().
 			if (bUseDirectionalLocomotion && CharAnimState != UnitData::Dead)
 			{
-				// Bewusst NICHT CurrentBlendPoint: das sind die Zustandswerte fuer BS_Wraith.
-				// Siehe LocomotionBlendPoint_1 in der .h.
+				// Deliberately NOT CurrentBlendPoint: those are the state values for BS_Wraith.
+				// See LocomotionBlendPoint_1 in the .h.
 				LocomotionBlendPoint_1 = LocomotionDirection;
 				LocomotionBlendPoint_2 = bMassSpeedValid ? MassSpeed : 0.0f;
 			}
 
-			// Diagnose: einmal je Einheit beim Uebergang in den Tod. Zeigt, ob die
-			// Mischpunkte der Dead-Zeile jetzt wirklich stehenbleiben.
-			if (CharAnimState == UnitData::Dead && !bTodesmischpunkteGemeldet)
+			// Diagnostics: once per unit on the transition into death. Shows whether the
+			// blend points of the Dead row now really stay.
+			if (CharAnimState == UnitData::Dead && !bDeathMixPointsReported)
 			{
-				bTodesmischpunkteGemeldet = true;
-				UE_LOG(LogTemp, Warning,
-					TEXT("[TodAnim] %s Zustand=Dead Richtungsmodus=%d Mischpunkte=(%.1f, %.1f)"),
-					*GetNameSafe(UnitBase), bUseDirectionalLocomotion ? 1 : 0,
-					CurrentBlendPoint_1, CurrentBlendPoint_2);
+				bDeathMixPointsReported = true;
 			}
 			// ===================== ENDE LUX-ANPASSUNG (26.08.2026) ==========================
 
-			// Steht die Einheit, sieht sie auch stehend aus - selbst wenn ihr Zustand Laufen sagt.
+			// If the unit is standing, it also looks standing - even if its state says walking.
 			//
-			// Run/Chase/PatrolRandom und die GoTo-Zustaende bleiben aktiv, waehrend die Einheit
-			// stillsteht: die Pfadsuche laeuft, das Ziel ist erreicht, oder der Weg ist versperrt.
-			// Das AnimBP zeigte trotzdem die Laufanimation - Laufen auf der Stelle. Geaendert wird
-			// nur die an das AnimBP gemeldete Anzeige, der Zustand der Einheit bleibt unberuehrt.
-			bool bAufIdleKorrigiert = false;
+			// Run/Chase/PatrolRandom and the GoTo states stay active while the unit
+			// stands still: pathfinding is running, the target is reached, or the path is blocked.
+			// The AnimBP still showed the walk animation - running on the spot. Only the
+			// display reported to the AnimBP is changed, the unit's state stays untouched.
+			bool bOnIdleCorrected = false;
 
-			// Nur korrigieren, wenn sich der Aktor auch WIRKLICH nicht bewegt.
+			// Only correct if the actor REALLY is not moving either.
 			//
-			// Das Geschwindigkeitsfragment steht auf dem Client auch dann auf null, wenn die
-			// Einheit nicht vom eigenen Mover, sondern von der Serverlage gezogen wird (Pfadsuche,
-			// Abstandsbremse). Die Einheit bewegte sich dann in der Idle-Pose - gemeldet
-			// 04.11.2026 als "Einheiten sliden". Ob sie wirklich steht, sagt nur die Verschiebung.
-			// Das Laufen auf der Stelle (Fragment > 0, Einheit zappelt) faengt weiterhin der
-			// UUnitAnimationProcessor ueber sein Nettofenster ab.
-			const FVector GleitLage = UnitBase->GetActorLocation();
-			const float GleitTempo = (bGleitLageGueltig && Deltaseconds > KINDA_SMALL_NUMBER)
-				? FVector::Dist2D(GleitLage, GleitLetzteLage) / Deltaseconds : 0.f;
-			GleitLetzteLage = GleitLage;
-			bGleitLageGueltig = true;
-			constexpr float GleitSchwelle = 40.f;
+			// The velocity fragment is zero on the client even when the unit is pulled not by
+			// its own mover but by the server position (pathfinding,
+			// distance brake). The unit then moved in the idle pose - reported
+			// 04.11.2026 as "units sliding". Only the displacement tells whether it really stands.
+			// Running on the spot (fragment > 0, unit jittering) is still caught by
+			// UUnitAnimationProcessor via its net window.
+			const FVector GlidePose = UnitBase->GetActorLocation();
+			const float GlideSpeed = (bGlidePoseValid && Deltaseconds > KINDA_SMALL_NUMBER)
+				? FVector::Dist2D(GlidePose, GlideLastPose) / Deltaseconds : 0.f;
+			GlideLastPose = GlidePose;
+			bGlidePoseValid = true;
+			constexpr float GlideThreshold = 40.f;
 
-			if (bMassSpeedValid && MassSpeed <= IdleAnimSpeedThreshold && GleitTempo <= GleitSchwelle)
+			if (bMassSpeedValid && MassSpeed <= IdleAnimSpeedThreshold && GlideSpeed <= GlideThreshold)
 			{
 				switch (CharAnimState.GetValue())
 				{
@@ -307,98 +292,94 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 				case UnitData::GoToBuild:
 				case UnitData::GoToResourceExtraction:
 					CharAnimState = UnitData::Idle;
-					bAufIdleKorrigiert = true;
+					bOnIdleCorrected = true;
 					break;
 				default:
 					break;
 				}
 			}
 
-			// Die Mischpunkte MUESSEN mit, sonst ist die Korrektur darueber wirkungslos.
+			// The blend points MUST come along, otherwise the correction above has no effect.
 			//
-			// Am 14.09.2026 am AnimBP nachgesehen: der General-Zustand von BP_UnitBaseAnimVector
-			// enthaelt genau drei Knoten - CurrentBlendPoint_1 auf X, CurrentBlendPoint_2 auf Y,
-			// und den Blendspace. CharAnimState kommt darin NICHT vor. Die Laufpose haengt also
-			// allein an den Mischpunkten; ein umgeschriebenes CharAnimState aendert an ihr nichts.
-			// Im Blendspace BS_Vector liegt (25,75) auf Idle_NonCombat und (75,75) auf Jog_Fwd.
+			// Checked on the AnimBP on 14.09.2026: the General state of BP_UnitBaseAnimVector
+			// contains exactly three nodes - CurrentBlendPoint_1 on X, CurrentBlendPoint_2 on Y,
+			// and the blendspace. CharAnimState does NOT appear in it. So the walk pose depends
+			// solely on the blend points; a rewritten CharAnimState changes nothing about it.
+			// In blendspace BS_Vector (25,75) is Idle_NonCombat and (75,75) is Jog_Fwd.
 			//
-			// Gemessen sah das so aus:
+			// Measured it looked like this:
 			//   [AnimUebergabe] V0 Aktor=6 Anzeige=0 Tempo=4.0 | Ziel=(75.0,75.0) Jetzt=(75.0,75.0)
-			// Anzeige stand also bereits auf Idle, die Mischpunkte aber weiter auf Laufen - und
-			// gespielt wird, was in den Mischpunkten steht.
+			// So the display already said Idle, but the blend points still said walking - and
+			// what is in the blend points is what gets played.
 			//
-			// Der Grund fuer die Luecke: die Mischpunkte setzt der UUnitAnimationProcessor, und
-			// dessen Stillstandserkennung verlangt 0,5 s durchgehend gemessenen Stillstand. Die
-			// Erkennung hier arbeitet dagegen sofort auf dem Geschwindigkeitsfragment. In dem
-			// Fenster dazwischen widersprechen sich beide - und die Mischpunkte gewinnen.
+			// The reason for the gap: the blend points are set by UUnitAnimationProcessor, and
+			// its standstill detection requires 0.5 s of continuously measured standstill. The
+			// detection here, in contrast, works immediately on the velocity fragment. In the
+			// window between the two they contradict each other - and the blend points win.
 			//
-			// Deshalb hier dieselbe Zeile ziehen, aus der die Einheit auch sonst ihre Werte
-			// bezieht: die Idle-Zeile ihrer eigenen Animationstabelle. Keine festen Zahlen, damit
-			// Einheiten mit abweichendem Blendspace weiter stimmen.
-			if (bAufIdleKorrigiert && AnimDataTable)
+			// So take the same row here from which the unit otherwise gets its
+			// values: the Idle row of its own animation table. No fixed numbers, so that
+			// units with a different blendspace stay correct.
+			if (bOnIdleCorrected && AnimDataTable)
 			{
-				static const FString Kontext(TEXT("UnitBaseAnimInstance Idle"));
-				if (const FUnitAnimData* IdleZeile = AnimDataTable->FindRow<FUnitAnimData>(FName("Idle"), Kontext, false))
+				static const FString Context(TEXT("UnitBaseAnimInstance Idle"));
+				if (const FUnitAnimData* IdleRow = AnimDataTable->FindRow<FUnitAnimData>(FName("Idle"), Context, false))
 				{
-					BlendPoint_1 = IdleZeile->BlendPoint_1;
-					BlendPoint_2 = IdleZeile->BlendPoint_2;
-					CurrentBlendPoint_1 = IdleZeile->BlendPoint_1;
-					CurrentBlendPoint_2 = IdleZeile->BlendPoint_2;
+					BlendPoint_1 = IdleRow->BlendPoint_1;
+					BlendPoint_2 = IdleRow->BlendPoint_2;
+					CurrentBlendPoint_1 = IdleRow->BlendPoint_1;
+					CurrentBlendPoint_2 = IdleRow->BlendPoint_2;
 				}
 			}
 			// ================================================================================
-			// Waehrend eines Casts mit laufender Montage gewinnt die Montage.
+			// During a cast with a running montage the montage wins.
 			//
-			// Im AnimGraph haengen Laufblendspace und Montage-Slot nebeneinander in einem
-			// LayeredBoneBlend. Laeuft die Laufanimation weiter, ueberlagert sie die Montage in
-			// allen Knochen, die nicht im Layer stehen - beim Nachladen sah man dann wieder die
-			// Laufbewegung. Die Einheit KANN sich waehrend des Casts ohnehin nicht bewegen, also
-			// wird die Bewegungsseite hier stillgelegt.
+			// In the AnimGraph the locomotion blendspace and montage slot sit side by side in a
+			// LayeredBoneBlend. If the walk animation keeps running, it overlays the montage in
+			// all bones not in the layer - on reload you then saw the walking
+			// motion again. The unit CAN'T move during the cast anyway, so
+			// the movement side is shut down here.
 			//
-			// Bewusst an den Casting-Zustand gebunden und nicht an "irgendeine Montage": das
-			// Schiessen laeuft ebenfalls ueber eine Montage, darf aber im Laufen stattfinden.
+			// Deliberately tied to the casting state and not to "any montage":
+			// shooting also runs via a montage, but may happen while walking.
 			// ================================================================================
-			// [AnimUebergabe] - das LETZTE Glied der Kette, alle 2 s je Einheit.
+			// [AnimUebergabe] - the LAST link of the chain, every 2 s per unit.
 			//
-			// Bis hierher ist am 14.09.2026 alles nachgewiesen richtig: das Fragment liefert die
-			// Idle-Zeile (25,75), LastProcessedState steht auf Idle, die Ueberblendung ist
-			// durchgelaufen, und die Korrektur oben setzt CharAnimState ebenfalls auf Idle.
-			// Trotzdem laeuft die Laufanimation. Was hier ausgegeben wird, ist genau das, was das
-			// AnimBP bekommt - steht darin Idle und es laeuft dennoch, liegt es im AnimBP-Graph.
+			// Up to here, as of 14.09.2026, everything is proven correct: the fragment delivers the
+			// Idle row (25,75), LastProcessedState is Idle, the crossfade has
+			// completed, and the correction above also sets CharAnimState to Idle.
+			// Still the walk animation runs. What is printed here is exactly what the
+			// AnimBP gets - if it says Idle and it still walks, the problem is in the AnimBP graph.
 			{
-				static TMap<TWeakObjectPtr<AUnitBase>, float> NaechsteAusgabe;
-				const float Jetzt = UnitBase->GetWorld() ? UnitBase->GetWorld()->GetTimeSeconds() : 0.f;
-				float& Faellig = NaechsteAusgabe.FindOrAdd(UnitBase);
-				// Seit 16.09.2026 standardmaessig NUR fuer die ausgewaehlte Einheit (Schalter
-				// RTS.StandDiagNurAuswahl, geteilt mit [StandDiag] im Processor). Dafuer haeufiger:
-				// bei einer einzelnen Einheit kostet ein halbsekuendlicher Takt nichts und zeigt
-				// den Verlauf, statt nur alle 2 s eine Momentaufnahme.
-				static IConsoleVariable* CVarNurAuswahl =
+				static TMap<TWeakObjectPtr<AUnitBase>, float> NextOutput;
+				const float NowSeconds = UnitBase->GetWorld() ? UnitBase->GetWorld()->GetTimeSeconds() : 0.f;
+				float& Due = NextOutput.FindOrAdd(UnitBase);
+				// Since 16.09.2026 by default ONLY for the selected unit (switch
+				// RTS.StandDiagNurAuswahl, shared with [StandDiag] in the processor). In return more frequent:
+				// for a single unit a half-second tick costs nothing and shows
+				// the progression, instead of only a snapshot every 2 s.
+				static IConsoleVariable* CVarSelectionOnly =
 					IConsoleManager::Get().FindConsoleVariable(TEXT("RTS.StandDiagNurAuswahl"));
-				const bool bNurAuswahl = !CVarNurAuswahl || CVarNurAuswahl->GetInt() != 0;
-				const bool bDarfSchreiben = !bNurAuswahl || RTSDiagIstAusgewaehlt(UnitBase);
-				if (bDarfSchreiben && bMassSpeedValid && MassSpeed <= IdleAnimSpeedThreshold && Jetzt >= Faellig)
+				const bool bSelectionOnly = !CVarSelectionOnly || CVarSelectionOnly->GetInt() != 0;
+				const bool bMayWrite = !bSelectionOnly || RTSDiagIsSelected(UnitBase);
+				if (bMayWrite && bMassSpeedValid && MassSpeed <= IdleAnimSpeedThreshold && NowSeconds >= Due)
 				{
-					Faellig = Jetzt + (bNurAuswahl ? 0.5f : 2.f);
+					Due = NowSeconds + (bSelectionOnly ? 0.5f : 2.f);
 				}
 			}
 
-			// Nur eine Montage, die zu diesem Skelett gehoert, darf die Laufseite stilllegen (10.11.2026).
-			// GA_Summon_Parent_AH spielt bei jeder Beschwoerung die Mannequin-Montage Manny_Test_Montage - auch
-			// beim KrakenBoss. Die bewegt dessen Skelett nicht, legte aber trotzdem alle Mischpunkte auf 0:
-			// der Boss stand den ganzen Cast lang in der Idle-Pose ("haengt"). Ohne passende Montage zeigt der
-			// Casting-Zustand jetzt seine Zeile aus der Animationstabelle.
-			const UAnimMontage* AktiveMontage = GetCurrentActiveMontage();
-			const bool bMontagePasst = AktiveMontage && AktiveMontage->GetSkeleton() == CurrentSkeleton;
-			if (CharAnimState == UnitData::Casting && bMontagePasst)
+			// Only a montage belonging to this skeleton may shut down the locomotion side (10.11.2026).
+			// GA_Summon_Parent_AH plays the mannequin montage Manny_Test_Montage on every summon - also
+			// on the KrakenBoss. It does not move its skeleton, but still set all blend points to 0:
+			// the boss stood in the idle pose for the whole cast ("stuck"). Without a matching montage the
+			// casting state now shows its row from the animation table.
+			const UAnimMontage* ActiveMontage = GetCurrentActiveMontage();
+			const bool bMontageFits = ActiveMontage && ActiveMontage->GetSkeleton() == CurrentSkeleton;
+			if (CharAnimState == UnitData::Casting && bMontageFits)
 			{
 				if (!bMontageHaltActive)
 				{
 					bMontageHaltActive = true;
-					UE_LOG(LogTemp, Log,
-						TEXT("[AnimInstance] %s: Montage laeuft im Cast - Laufanimation ausgesetzt (%s)"),
-						*UnitBase->GetName(),
-						GetCurrentActiveMontage() ? *GetCurrentActiveMontage()->GetName() : TEXT("?"));
 				}
 				CharAnimState = UnitData::Idle;
 				LocomotionDirection = 0.0f;
@@ -414,14 +395,14 @@ void UUnitBaseAnimInstance::NativeUpdateAnimation(float Deltaseconds)
 				bMontageHaltActive = false;
 			}
 
-			// SetBlendPoints(UnitBase, Deltaseconds); // Processor übernimmt das jetzt
+			// SetBlendPoints(UnitBase, Deltaseconds); // Processor handles this now
 
 			if(LastAnimState != CharAnimState)
 			{
 				SoundTimer = 0.f;
 				LastAnimState = CharAnimState;
 
-				// Sound wird jetzt über den UnitAnimationProcessor im Fragment gesetzt.
+				// Sound is now set in the fragment via the UnitAnimationProcessor.
 			}
 			
 			if(Sound && UnitBase)

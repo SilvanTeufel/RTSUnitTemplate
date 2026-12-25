@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Replication/UnitClientTagSyncProcessor.h"
+#include "Core/RTSLog.h"
 #include "MassEntityManager.h"
 #include "MassExecutionContext.h"
 #include "GameFramework/Actor.h"
@@ -14,7 +15,7 @@
 #include "Mass/MassActorBindingComponent.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/Signals/MySignals.h"
-#include "Mass/Abilitys/CastingFallBackProcessor.h"
+#include "Mass/Abilities/CastingFallBackProcessor.h"
 #include "Characters/Unit/ConstructionUnit.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 
@@ -50,19 +51,19 @@ void UUnitClientTagSyncProcessor::ConfigureQueries(const TSharedRef<FMassEntityM
 	
 	EntityQuery.RegisterWithProcessor(*this);
 
-	// Signalabfrage: gleiche Anforderungen, aber OHNE die beiden Ausschluesse.
+	// Signal query: same requirements, but WITHOUT the two exclusions.
 	//
-	// Belegt am 14.09.2026: die erste gebaute Einheit kam auf dem Client sauber an, jede
-	// weitere nicht. Der Unterschied stand im Log - die erste trug dort den Run-Tag, die
-	// folgenden nicht, und sie blieben mit 400-800 uu Rueckstand auf halbem Weg stehen.
+	// Proven on 14.09.2026: the first built unit arrived cleanly on the client, every
+	// further one did not. The difference was in the log - the first carried the Run tag there, the
+	// following ones did not, and they stopped halfway with a 400-800 uu lag.
 	//
-	// Grund: UnitSpawned feuert genau EINMAL (MainStateProcessor loest es bei BirthTime aus).
-	// Traegt die Entitaet in diesem einen Frame noch NeedsInitialKick, faellt sie aus
-	// EntityQuery, HandleUnitSpawned laeuft nie, und damit bleiben SetUnitState und
-	// SwitchEntityTagByState auf dem Client aus. Der Kick-Tag wird im selben Prozessor ueber
-	// Defer() entfernt und verschwindet deshalb erst im naechsten Frame - wer in dieses Fenster
-	// faellt, verliert sein Signal endgueltig. Genau das ist ein Wettlauf, und genau so sieht
-	// er aus: mal klappt es, meistens nicht.
+	// Reason: UnitSpawned fires exactly ONCE (MainStateProcessor triggers it at BirthTime).
+	// If the entity still carries NeedsInitialKick in that one frame, it drops out of
+	// EntityQuery, HandleUnitSpawned never runs, and so SetUnitState and
+	// SwitchEntityTagByState are skipped on the client. The kick tag is removed in the same processor via
+	// Defer() and therefore only disappears in the next frame - whoever falls into this window
+	// loses its signal for good. Exactly that is a race, and that is exactly how it looks:
+	// sometimes it works, mostly not.
 	SpawnSignalQuery.Initialize(EntityManager);
 	SpawnSignalQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
 	SpawnSignalQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
@@ -83,7 +84,7 @@ void UUnitClientTagSyncProcessor::ConfigureQueries(const TSharedRef<FMassEntityM
 void UUnitClientTagSyncProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitClientTagSyncProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UUnitClientTagSyncProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitClientTagSyncProcessor);
 
 	if (RTSReplicationSettings::GetReplicationMode() != RTSReplicationSettings::Mass)
@@ -157,11 +158,6 @@ void UUnitClientTagSyncProcessor::Execute(FMassEntityManager& EntityManager, FMa
 				}
 
 				const float Age = World->GetTimeSeconds() - StateFragPtr->BirthTime;
-				if (bShowLogs)
-				{
-					UE_LOG(LogTemp, Log, TEXT("UnitClientTagSyncProcessor: Entity Age: %.2f (BirthTime: %.2f, WorldTime: %.2f)"), 
-						Age, StateFragPtr->BirthTime, World->GetTimeSeconds());
-				}
 				if (Age < 1.f)
 				{
 					continue;
@@ -174,7 +170,7 @@ void UUnitClientTagSyncProcessor::Execute(FMassEntityManager& EntityManager, FMa
 
 				const TEnumAsByte<UnitData::EState> NewState = ComputeState(EntityManager, Entity, StateFragPtr, CombatStatsFragPtr, UnitBase);
 
-				// Spezialfall Casting: Wenn Timer abgelaufen, Signal senden
+				// Special case casting: if the timer has expired, send the signal
 				if (NewState == UnitData::Casting && SignalSubsystem && StateFragPtr)
 				{
 					const FMassCombatStatsFragment& StatsFrag = CombatStatsList[i];
@@ -204,7 +200,7 @@ void UUnitClientTagSyncProcessor::Execute(FMassEntityManager& EntityManager, FMa
 void UUnitClientTagSyncProcessor::SignalEntities(FMassEntityManager& EntityManager, FMassExecutionContext& Context,
 	FMassSignalNameLookup& EntitySignals)
 {
-	// Bewusst SpawnSignalQuery statt EntityQuery - siehe Begruendung in ConfigureQueries.
+	// Deliberately SpawnSignalQuery instead of EntityQuery - see reasoning in ConfigureQueries.
 	SpawnSignalQuery.ForEachEntityChunk(Context, [this, &EntitySignals, &EntityManager](FMassExecutionContext& ChunkContext)
 	{
 		const int32 NumEntities = ChunkContext.GetNumEntities();
@@ -285,7 +281,7 @@ TEnumAsByte<UnitData::EState> UUnitClientTagSyncProcessor::ComputeState(const FM
 		return DoesEntityHaveTag(EntityManager, Entity, TagStruct);
 	};
 
-	// 1. Dead (Höchste Priorität)
+	// 1. Dead (highest priority)
 	if (HasTag(FMassStateDeadTag::StaticStruct())) return EState::Dead;
 
 	if (HasTag(FMassStateContinuousAttackTag::StaticStruct()))
@@ -309,14 +305,14 @@ TEnumAsByte<UnitData::EState> UUnitClientTagSyncProcessor::ComputeState(const FM
 
 				float StartDelay = Duration * StartDelayMultiplier;
 
-				// 1. Initial-Phase: Erstes Anvisieren
+				// 1. Initial phase: first targeting
 				if (StateFrag->StateTimerClient < StartDelay)
 				{
 					return EState::Aim;
 				}
             
-				// 2. Zyklische Phase:
-				// Wir berechnen die relative Zeit innerhalb des aktuellen Schuss-Intervalls
+				// 2. Cyclic phase:
+				// We compute the relative time within the current shot interval
 				float CycleTime = FMath::Fmod(StateFrag->StateTimerClient - StartDelay, Duration);
             
 				if (CycleTime < Duration * CycleRatio)
@@ -332,7 +328,7 @@ TEnumAsByte<UnitData::EState> UUnitClientTagSyncProcessor::ComputeState(const FM
 		return EState::ContinousAttack;
 	}
 
-	// 1.1 FMassRotateToMouseTag (ZweitHöchste Priorität)
+	// 1.1 FMassRotateToMouseTag (second highest priority)
 	if (HasTag(FMassRotateToMouseTag::StaticStruct())) return EState::Aim;
 	
 	// 2. IsAttacked
@@ -349,7 +345,7 @@ TEnumAsByte<UnitData::EState> UUnitClientTagSyncProcessor::ComputeState(const FM
 	if (HasTag(FMassStateRepairTag::StaticStruct())) return EState::Repair;
 	if (HasTag(FMassStateResourceExtractionTag::StaticStruct())) return EState::ResourceExtraction;
 
-	// 6. Pause (WICHTIG: Muss vor Chase/Run stehen!)
+	// 6. Pause (IMPORTANT: must come before Chase/Run!)
 	if (HasTag(FMassStatePauseTag::StaticStruct())) return EState::Pause;
 
 	// 7. Worker Movement
@@ -380,7 +376,7 @@ TEnumAsByte<UnitData::EState> UUnitClientTagSyncProcessor::ComputeState(const FM
 		return EState::Attack;
 	}
 
-	// 11. Idle (Niedrigste Priorität)
+	// 11. Idle (lowest priority)
 	if (HasTag(FMassStateIdleTag::StaticStruct())) return EState::Idle;
 
 	return EState::None; 
@@ -401,8 +397,6 @@ void UUnitClientTagSyncProcessor::ApplyStateToActor(AAbilityUnit* AbilityUnit, T
 			const UEnum* EnumPtr = StaticEnum<UnitData::EState>();
 			const FString OldStr = EnumPtr ? EnumPtr->GetNameStringByValue(OldState.GetValue()) : FString::FromInt(OldState.GetValue());
 			const FString NewStr = EnumPtr ? EnumPtr->GetNameStringByValue(NewState.GetValue()) : FString::FromInt(NewState.GetValue());
-			UE_LOG(LogTemp, Log, TEXT("UnitClientTagSyncProcessor: %s state %s -> %s"),
-				*AbilityUnit->GetName(), *OldStr, *NewStr);
 		}
 		
 			if (NewState != UnitData::None && AbilityUnit->GetUnitState() != UnitData::Dead)

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/KeyLayoutWidgets.h"
+#include "Core/RTSLog.h"
 #include "Widgets/ControlWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -201,7 +202,6 @@ URTSKeyBindingListWidget* URTSKeyBindingListWidget::Open(APlayerController* PC, 
 		Bindings->OnBindingsChanged.AddUniqueDynamic(Widget, &URTSKeyBindingListWidget::OnBindingsChanged);
 	}
 	PC->SetShowMouseCursor(true);
-	UE_LOG(LogTemp, Log, TEXT("[Tastatur] Tastenliste offen."));
 	return Widget;
 }
 
@@ -250,7 +250,7 @@ void URTSKeyBindingListWidget::Build()
 
 	AddRow(RTSKeyUI::MakeText(WidgetTree, Style, LOCTEXT("ListTitle", "CONTROLS"), 30, Style.TitleColor, true, 400), 10.f);
 
-	// Layout-Wahl wie auf der Tastatur
+	// Layout choice as on the keyboard
 	UHorizontalBox* Presets = WidgetTree->ConstructWidget<UHorizontalBox>();
 	{
 		UTextBlock* Labels[3] = { nullptr, nullptr, nullptr };
@@ -282,7 +282,7 @@ void URTSKeyBindingListWidget::Build()
 	HintText->SetAutoWrapText(true);
 	AddRow(HintText, 14.f, HAlign_Fill);
 
-	// Die Liste
+	// The list
 	USizeBox* ListBox = WidgetTree->ConstructWidget<USizeBox>();
 	ListBox->SetHeightOverride(470.f);
 	List = WidgetTree->ConstructWidget<UScrollBox>();
@@ -483,7 +483,7 @@ void URTSKeyBindingListWidget::BeginCapture(ERTSKeyAction Action)
 	}
 	if (Bindings->GetActivePreset() != ERTSKeyLayoutPreset::UserDefined)
 	{
-		// Das Preset bleibt, wie es ist; die eigene Belegung startet (falls neu) als Kopie davon.
+		// The preset stays as it is; the custom binding starts (if new) as a copy of it.
 		Bindings->SetActivePreset(ERTSKeyLayoutPreset::UserDefined);
 	}
 	CaptureAction = Action;
@@ -640,7 +640,7 @@ FReply URTSKeyBindingListWidget::NativeOnMouseButtonDown(const FGeometry& InGeom
 			return HandleKey(Button, InMouseEvent.IsControlDown(), InMouseEvent.IsAltDown());
 		}
 	}
-	// Klicks auf den abgedunkelten Rand gehen nicht ins Spiel.
+	// Clicks on the dimmed margin do not go into the game.
 	return FReply::Handled();
 }
 
@@ -705,7 +705,7 @@ bool URTSKeyLayoutChoiceWidget::CloseTopmostWindow(const UWorld* World)
 		}
 		if (!OpenKeyWindows[i].bClosableWithEsc)
 		{
-			// Erste Wahl beim Start: Esc schliesst sie nicht, oeffnet aber auch nicht das Menue darunter.
+			// First choice at startup: Esc does not close it, but does not open the menu below either.
 			return true;
 		}
 		if (URTSKeyBindingListWidget* KeyList = Cast<URTSKeyBindingListWidget>(Window))
@@ -764,7 +764,6 @@ URTSKeyLayoutChoiceWidget* URTSKeyLayoutChoiceWidget::Open(APlayerController* PC
 	Widget->AddToViewport(90);
 	RegisterWindow(Widget, !bInFirstRun);
 	PC->SetShowMouseCursor(true);
-	UE_LOG(LogTemp, Log, TEXT("[Tastatur] Layoutwahl offen (erste Wahl=%d)."), bInFirstRun ? 1 : 0);
 	return Widget;
 }
 
@@ -961,7 +960,7 @@ void URTSKeyLayoutChoiceWidget::Choose(ERTSKeyLayoutPreset Preset)
 		return;
 	}
 
-	// Eigene Belegung: die Tastenliste oeffnen; diese Wahl ist erst fertig, wenn sie zu ist.
+	// Custom binding: open the key list; this choice is only finished when it is closed.
 	SetVisibility(ESlateVisibility::Collapsed);
 	TWeakObjectPtr<URTSKeyLayoutChoiceWidget> WeakThis(this);
 	if (!URTSKeyBindingListWidget::Open(GetOwningPlayer(), Style, FKey(), [WeakThis]()
@@ -985,7 +984,6 @@ void URTSKeyLayoutChoiceWidget::Finish()
 	bFinished = true;
 	UnregisterWindow(this);
 	RemoveFromParent();
-	UE_LOG(LogTemp, Log, TEXT("[Tastatur] Layoutwahl geschlossen."));
 	if (OnFinishedCallback)
 	{
 		TFunction<void()> Callback = MoveTemp(OnFinishedCallback);

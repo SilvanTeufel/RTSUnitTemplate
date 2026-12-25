@@ -1,7 +1,8 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Components/StartLoadoutPlayerComponent.h"
-#include "GameModes/StartLoadoutComponent.h"
+#include "Core/RTSLog.h"
+#include "Components/StartLoadoutComponent.h"
 #include "GameModes/RTSGameModeBase.h"
 #include "Widgets/StartLoadoutWidget.h"
 #include "GameFramework/PlayerController.h"
@@ -24,7 +25,7 @@ bool UStartLoadoutPlayerComponent::OpenKeyLayoutChoiceFirst(UMaterialInterface* 
 	{
 		return false;
 	}
-	// Die Kartentests (RTS.StartLoadout.AutoPick) laufen ohne Klick durch.
+	// The map tests (RTS.StartLoadout.AutoPick) run through without a click.
 	const IConsoleVariable* AutoPick = IConsoleManager::Get().FindConsoleVariable(TEXT("RTS.StartLoadout.AutoPick"));
 	if (AutoPick && AutoPick->GetInt() >= 0)
 	{
@@ -104,14 +105,12 @@ void UStartLoadoutPlayerComponent::Client_OfferLoadout_Implementation(TSubclassO
 	Widget->Setup(this, Faction, RowNames, Sets, Seconds, Hint);
 	Widget->AddToViewport(50);
 	PC->SetShowMouseCursor(true);
-	// Karte ohne Schwierigkeitswahl: die Layoutwahl liegt dann ueber den Karten (sie laufen auf Zeit).
+	// Map without difficulty choice: the layout choice then lies above the maps (they run on time).
 	OpenKeyLayoutChoiceFirst(Faction.CardMaterial, nullptr);
-	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] %s: selection open, %d set(s), %.0f s."), *PC->GetName(), Sets.Num(), Seconds);
 }
 
 void UStartLoadoutPlayerComponent::Client_EndSelection_Implementation(FName ChosenRow)
 {
-	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] selection over, set %s."), *ChosenRow.ToString());
 	if (Widget)
 	{
 		Widget->RemoveFromParent();
@@ -137,7 +136,7 @@ void UStartLoadoutPlayerComponent::Client_OfferDifficulty_Implementation(const T
 	{
 		return;
 	}
-	// Noch keine Tastaturbelegung gespeichert: erst Modern / Classic / User defined, dann die Schwierigkeit.
+	// No keyboard mapping saved yet: first Modern / Classic / User defined, then the difficulty.
 	TWeakObjectPtr<UStartLoadoutPlayerComponent> WeakThis(this);
 	TWeakObjectPtr<UMaterialInterface> WeakMaterial(CardMaterial);
 	bDifficultyPending = true;
@@ -180,7 +179,6 @@ void UStartLoadoutPlayerComponent::Server_ChooseDifficulty_Implementation(int32 
 
 void UStartLoadoutPlayerComponent::ChooseDifficulty(int32 Index)
 {
-	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] %s sends difficulty %d."), *GetNameSafe(GetOwner()), Index);
 	Server_ChooseDifficulty(Index);
 }
 
@@ -232,7 +230,6 @@ void UStartLoadoutPlayerComponent::Server_ChoosePlayerColor_Implementation(int32
 
 void UStartLoadoutPlayerComponent::ChooseLoadout(FName RowName)
 {
-	UE_LOG(LogTemp, Log, TEXT("[StartLoadout] %s sends %s."), *GetNameSafe(GetOwner()), *RowName.ToString());
 	Server_ChooseLoadout(RowName);
 }
 
@@ -260,7 +257,6 @@ void UStartLoadoutPlayerComponent::SendSavedPlayerColors()
 	}
 	if (!bReady)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[PlayerColor] %s: no team after 20 s - saved colours not sent."), *GetNameSafe(GetOwner()));
 		return;
 	}
 	auto ReadSaved = [](const TCHAR* Key, int32 Default)
@@ -298,8 +294,6 @@ void UStartLoadoutPlayerComponent::SendSavedPlayerColors()
 	{
 		Server_ChoosePlayerColor(AResourceGameState::PlayerColorVividnessBase + FMath::Clamp(Vividness, 0, AResourceGameState::PlayerColorVividnessSteps));
 	}
-	UE_LOG(LogTemp, Log, TEXT("[PlayerColor] %s team %d: colour %d, pattern %d, crest %d, glow %d, vividness %d sent."),
-		*GetNameSafe(GetOwner()), PC->SelectableTeamId, Colour, Pattern, Crest, Glow, Vividness);
 }
 
 void UStartLoadoutPlayerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)

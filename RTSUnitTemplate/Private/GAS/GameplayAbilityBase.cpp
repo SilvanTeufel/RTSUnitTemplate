@@ -1,7 +1,8 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "GAS/GameplayAbilityBase.h"
-#include "Core/RTSSupplyMessung.h"
+#include "Core/RTSLog.h"
+#include "Core/RTSSupplyMeasurement.h"
 #include "Controller/PlayerController/ControllerBase.h"
 #include "GAS/AttributeSetBase.h"
 #include "System/StoryTriggerQueueSubsystem.h"
@@ -25,13 +26,13 @@
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "Engine/EngineTypes.h"
 #include "Kismet/GameplayStatics.h"
-#include "Animation/AnimInstance.h" // LUX-ANPASSUNG (28.08.2026): Montage-Diagnose
+#include "Animation/AnimInstance.h" // LUX-ANPASSUNG (28.08.2026): montage diagnostic
 #include "Animation/AnimMontage.h"
 #include "GameFramework/PlayerController.h"
 #include "Controller/PlayerController/ExtendedControllerBase.h"
-#include "Controller/PlayerController/CameraControllerBase.h" // LUX-ANPASSUNG (16.08.2026): fuer die Direktsteuerungs-Ausnahme bei FMassStopWhileAimingTag
+#include "Controller/PlayerController/CameraControllerBase.h" // LUX-ANPASSUNG (16.08.2026): for the direct-control exception with FMassStopWhileAimingTag
 #include "Characters/Unit/SpawnerUnit.h"
-#include "Characters/Camera/RLAgent.h"
+#include "AI/RLAgent.h"
 #include "Characters/Unit/GASUnit.h"
 #include "Actors/AbilityIndicator.h"
 #include "GameFramework/PlayerState.h"
@@ -39,7 +40,7 @@
 #include "GameStates/UpgradeGameState.h"
 #include "MassEntitySubsystem.h"
 #include "Mass/UnitMassTag.h"
-#include "Mass/Abilitys/CastingFallBackProcessor.h"
+#include "Mass/Abilities/CastingFallBackProcessor.h"
 #include "MassCommonFragments.h"
 
 // Static registry of disabled ability keys per team
@@ -156,10 +157,10 @@ void UGameplayAbilityBase::OnAbilityMouseHit_Implementation(const FHitResult& In
 
 void UGameplayAbilityBase::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
 {
-	// Jede Aktivierung beginnt ohne uebergebene Versorgung.
+	// Every activation starts without a handed-over supply.
 	//
-	// Wichtig bei InstancedPerActor: dieselbe Ability-Instanz wird wiederverwendet, ein Rest aus
-	// der vorigen Aktivierung wuerde sonst die naechste Erstattung faelschlich unterdruecken.
+	// Important with InstancedPerActor: the same ability instance is reused, a leftover from
+	// the previous activation would otherwise wrongly suppress the next refund.
 	bSupplyHandedOverToUnit = false;
 
 	// Montage of this ability (e.g. a boss war cry) - replicated via GAS, see PlayMontageOnAvatar.
@@ -196,8 +197,6 @@ void UGameplayAbilityBase::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 
 	if (bRotateUnitsToMouse)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Ability] Activating RotateToMouse for unit %s (Authority: %d)"), 
-			*ActorInfo->OwnerActor->GetName(), ActorInfo->IsNetAuthority() ? 1 : 0);
 		if (ActorInfo && ActorInfo->IsNetAuthority())
 		{
 			if (AUnitBase* Unit = Cast<AUnitBase>(ActorInfo->OwnerActor.Get()))
@@ -226,13 +225,13 @@ void UGameplayAbilityBase::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 							EntityManager.Defer().AddTag<FMassRotateToMouseTag>(Entity);
 
 							// ================================================================
-							// LUX-ANPASSUNG (16.08.2026) â€” Bewegungssperre beim Zielen.
-							// Frueher war FMassRotateToMouseTag selbst die Sperre. Jetzt traegt
-							// jede Einheit zusaetzlich FMassStopWhileAimingTag - ausser der
-							// direkt gesteuerten CameraUnit, deren Faehigkeit Bewegung erlaubt
-							// (bStopMovementOnActivation, bei der Waffe aus
-							// FWeaponData::bCanFireWhileMoving). Fuer alle anderen bleibt das
-							// Verhalten damit exakt wie vorher.
+							// LUX-ANPASSUNG (16.08.2026) â€” movement lock while aiming.
+							// Previously FMassRotateToMouseTag itself was the lock. Now
+							// every unit additionally carries FMassStopWhileAimingTag - except the
+							// directly controlled CameraUnit, whose ability allows movement
+							// (bStopMovementOnActivation, for the weapon from
+							// FWeaponData::bCanFireWhileMoving). For all others the
+							// behavior therefore stays exactly as before.
 							// ================================================================
 							bool bLuxStopWhileAiming = true;
 							if (!bStopMovementOnActivation)
@@ -272,10 +271,10 @@ void UGameplayAbilityBase::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 							if (FTransformFragment* TransformFrag = EntityManager.GetFragmentDataPtr<FTransformFragment>(Entity))
 							{
 								FTransform& Current = TransformFrag->GetMutableTransform();
-								// ISM-Einheiten: die Position aus PositionedTransform nehmen, nicht aus dem FTransformFragment.
-								// Dessen Z liegt bei ISM-Einheiten tiefer als die gezeichnete Position. Nach einem Cast setzt
-								// ApplyRunAnimationTag zugleich den FRunAnimationTag, der den ActorTransformSyncProcessor (und damit
-								// die Bodenanpassung) fuer AnimTimeOnRotateFinished aussetzt - die Einheit versank so lange im Boden.
+								// ISM units: take the position from PositionedTransform, not from the FTransformFragment.
+								// Its Z lies lower than the drawn position for ISM units. After a cast,
+								// ApplyRunAnimationTag also sets the FRunAnimationTag, which suspends the ActorTransformSyncProcessor (and thus
+								// the ground adjustment) for AnimTimeOnRotateFinished - the unit sank into the ground for that long.
 								const FMassAgentCharacteristicsFragment* PosFrag = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(Entity);
 								Current.SetTranslation((!Unit->bUseSkeletalMovement && PosFrag) ? PosFrag->PositionedTransform.GetLocation() : Unit->GetMassActorLocation());
 								Current.SetRotation(Unit->GetMassActorRotation().Quaternion());
@@ -391,8 +390,8 @@ void UGameplayAbilityBase::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 						}
 						else
 						{
-							// Nur der Mass-Tag, OHNE den Actor-Zustand: GetUnitState bleibt auf Idle und
-							// jedes Blueprint-Gate "UnitState == Casting" sieht die Einheit als nicht castend.
+							// Only the Mass tag, WITHOUT the actor state: GetUnitState stays Idle and
+							// every Blueprint gate "UnitState == Casting" sees the unit as not casting.
 							EntityManager.Defer().AddTag<FMassStateCastingTag>(Entity);
 						}
 
@@ -445,27 +444,27 @@ bool UGameplayAbilityBase::IsUnitTypeCapReached(const FGameplayAbilityActorInfo*
 		return false;
 	}
 
-	// Die Obergrenze je Einheitentyp ist ein BALANCE-Werkzeug FUER DIE KI und darf den Menschen
-	// nicht einschraenken - der hat mit dem Versorgungsdeckel und den Ressourcen bereits Grenzen.
-	// Ohne diese Pruefung konnte der Spieler z. B. keine 12 Vector mehr bauen.
+	// The cap per unit type is a BALANCE tool FOR THE AI and must not restrict the human -
+	// he already has limits from the supply cap and the resources.
+	// Without this check the player could e.g. no longer build 12 Vectors.
 	//
-	// Ein Team kann MEHRERE Controller haben (im KI-Testlevel haelt Team 2 eine menschliche Kamera
-	// UND einen RLAgent). Es zaehlt daher als KI, sobald EINER seiner Controller bIsAi ist - dasselbe
-	// Verfahren wie ABuildingBase::IsOwnedByAiTeam und AWorkArea::IsOwnedByAiTeam.
-	bool bTeamIstKI = false;
+	// A team can have SEVERAL controllers (in the AI test level team 2 holds a human camera
+	// AND an RLAgent). It therefore counts as AI as soon as ONE of its controllers is bIsAi - the same
+	// approach as ABuildingBase::IsOwnedByAiTeam and AWorkArea::IsOwnedByAiTeam.
+	bool bTeamIsAI = false;
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		if (const AControllerBase* PC = Cast<AControllerBase>(It->Get()))
 		{
 			if (PC->SelectableTeamId == Owner->TeamId && PC->bIsAi)
 			{
-				bTeamIstKI = true;
+				bTeamIsAI = true;
 				break;
 			}
 		}
 	}
 
-	if (!bTeamIstKI)
+	if (!bTeamIsAI)
 	{
 		return false;
 	}
@@ -503,13 +502,13 @@ void UGameplayAbilityBase::ApplyCost(const FGameplayAbilitySpecHandle Handle, co
 }
 
 // ================================================================================================
-// LUX-ANPASSUNG (28.08.2026) - Montage aus einer Faehigkeit abspielen, repliziert.
-// Silvan: zwei Montages fuer die Granate (Zielen und Werfen), die die Animation ueberschreiben -
-// auch auf Clients.
+// LUX-ANPASSUNG (28.08.2026) - play a montage from an ability, replicated.
+// Silvan: two montages for the grenade (aiming and throwing) that override the animation -
+// also on clients.
 //
-// UAbilitySystemComponent::PlayMontage traegt die laufende Montage in RepAnimMontageInfo ein und
-// repliziert sie an alle Beobachter; dort spielt OnRep_ReplicatedAnimMontage sie nach. Deshalb
-// hier und nicht ueber PlayAnimMontage am Character - das bliebe rein lokal.
+// UAbilitySystemComponent::PlayMontage records the running montage in RepAnimMontageInfo and
+// replicates it to all observers; there OnRep_ReplicatedAnimMontage replays it. Hence
+// here and not via PlayAnimMontage on the Character - that would stay purely local.
 // ================================================================================================
 float UGameplayAbilityBase::PlayMontageOnAvatar(UAnimMontage* Montage, float PlayRate, FName StartSection)
 {
@@ -521,10 +520,8 @@ float UGameplayAbilityBase::PlayMontageOnAvatar(UAnimMontage* Montage, float Pla
 	const FGameplayAbilityActorInfo* Info = GetCurrentActorInfo();
 	if (!Info || !Info->IsNetAuthority())
 	{
-		// Kein Fehler: Faehigkeiten laufen auf der Autoritaet, Clients bekommen die Montage
-		// ueber die Replikation. Ein Aufruf auf dem Client waere also doppelt gemoppelt.
-		UE_LOG(LogTemp, Log, TEXT("[Montage] %s abgelehnt: ActorInfo=%d Autoritaet=%d"),
-			*Montage->GetName(), Info ? 1 : 0, (Info && Info->IsNetAuthority()) ? 1 : 0);
+		// Not an error: abilities run on the authority, clients get the montage
+		// via replication. A call on the client would therefore be doubled.
 		return 0.f;
 	}
 
@@ -532,16 +529,11 @@ float UGameplayAbilityBase::PlayMontageOnAvatar(UAnimMontage* Montage, float Pla
 	UAnimInstance* AnimInstance = Info->GetAnimInstance();
 	if (!ASC || !AnimInstance)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Montage] %s abgelehnt: ASC=%d AnimInstance=%d"),
-			*Montage->GetName(), ASC ? 1 : 0, AnimInstance ? 1 : 0);
 		return 0.f;
 	}
 
-	const float Dauer = ASC->PlayMontage(this, GetCurrentActivationInfo(), Montage, PlayRate, StartSection);
-	UE_LOG(LogTemp, Log, TEXT("[Montage] %s gestartet von %s: Dauer=%.2f Rate=%.2f | laeuft jetzt: %s"),
-		*Montage->GetName(), *GetClass()->GetName(), Dauer, PlayRate,
-		AnimInstance->GetCurrentActiveMontage() ? *AnimInstance->GetCurrentActiveMontage()->GetName() : TEXT("keine"));
-	return Dauer;
+	const float DurationSeconds = ASC->PlayMontage(this, GetCurrentActivationInfo(), Montage, PlayRate, StartSection);
+	return DurationSeconds;
 }
 
 void UGameplayAbilityBase::StopMontageOnAvatar(float BlendOutTime)
@@ -563,8 +555,8 @@ void UGameplayAbilityBase::AddCastingFallback()
 {
 	bBlueprintCastActive = true;
 
-	// Angesammelte Treffer des Waechters verwerfen: der Zustandswechsel, den das Blueprint gerade
-	// vollzieht, ist genau das Umschaltfenster, fuer das die Zwei-Treffer-Regel gedacht ist.
+	// Discard the watchdog's accumulated hits: the state change the Blueprint is currently
+	// performing is exactly the switching window the two-hit rule is meant for.
 	if (const FGameplayAbilityActorInfo* Info = GetCurrentActorInfo())
 	{
 		AGASUnit* Unit = Cast<AGASUnit>(Info->OwnerActor.Get());
@@ -577,10 +569,10 @@ void UGameplayAbilityBase::AddCastingFallback()
 			Unit->ResetCastInvariantStrikes();
 		}
 
-		// Aufladen: an der Einheit, so lange wie der Cast. Nicht am Muendungspunkt - die Einheit dreht
-		// sich erst waehrend des Casts zum Ziel, der Effekt stand dann neben ihr in der Luft.
-		// Nur der Server loest es aus - der Effekt geht als Multicast an alle, auf dem Client
-		// zusaetzlich gestartet stuende er doppelt.
+		// Charging: at the unit, for as long as the cast. Not at the muzzle point - the unit only turns
+		// toward the target during the cast, the effect then stood beside it in the air.
+		// Only the server triggers it - the effect goes to everyone as a multicast, started additionally on the client
+		// it would appear twice.
 		AUnitBase* Caster = Cast<AUnitBase>(Unit);
 		FVector ChargeLocation = Caster ? Caster->GetMassActorLocation() : FVector::ZeroVector;
 		if (bAimVertexTurretsAtCastTarget && Caster && Caster->HasAuthority())
@@ -628,8 +620,6 @@ void UGameplayAbilityBase::CheckAutoCancel()
 		}
 		return;
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[AbilityWatchdog] %s on %s still active after %.0f s without a cast - cancelled."),
-		*GetName(), *GetNameSafe(Unit), AutoCancelAfterSeconds);
 	if (Unit && Unit->ActivatedAbilityInstance == this)
 	{
 		// The unit's own way: also clears its active ability and snapshot.
@@ -655,20 +645,20 @@ void UGameplayAbilityBase::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 		}
 	}
 
-	// Zurueckgenommen, sobald die Ability endet. Sonst meldete die Instanz (InstancedPerActor
-	// ueberlebt die Aktivierung) beim naechsten Mal einen laufenden Cast, den es nicht gibt - und der
-	// Waechter wuerde die Einheit stattdessen INS Casting zwingen (Regel 1).
+	// Withdrawn as soon as the ability ends. Otherwise the instance (InstancedPerActor
+	// survives the activation) would next time report a running cast that does not exist - and the
+	// watchdog would instead force the unit INTO Casting (rule 1).
 	bBlueprintCastActive = false;
 
-	// Eine Cast-Ability muss ihren Zustand beim Beenden selbst aufraeumen.
+	// A cast ability has to clean up its own state when it ends.
 	//
-	// Es gibt zwei saubere Ausstiege - EndCast -> SwitchState(PlaceholderSignal) fuer den
-	// durchgelaufenen Cast und CancelCurrentAbility_Implementation -> SwitchEntityTagByState fuer den
-	// Abbruch. Beendet ein Blueprint seine Ability auf einem DRITTEN Weg (schlicht EndAbility), bleibt
-	// die Einheit auf Casting stehen. AGASUnit::EnforceCastingInvariant raeumt das zwar nach ~0,5 s weg,
-	// aber in diesem Fenster lehnt der Riegel in CanActivateAbility jeden neuen Cast dieser Einheit ab.
-	// Gemessen am 16.08.2026: 5 solcher Faelle in 120 s (SynapseCluster, BroodHive - jeweils
-	// GA_UpgradeBuildingExtension_Slime_Free_Xeno_AH). Hier ist der Zustand ohne Wartezeit korrekt.
+	// There are two clean exits - EndCast -> SwitchState(PlaceholderSignal) for the
+	// completed cast and CancelCurrentAbility_Implementation -> SwitchEntityTagByState for the
+	// abort. If a Blueprint ends its ability a THIRD way (plain EndAbility), the
+	// unit stays in Casting. AGASUnit::EnforceCastingInvariant does clear that after ~0.5 s,
+	// but within that window the lock in CanActivateAbility rejects every new cast of this unit.
+	// Measured on 16.08.2026: 5 such cases in 120 s (SynapseCluster, BroodHive - each
+	// GA_UpgradeBuildingExtension_Slime_Free_Xeno_AH). Here the state is correct without any waiting time.
 	if (bUseCastingFallbackProcessor && ActorInfo && ActorInfo->IsNetAuthority())
 	{
 		if (AUnitBase* EndingUnit = Cast<AUnitBase>(ActorInfo->OwnerActor.Get()))
@@ -715,7 +705,7 @@ void UGameplayAbilityBase::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 	
 							// Ensure the tag and fragment for the processor are removed
 							EntityManager.Defer().RemoveTag<FMassRotateToMouseTag>(Entity);
-	// LUX-ANPASSUNG (16.08.2026): den Sperr-Tag zusammen mit dem Ziel-Tag entfernen.
+	// LUX-ANPASSUNG (16.08.2026): remove the lock tag together with the target tag.
 	EntityManager.Defer().RemoveTag<FMassStopWhileAimingTag>(Entity);
 							EntityManager.Defer().RemoveTag<FMassStateContinuousAttackTag>(Entity);
 							EntityManager.Defer().RemoveFragment<FMassRotateToMouseFragment>(Entity);
@@ -725,10 +715,10 @@ void UGameplayAbilityBase::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 							if (FTransformFragment* TransformFrag = EntityManager.GetFragmentDataPtr<FTransformFragment>(Entity))
 							{
 								FTransform& Current = TransformFrag->GetMutableTransform();
-								// ISM-Einheiten: die Position aus PositionedTransform nehmen, nicht aus dem FTransformFragment.
-								// Dessen Z liegt bei ISM-Einheiten tiefer als die gezeichnete Position. Nach einem Cast setzt
-								// ApplyRunAnimationTag zugleich den FRunAnimationTag, der den ActorTransformSyncProcessor (und damit
-								// die Bodenanpassung) fuer AnimTimeOnRotateFinished aussetzt - die Einheit versank so lange im Boden.
+								// ISM units: take the position from PositionedTransform, not from the FTransformFragment.
+								// Its Z lies lower than the drawn position for ISM units. After a cast,
+								// ApplyRunAnimationTag also sets the FRunAnimationTag, which suspends the ActorTransformSyncProcessor (and thus
+								// the ground adjustment) for AnimTimeOnRotateFinished - the unit sank into the ground for that long.
 								const FMassAgentCharacteristicsFragment* PosFrag = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(Entity);
 								Current.SetTranslation((!Unit->bUseSkeletalMovement && PosFrag) ? PosFrag->PositionedTransform.GetLocation() : Unit->GetMassActorLocation());
 								Current.SetRotation(Unit->GetMassActorRotation().Quaternion());
@@ -766,17 +756,17 @@ void UGameplayAbilityBase::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 		}
 	}
 	
-	// Nach dem Spawn NICHT mehr erstatten.
+	// Do NOT refund after the spawn.
 	//
-	// Ab da traegt die Einheit die Versorgung selbst (ChargedSupplyAmount ->
-	// AUnitBase::ReleaseUnitSupply beim Tod). Eine Erstattung hier waere die zweite.
-	// Belegt am 25.09.2026 in einer 662-Sekunden-Partie im Shipping-Build: 8 von 12
-	// Abbruch-Erstattungen liefen bei Erzeugern im Zustand Idle statt Casting, zusammen
-	// 10 Versorgung zu viel - ausschliesslich bei den Singularianern, deren
-	// Produktions-Abilities bRefundOnCancel = true tragen.
+	// From then on the unit carries the supply itself (ChargedSupplyAmount ->
+	// AUnitBase::ReleaseUnitSupply on death). A refund here would be the second one.
+	// Proven on 25.09.2026 in a 662 second match in the shipping build: 8 of 12
+	// abort refunds ran on producers in state Idle instead of Casting, together
+	// 10 supply too much - exclusively for the Singularians, whose
+	// production abilities carry bRefundOnCancel = true.
 	//
-	// Der Abbruch WAEHREND des Baus erstattet unveraendert weiter: dann ist keine Einheit
-	// entstanden, bSupplyHandedOverToUnit steht auf false.
+	// Aborting DURING construction still refunds unchanged: then no unit has
+	// been created, bSupplyHandedOverToUnit is false.
 	if (bWasCancelled && bRefundOnCancel && !bSupplyHandedOverToUnit
 		&& ActorInfo && ActorInfo->OwnerActor.IsValid())
 	{
@@ -794,21 +784,21 @@ void UGameplayAbilityBase::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 					RefundCost.EpicCost = -ConstructionCost.EpicCost;
 					RefundCost.LegendaryCost = -ConstructionCost.LegendaryCost;
 
-					// MESSUNG (25.09.2026): DIE Stelle, um die es geht. Sie erstattet die vollen
-					// Kosten, ohne zu pruefen, ob je bezahlt wurde und ob die Einheit schon
-					// gespawnt ist. Der Name traegt die Ability, damit sich im Protokoll ablesen
-					// laesst, welche Produktion doppelt erstattet.
-					// Der Zustand des Erzeugers ist der Unterscheider, um den es geht:
-					// Casting = der Cast lief noch, die Einheit war "in Bau" und nie gespawnt -
-					// die Erstattung ist dann RICHTIG. Jeder andere Zustand heisst, dass der Cast
-					// bereits fertig war, die Einheit also existiert und ihre Versorgung selbst
-					// traegt (ChargedSupplyAmount) - dann erstattet diese Zeile ein zweites Mal.
-					const bool bNochImCast = (Unit->GetUnitState() == UnitData::Casting);
-					const RTSSupplyMessung::FQuelle Quelle(
+					// MEASUREMENT (25.09.2026): THE spot that matters. It refunds the full
+					// cost without checking whether anything was ever paid and whether the unit has already
+					// spawned. The name carries the ability, so the log shows
+					// which production refunds twice.
+					// The producer's state is the distinguishing factor that matters:
+					// Casting = the cast was still running, the unit was "under construction" and never spawned -
+					// the refund is then CORRECT. Any other state means the cast
+					// was already finished, so the unit exists and carries its supply itself
+					// (ChargedSupplyAmount) - then this line refunds a second time.
+					const bool bStillInCast = (Unit->GetUnitState() == UnitData::Casting);
+					const RTSSupplyMeasurement::FSource SupplySource(
 						*FString::Printf(TEXT("AbbruchErstattung:%s"), *GetName()));
-					const RTSSupplyMessung::FDetail ZusatzDetail(
+					const RTSSupplyMeasurement::FDetail ExtraDetail(
 						*FString::Printf(TEXT("Erzeuger=%s Zustand=%d NochImCast=%d"),
-							*Unit->GetName(), (int32)Unit->GetUnitState(), bNochImCast ? 1 : 0));
+							*Unit->GetName(), (int32)Unit->GetUnitState(), bStillInCast ? 1 : 0));
 
 					RGMode->ModifyResourceCCost(RefundCost, Unit->TeamId);
 				}
@@ -818,18 +808,18 @@ void UGameplayAbilityBase::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 	else if (bWasCancelled && bRefundOnCancel && bSupplyHandedOverToUnit
 		&& ActorInfo && ActorInfo->OwnerActor.IsValid())
 	{
-		// MESSUNG (25.09.2026): die UNTERDRUECKTE Erstattung mitschreiben. Ohne diese Zeile
-		// laesst sich "keine Doppelbuchung mehr" nicht davon trennen, dass die Bedingung gar
-		// nicht greift - der Unterschied zwischen einer Behebung und einem Zufall.
+		// MEASUREMENT (25.09.2026): also record the SUPPRESSED refund. Without this line
+		// "no more double booking" cannot be told apart from the condition never
+		// applying at all - the difference between a fix and a coincidence.
 		if (const AUnitBase* Unit = Cast<AUnitBase>(ActorInfo->OwnerActor.Get()))
 		{
 			if (Unit->HasAuthority())
 			{
 				if (AResourceGameMode* RGMode = Cast<AResourceGameMode>(Unit->GetWorld()->GetAuthGameMode()))
 				{
-					const float Verbraucht = RGMode->GetResource(Unit->TeamId, EResourceType::Rare);
-					RTSSupplyMessung::Buche(Unit->GetWorld(), TEXT("ErstattungUnterdrueckt"),
-						Unit->TeamId, (int32)EResourceType::Rare, 0.f, Verbraucht, Verbraucht,
+					const float Consumed = RGMode->GetResource(Unit->TeamId, EResourceType::Rare);
+					RTSSupplyMeasurement::Book(Unit->GetWorld(), TEXT("ErstattungUnterdrueckt"),
+						Unit->TeamId, (int32)EResourceType::Rare, 0.f, Consumed, Consumed,
 						RGMode->GetMaxResource(EResourceType::Rare, Unit->TeamId),
 						FString::Printf(TEXT("Ability=%s Erzeuger=%s Zustand=%d haettenErstattet=%d"),
 							*GetName(), *Unit->GetName(), (int32)Unit->GetUnitState(),
@@ -992,21 +982,21 @@ bool UGameplayAbilityBase::CanActivateAbility(const FGameplayAbilitySpecHandle H
 	// unit parked in Casting with no running ability, and every later press hits the Blueprint's own
 	// "UnitState == Casting -> EndAbility" gate: the unit would never cast again. As an activation
 	// condition the cap simply refuses up front and changes no state.
-	// Eine castende Einheit darf ihren eigenen Cast nicht neu starten.
+	// A casting unit must not restart its own cast.
 	//
-	// Jede Aktivierung ruft am Ende von ActivateAbility SwitchEntityTag(Casting), und das nullt
-	// StateFrag->StateTimer. Wird dieselbe Ability waehrend des Casts erneut aktiviert - und genau das
-	// tut AExtendedControllerBase::ActivateDefaultAbilities aus dem Blueprint heraus wiederholt -, faengt
-	// der Cast jedes Mal bei 0 an und erreicht seine CastTime nie. Gemessen am 16.08.2026 per Callstack:
-	// sechs Neustarts in Folge auf BP_BuildingBase_Singularian_DataCenter_C_1, Timer konstant 0.00-0.30
-	// bei CastTime 15.00, kein einziges EndCast, danach Abbruch.
+	// Every activation calls SwitchEntityTag(Casting) at the end of ActivateAbility, and that zeroes
+	// StateFrag->StateTimer. If the same ability is activated again during the cast - and exactly that
+	// is what AExtendedControllerBase::ActivateDefaultAbilities does repeatedly from the Blueprint -, the
+	// cast starts at 0 every time and never reaches its CastTime. Measured on 16.08.2026 by callstack:
+	// six restarts in a row on BP_BuildingBase_Singularian_DataCenter_C_1, timer constant 0.00-0.30
+	// with CastTime 15.00, not a single EndCast, then abort.
 	//
-	// Der Riegel loest sich von selbst: mit ihm laeuft der Timer durch, EndCast feuert, SwitchState setzt
-	// den Zustand zurueck - und die naechste Aktivierung ist wieder erlaubt. Nur Abilities mit
-	// bUseCastingFallbackProcessor sind betroffen, also genau die, die ueberhaupt casten.
+	// The lock releases itself: with it the timer runs through, EndCast fires, SwitchState resets
+	// the state - and the next activation is allowed again. Only abilities with
+	// bUseCastingFallbackProcessor are affected, i.e. exactly those that cast at all.
 	if (bUseCastingFallbackProcessor && ActorInfo)
 	{
-		// Owner ODER Avatar - je nach Aufrufweg traegt nur einer von beiden die Einheit.
+		// Owner OR avatar - depending on the call path only one of the two carries the unit.
 		const AUnitBase* OwnerUnit  = Cast<AUnitBase>(ActorInfo->OwnerActor.Get());
 		const AUnitBase* AvatarUnit = Cast<AUnitBase>(ActorInfo->AvatarActor.Get());
 		const AUnitBase* CastingUnit = OwnerUnit ? OwnerUnit : AvatarUnit;

@@ -4,6 +4,6 @@
 UNavArea_EnergyWall::UNavArea_EnergyWall(const FObjectInitializer& ObjectInitializer)
     : Super(ObjectInitializer)
 {
-    DefaultCost = 10000000.f; // Sehr hohe Base-Kosten, wird aber durch unseren Filter ohnehin exkludiert
-    DrawColor = FColor::Orange; // Zur Unterscheidung im NavMesh-Debug
+    DefaultCost = 10000000.f; // Very high base cost, but excluded by our filter anyway
+    DrawColor = FColor::Orange; // To distinguish it in the NavMesh debug
 }

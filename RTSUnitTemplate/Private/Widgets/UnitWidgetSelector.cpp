@@ -2,6 +2,7 @@
 
 
 #include "Widgets/UnitWidgetSelector.h"
+#include "Core/RTSLog.h"
 #include "Controller/Input/RTSKeyBindings.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Containers/Set.h"
@@ -275,9 +276,9 @@ void UUnitWidgetSelector::UpdateAbilityKeyTooltips()
 	for (int32 i = 0; i < FMath::Min(AbilityButtons.Num(), 6); ++i)
 	{
 		UButton* Button = AbilityButtons[i];
-		// Buttons mit eigenem Tooltip-Widget (Astra Helix: BP_ToolTip_Ability, Taste in [ ] per AppendAbilityKey)
-		// nie anfassen: SetToolTipText ersetzt das Widget durch einen Standard-Texttooltip. Ihr Tooltip-Text ist
-		// trotzdem "Keyboard 1" (Klassenvorgabe) - nur Button 1 entging dem, weil dort "Keyboard 1" schon stimmte.
+		// Never touch buttons with their own tooltip widget (Astra Helix: BP_ToolTip_Ability, key in [ ] via
+		// AppendAbilityKey): SetToolTipText replaces the widget with a standard text tooltip. Their tooltip text is
+		// "Keyboard 1" anyway (class default) - only button 1 escaped this because "Keyboard 1" was already right there.
 		if (!Button || Button->GetToolTip() || Button->ToolTipWidgetDelegate.IsBound())
 		{
 			continue;
@@ -401,10 +402,10 @@ void UUnitWidgetSelector::UpdateCurrentAbility()
 
 	FQueuedAbility CurrentSnapshot = UnitBase->GetCurrentSnapshot();
 
-	// Zwischen dem Abbruch und dem Start des naechsten Queue-Eintrags (AbilityReactivationThrottle)
-	// ist CurrentSnapshot leer. Verschwand der Button dort, traf der naechste Klick beim Spammen die
-	// Einheit darunter und waehlte sie ab, statt die Queue zu leeren. Solange etwas wartet, bleibt der
-	// Button deshalb stehen und zeigt den naechsten Eintrag - siehe OnCurrentAbilityButtonClicked.
+	// Between the cancel and the start of the next queue entry (AbilityReactivationThrottle)
+	// CurrentSnapshot is empty. If the button disappeared there, the next click while spamming hit the
+	// unit below and deselected it instead of emptying the queue. So as long as something is waiting, the
+	// button stays and shows the next entry - see OnCurrentAbilityButtonClicked.
 	if (!CurrentSnapshot.AbilityClass)
 	{
 		if (AGASUnit* GASUnit = Cast<AGASUnit>(UnitBase))
@@ -652,17 +653,17 @@ void UUnitWidgetSelector::OnCurrentAbilityButtonClicked()
 
 	AUnitBase* UnitBase = ControllerBase->SelectedUnits[ControllerBase->CurrentUnitWidgetIndex];
 
-	// AbilityCanBeCanceled respektieren. Der Button hat die Freigabe bisher gar nicht geprueft, deshalb
-	// liess sich z.B. GA_Siege_Tank_AH (AbilityCanBeCanceled = false) trotzdem per Klick abbrechen.
-	// AExtendedControllerBase::CancelAbilitiesIfNoBuilding prueft das Flag seit jeher - hier fehlte es.
-	// Geprueft wird am CDO der Ability aus dem CurrentSnapshot; ohne laufende Ability gibt es nichts
-	// abzubrechen und der Aufruf entfaellt ebenfalls.
+	// Respect AbilityCanBeCanceled. The button did not check the permission at all so far, so
+	// e.g. GA_Siege_Tank_AH (AbilityCanBeCanceled = false) could still be cancelled by click.
+	// AExtendedControllerBase::CancelAbilitiesIfNoBuilding has always checked the flag - here it was missing.
+	// Checked on the CDO of the ability from CurrentSnapshot; without a running ability there is nothing
+	// to cancel and the call is skipped too.
 	if (AGASUnit* GASUnit = Cast<AGASUnit>(UnitBase))
 	{
 		if (!GASUnit->CurrentSnapshot.AbilityClass)
 		{
-			// Nichts laeuft, aber die Queue wartet noch (der Button steht deshalb weiter, siehe
-			// UpdateCurrentAbility): den vordersten Eintrag entfernen. So leert Spammen die Queue.
+			// Nothing is running, but the queue is still waiting (that is why the button stays, see
+			// UpdateCurrentAbility): remove the front entry. This way spamming empties the queue.
 			if (GASUnit->GetQueuedAbilities().Num() > 0)
 			{
 				ControllerBase->DeQueAbility(UnitBase, 0);
@@ -695,11 +696,10 @@ void UUnitWidgetSelector::InitWidget(ACustomControllerBase* InController)
 	{
 		ControllerBase = InController;
 		StartUpdateTimer(); // Now it's safe to start the timer
-		UE_LOG(LogTemp, Log, TEXT("UnitWidgetSelector Initialized Successfully!"));
 	}
 	else
 	{
-		UE_LOG(LogTemp, Error, TEXT("UnitWidgetSelector was given an invalid controller!"));
+		UE_LOG(LogRTSUI, Error, TEXT("UnitWidgetSelector was given an invalid controller!"));
 	}
 }
 
@@ -901,10 +901,9 @@ void UUnitWidgetSelector::SetVisibleButtonCount(int32 /*Count*/)
 
 void UUnitWidgetSelector::SetButtonLabelCount(int32 Count)
 {
-	// Überprüfe, ob die Anzahl der Labels mit der Anzahl der Buttons übereinstimmt
+	// Check whether the number of labels matches the number of buttons
 	if (ButtonLabels.Num() != SelectButtons.Num())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Die Anzahl der Labels stimmt nicht mit der Anzahl der Buttons überein!"));
 		return;
 	}
 
@@ -982,7 +981,7 @@ void UUnitWidgetSelector::SetUnitIcons(TArray<AUnitBase*>& Units)
 	// If there are no units at all, bail early
 	if (Units.Num() == 0)
 	{
-		//UE_LOG(LogTemp, Warning, TEXT("No Units Available!"));
+		//UE_LOG(LogRTSUI, Warning, TEXT("No Units Available!"));
 		return;
 	}
     
@@ -1001,7 +1000,7 @@ void UUnitWidgetSelector::SetUnitIcons(TArray<AUnitBase*>& Units)
 		}
 		else
 		{
-			//UE_LOG(LogTemp, Warning, TEXT("Could not set icon for unit index %d"), i);
+			//UE_LOG(LogRTSUI, Warning, TEXT("Could not set icon for unit index %d"), i);
 		}
 	}
 }
@@ -1054,7 +1053,7 @@ void UUnitWidgetSelector::UpdateAbilityButtonsState()
 					}
 					else
 					{
-						//UE_LOG(LogTemp, Warning, TEXT("[UI] UpdateAbilityButtonsState: Missing ASC for Unit %s"), *GetNameSafe(Unit));
+						//UE_LOG(LogRTSUI, Warning, TEXT("[UI] UpdateAbilityButtonsState: Missing ASC for Unit %s"), *GetNameSafe(Unit));
 					}
 				}
 
@@ -1080,17 +1079,6 @@ void UUnitWidgetSelector::UpdateAbilityButtonsState()
 					bEnable = true;
 				}
 				/*
-				UE_LOG(LogTemp, Log, TEXT("[UI] AbilityBtnIndex=%d TeamId=%d RawKey='%s' NormKey='%s' bCDO_Disabled=%s bTeamKeyDisabled=%s bOwnerKeyDisabled=%s bTeamForce=%s bOwnerForce=%s -> SetEnabled=%s"),
-					i,
-					TeamId,
-					*RawKey,
-					*NormalizedKey,
-					bCDO_Disabled ? TEXT("true") : TEXT("false"),
-					bTeamKeyDisabled ? TEXT("true") : TEXT("false"),
-					bOwnerKeyDisabled ? TEXT("true") : TEXT("false"),
-					bTeamForceEnabled ? TEXT("true") : TEXT("false"),
-					bOwnerForceEnabled ? TEXT("true") : TEXT("false"),
-					bEnable ? TEXT("true") : TEXT("false"));
 					*/
 			}
 		}

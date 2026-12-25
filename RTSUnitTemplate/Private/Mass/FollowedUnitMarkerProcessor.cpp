@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Mass/FollowedUnitMarkerProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "Controller/PlayerController/ControllerBase.h"
 #include "Engine/World.h"
@@ -134,5 +135,4 @@ void UFollowedUnitMarkerProcessor::Execute(FMassEntityManager& EntityManager, FM
 		}
 	}
 	// [FollowMarker] diagnosis: leaders found / marked this pass.
-	UE_LOG(LogTemp, Verbose, TEXT("[FollowMarker] Leaders=%d Marks=%d"), Leaders.Num(), Marks.Num());
 }

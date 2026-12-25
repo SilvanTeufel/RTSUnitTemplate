@@ -1,5 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Projectile/MassProjectileMovementProcessor.h"
+#include "Core/RTSGroundShockwave.h"
+#include "Core/RTSLog.h"
 #include "MassCommonFragments.h"
 #include "Mass/UnitMassTag.h"
 #include "MassExecutionContext.h"
@@ -37,14 +39,14 @@ void UMassProjectileMovementProcessor::ConfigureQueries(const TSharedRef<FMassEn
 void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassProjectileMovementProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMassProjectileMovementProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassProjectileMovementProcessor);
 
 	static uint32 LogThrottle = 0;
 	bool bSyncFromCDO = (LogThrottle % 120 == 0); // Sync from CDO every 120 frames
 	LogThrottle++;
 	
-	// Phase 1: Sammle alle jungen, vom Server bestätigten Projektile (Cross-Chunk)
+	// Phase 1: collect all young, server-confirmed projectiles (cross-chunk)
 	TMap<FMassEntityHandle, FMassEntityHandle> ReplicatedProjectiles; // ShooterHandle -> ProjectileHandle
 	
 	EntityQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& ChunkContext)
@@ -75,8 +77,8 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 			FMassProjectileVisualFragment& Visual = VisualList[i];
 			const FMassVisibilityFragment& Visibility = VisibilityList[i];
 
-			// DEDUPLIZIERUNG: Wenn dies ein vorhergesagtes Projektil ist, 
-			// prüfen wir, ob ein repliziertes "Original" existiert (Cross-Chunk).
+			// DEDUPLICATION: if this is a predicted projectile,
+			// we check whether a replicated "original" exists (cross-chunk).
 			if (Projectile.bIsPredicted && Projectile.LifeTime < 0.05f)
 			{
 				if (FMassEntityHandle* OriginalHandle = ReplicatedProjectiles.Find(Projectile.ShooterEntity))
@@ -84,13 +86,13 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 					const FMassProjectileFragment& Other = EntityManager.GetFragmentDataChecked<FMassProjectileFragment>(*OriginalHandle);
 					if (Other.ProjectileClass == Projectile.ProjectileClass)
 					{
-						// Distanzprüfung (Cross-Chunk)
+						// Distance check (cross-chunk)
 						FVector MyPos = Transform.GetLocation();
 						FVector OtherPos = EntityManager.GetFragmentDataChecked<FTransformFragment>(*OriginalHandle).GetTransform().GetLocation();
 						
-						if (FVector::DistSquared(MyPos, OtherPos) < 40000.f) // < 200 Einheiten
+						if (FVector::DistSquared(MyPos, OtherPos) < 40000.f) // < 200 units
 						{
-							Projectile.LifeTime = Projectile.MaxLifeTime; // Zur Zerstörung markieren
+							Projectile.LifeTime = Projectile.MaxLifeTime; // Mark for destruction
 						}
 					}
 				}
@@ -136,16 +138,16 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 			
 			if (Projectile.LifeTime < DeltaTime && EntityManager.GetWorld())
 			{
-				// NUR anpassen, wenn das Projektil dem Ziel wirklich folgen soll!
+				// Only adjust if the projectile is really supposed to follow the target!
 				if (Projectile.bFollowTarget && Projectile.TargetEntity.IsValid() && EntityManager.IsEntityActive(Projectile.TargetEntity))
 				{
 					if (const FMassAgentCharacteristicsFragment* TargetChar = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(Projectile.TargetEntity))
 					{
-						// Initialen Offset anwenden, falls TargetLocation noch am Boden (Z-Differenz gering)
+						// Apply initial offset if TargetLocation is still on the ground (small Z difference)
 						float Offset = TargetChar->bIsFlying ? TargetChar->FlyHeight : TargetChar->CapsuleHeight;
 						Projectile.TargetLocation.Z = Offset+TargetChar->LastGroundLocation;
 
-						// NEU: FlightDirection aktualisieren, da TargetLocation sich geandert hat
+						// NEW: update FlightDirection since TargetLocation has changed
 						Projectile.FlightDirection = (Projectile.TargetLocation - Transform.GetLocation()).GetSafeNormal();
 					}
 				}
@@ -329,47 +331,47 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
                                 FCollisionQueryParams GroundParams;
                                 GroundParams.bTraceComplex = false;
 
-                                // KORREKTUR (22.08.2026): Einheiten duerfen diesen Bodentest nicht ausloesen.
+                                // CORRECTION (22.08.2026): units must not trigger this ground test.
                                 //
-                                // Die ISMComponent der Einheiten traegt das Profil BlockAllDynamic und blockiert
-                                // damit auch ECC_WorldStatic - ein einfacher LineTraceSingle schlaegt hier also
-                                // am GEGNER an statt am Boden, setzt NewLocation auf dessen Oberflaeche und
-                                // beendet das Projektil ueber LifeTime = MaxLifeTime. Die Kollisionskapsel der
-                                // Einheiten ignoriert WorldStatic ausdruecklich; nur die ISM tut es nicht.
+                                // The units' ISMComponent carries the profile BlockAllDynamic and thereby also
+                                // blocks ECC_WorldStatic - a simple LineTraceSingle therefore hits
+                                // the ENEMY instead of the ground, sets NewLocation on its surface and
+                                // ends the projectile via LifeTime = MaxLifeTime. The units' collision capsule
+                                // explicitly ignores WorldStatic; only the ISM does not.
                                 //
-                                // Statt an den Kollisionseinstellungen aller Einheiten zu drehen (die auch
-                                // Auswahl und Pfadsuche tragen), wird mehrfach getrastet und der erste Treffer
-                                // genommen, der KEINE Einheit ist. Findet sich keiner, fliegt das Projektil
-                                // weiter und die Trefferpruefung behaelt das letzte Wort.
+                                // Instead of changing the collision settings of all units (which also carry
+                                // selection and pathfinding), several traces are done and the first hit that is NOT
+                                // a unit is taken. If none is found, the projectile keeps flying
+                                // and the hit check has the last word.
                                 //
-                                // WICHTIG zur Einordnung: dieser Zweig gilt NUR fuer Bogenschuesse
-                                // (ArcHeight > 0). Die Schiffswaffen in /Game/RTSUnits/WeaponModule/Projectiles
-                                // haben ArcHeight = 0 UND bEnableLandscapeHit = false - fuer sie laeuft weder
-                                // dieser Block noch GroundHit. Ihr "trifft sichtbar, macht aber keinen Schaden"
-                                // hatte eine andere Ursache: die Trefferpruefung mass in 3D, und der
-                                // Hoehenversatz zwischen dem hoeher schwebenden Schiff und den Bodenzielen
-                                // (Median 152 uu bei nur 30-60 uu Zielradius) frass den Radius auf. Behoben im
-                                // MassProjectileImpactProcessor durch Pruefung in der Ebene.
+                                // IMPORTANT for context: this branch applies ONLY to arc shots
+                                // (ArcHeight > 0). The ship weapons in /Game/RTSUnits/WeaponModule/Projectiles
+                                // have ArcHeight = 0 AND bEnableLandscapeHit = false - neither this block
+                                // nor GroundHit runs for them. Their "visibly hits but does no damage"
+                                // had a different cause: the hit check measured in 3D, and the
+                                // height offset between the higher hovering ship and the ground targets
+                                // (median 152 uu with only 30-60 uu target radius) ate up the radius. Fixed in the
+                                // MassProjectileImpactProcessor by checking in the plane.
                                 TArray<FHitResult> GroundHits;
                                 FHitResult GroundResult;
-                                bool bEchterBoden = false;
+                                bool bRealGround = false;
                                 if (HitWorld->LineTraceMultiByChannel(GroundHits, CurrentLocation, NewLocation, ECC_WorldStatic, GroundParams))
                                 {
-                                    for (const FHitResult& Kandidat : GroundHits)
+                                    for (const FHitResult& CandidateEntry : GroundHits)
                                     {
-                                        AActor* Getroffen = Kandidat.GetActor();
-                                        if (Getroffen && Getroffen->IsA(AUnitBase::StaticClass()))
+                                        AActor* HitResultData = CandidateEntry.GetActor();
+                                        if (HitResultData && HitResultData->IsA(AUnitBase::StaticClass()))
                                         {
-                                            continue; // eine Einheit ist kein Boden
+                                            continue; // a unit is not ground
                                         }
 
-                                        GroundResult = Kandidat;
-                                        bEchterBoden = true;
+                                        GroundResult = CandidateEntry;
+                                        bRealGround = true;
                                         break;
                                     }
                                 }
 
-                                if (bEchterBoden)
+                                if (bRealGround)
                                 {
                                     NewLocation = GroundResult.ImpactPoint;
 
@@ -384,6 +386,7 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
                                                 Visual.VisualRelativeTransform * Transform, StepVelocity);
                                             ProjCDO->GroundHit(NewLocation, GroundWorldCtx, Projectile.AreaInfo, Projectile.TeamId);
                                             ProjCDO->EndGroundHitMeshState();
+                                            RTSGroundShockwave::FireProjectileImpact(EntityManager, Projectile.ShooterEntity, Projectile.ProjectileClass, NewLocation);
                                         }
                                     }
 
@@ -473,7 +476,7 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
                     }
 				}
 
-				// ROBUSTHEIT: Falls das Projektil mit Speed 0 existiert, nutze eine Notfall-Geschwindigkeit (mind. 100 Einheiten/s)
+				// ROBUSTNESS: if the projectile exists with Speed 0, use an emergency speed (at least 100 units/s)
 				const float EffectiveSpeed = FMath::Max(Projectile.Speed, 10.f); 
 				// The last step only covers what is left of MaxLifeTime - at a low frame rate a full step would
 				// carry the projectile up to Speed * 10 * DeltaTime past its intended range.
@@ -538,6 +541,7 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 											FRotator FaceRot = Dir.IsNearlyZero() ? FRotator::ZeroRotator : Dir.Rotation();
 
 											PerfShooter->FireEffectsAtLocation(CDO->ImpactVFX, CDO->ImpactSound, CDO->ScaleImpactVFX, CDO->ScaleImpactSound, Projectile.WallImpactLocation, 2.0f, FaceRot);
+											RTSGroundShockwave::FireProjectileImpact(PerfShooter, Projectile.ProjectileClass, Projectile.WallImpactLocation);
 										}
 									}
 								}
@@ -562,7 +566,7 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 					// 2. Apply static rotation offset from Projectile class
 					FQuat FinalQuat = BaseQuat * Projectile.RotationOffset.Quaternion();
 
-					// 3. Apply continuous Eigenrotation (RotationSpeed) over time, only if bRotateMesh is active
+					// 3. Apply continuous self-rotation (RotationSpeed) over time, only if bRotateMesh is active
 					if (Projectile.bRotateMesh)
 					{
 						// Calculate total rotation since start based on LifeTime to keep it smooth
@@ -609,26 +613,20 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 				}
 			}
 
-			// [TrailDiag] Gegenstueck zum Spawn-Log im ProjectileVisualManager: erster Flugtakt.
-			// Liegen die beiden Zeilen auseinander, entsteht der Trail woanders als er fliegt.
+			// [TrailDiag] counterpart to the spawn log in ProjectileVisualManager: first flight tick.
+			// If the two lines are apart, the trail is created somewhere else than it flies.
 			{
-				if (TrailDiagFlugCount < 8 && Projectile.LifeTime <= 0.12f)
+				if (TrailDiagFlightCount < 8 && Projectile.LifeTime <= 0.12f)
 				{
-					++TrailDiagFlugCount;
-					const FVector MeshWelt = (Visual.VisualRelativeTransform * Transform).GetLocation();
-					const FVector TrailWelt = (Visual.Niagara_A_RelativeTransform * Transform).GetLocation();
-					UE_LOG(LogTemp, Warning,
-						TEXT("[TrailDiag] FLUG t=%.3f Ursprung=%s Yaw=%.1f Skal=%s | Mesh=%s Trail=%s Abstand=%.1f"),
-						Projectile.LifeTime, *Transform.GetLocation().ToCompactString(),
-						Transform.GetRotation().Rotator().Yaw, *Transform.GetScale3D().ToCompactString(),
-						*MeshWelt.ToCompactString(), *TrailWelt.ToCompactString(),
-						FVector::Dist(MeshWelt, TrailWelt));
+					++TrailDiagFlightCount;
+					const FVector MeshWorld = (Visual.VisualRelativeTransform * Transform).GetLocation();
+					const FVector TrailWorld = (Visual.Niagara_A_RelativeTransform * Transform).GetLocation();
 				}
 			}
 
 			// Update Niagara
-			// Eigener Transform des Trails (siehe Kommentar im ProjectileVisualManager: der
-			// Mesh-Anker haette die Mesh-Skalierung mitgebracht und den Effekt vervielfacht).
+			// Own transform of the trail (see comment in ProjectileVisualManager: the
+			// mesh anchor would have brought the mesh scale along and multiplied the effect).
 			if (UNiagaraComponent* NC_A = Visual.Niagara_A.Get())
 			{
 				FTransform FinalNiagaraTransform = Visual.Niagara_A_RelativeTransform * Transform;
@@ -648,7 +646,7 @@ void UMassProjectileMovementProcessor::Execute(FMassEntityManager& EntityManager
 			{
 				if (bVisible)
 				{
-					// Auf dem Client stellen wir sicher, dass die Sichtbarkeit aktiv bleibt
+					// On the client we make sure visibility stays active
 					if (EntityManager.GetWorld() && EntityManager.GetWorld()->GetNetMode() == NM_Client)
 					{
 						if (!Visual.ISMComponent->IsVisible() || Visual.ISMComponent->bHiddenInGame)

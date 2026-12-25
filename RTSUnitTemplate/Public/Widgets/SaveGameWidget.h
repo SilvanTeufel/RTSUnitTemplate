@@ -28,19 +28,19 @@ protected:
     UPROPERTY(meta = (BindWidget))
     UTextBlock* DialogText;
 
-    // Eingabefeld für Slotnamen
+    // Input field for slot name
     UPROPERTY(meta = (BindWidget))
     UEditableTextBox* SlotNameTextBox;
 
-    // Liste aller vorhandenen Spielstände
+    // List of all existing save games
     UPROPERTY(meta = (BindWidget))
     UScrollBox* SavedSlotsList;
 
-    // Save (Ja)
+    // Save (Yes)
     UPROPERTY(meta = (BindWidget))
     UButton* YesButton;
 
-    // Cancel (Nein)
+    // Cancel (No)
     UPROPERTY(meta = (BindWidget))
     UButton* NoButton;
 
@@ -49,24 +49,24 @@ protected:
     UButton* LoadButton;
 
     /**
-     * "New Game" - legt einen leeren Spielstand an. Loescht NICHTS.
+     * "New Game" - creates an empty save game. Deletes NOTHING.
      *
-     * Getrennt vom Loeschknopf unten, und das ist der Punkt: ein neues Spiel zu beginnen ist
-     * etwas anderes, als die bisherigen wegzuwerfen. Wer beides auf denselben Knopf legt,
-     * verliert irgendwann Spielstaende, die er behalten wollte.
+     * Separate from the delete button below, and that is the point: starting a new game is
+     * something different from throwing the previous ones away. Whoever puts both on the same button
+     * eventually loses save games they wanted to keep.
      */
     UPROPERTY(meta = (BindWidgetOptional))
     UButton* NewGameButton;
 
-    // ---- Alle Spielstaende loeschen --------------------------------------------------
+    // ---- Delete all save games --------------------------------------------------
     //
-    // Alle fuenf sind BindWidgetOptional und nicht BindWidget: ein Widget-Blueprint, der
-    // diesen Teil nicht baut, soll weiter laufen. Mit BindWidget wuerde er beim Kompilieren
-    // scheitern, und das trifft auch fremde Projekte, die das Plugin benutzen.
+    // All five are BindWidgetOptional and not BindWidget: a widget Blueprint that does
+    // not build this part should keep working. With BindWidget it would fail to
+    // compile, and that also hits other projects using the plugin.
     UPROPERTY(meta = (BindWidgetOptional))
     UButton* ResetButton;
 
-    /** Das Bestaetigungsfeld. Wird beim Aufbau ausgeblendet und erst auf Knopfdruck gezeigt. */
+    /** The confirmation panel. Hidden on construction and only shown on button press. */
     UPROPERTY(meta = (BindWidgetOptional))
     UWidget* ResetConfirmPanel;
 
@@ -76,16 +76,16 @@ protected:
     UPROPERTY(meta = (BindWidgetOptional))
     UButton* ResetConfirmNoButton;
 
-    /** Text im Bestaetigungsfeld; nach dem Loeschen steht hier das Ergebnis. */
+    /** Text in the confirmation panel; after deleting, the result appears here. */
     UPROPERTY(meta = (BindWidgetOptional))
     UTextBlock* ResetConfirmText;
 
     /**
-     * Wie lange der Knopf ohne Bestaetigungsfeld scharf bleibt (Sekunden).
+     * How long the button stays armed without a confirmation panel (seconds).
      *
-     * Nur fuer den Notnagel unten: ist kein ResetConfirmPanel gebaut, braucht es trotzdem zwei
-     * Druecke. Ein Knopf, der beim ersten Klick alle Spielstaende loescht, darf nicht dadurch
-     * entstehen, dass jemand vergessen hat das Popup anzulegen.
+     * Only for the emergency fallback below: if no ResetConfirmPanel is built, two presses are
+     * still required. A button that deletes all save games on the first click must not arise
+     * because someone forgot to create the popup.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SaveGame|Reset")
     float ResetArmSeconds = 4.0f;
@@ -106,31 +106,31 @@ protected:
     UFUNCTION()
     void OnLoadClicked();
 
-    /** Legt sofort einen leeren Spielstand an. Ohne Rueckfrage - es geht nichts verloren. */
+    /** Immediately creates an empty save game. Without confirmation - nothing gets lost. */
     UFUNCTION()
     void OnNewGameClicked();
 
-    /** Fragt nach - loescht nie selbst. */
+    /** Asks - never deletes by itself. */
     UFUNCTION()
     void OnResetClicked();
 
-    /** Loescht wirklich. Nur von hier aus wird ResetAllProgress aufgerufen. */
+    /** Really deletes. ResetAllProgress is only called from here. */
     UFUNCTION()
     void OnResetConfirmYesClicked();
 
     UFUNCTION()
     void OnResetConfirmNoClicked();
 
-    /** Blendet das Bestaetigungsfeld ein oder aus und entschaerft dabei den Notnagel. */
+    /** Shows or hides the confirmation panel and disarms the emergency fallback while doing so. */
     void ShowResetConfirm(bool bShow);
 
     void PopulateSavesList();
 
-    /** Schliesst das Fenster - ueber den Aktor, falls es einen gibt, sonst selbst. */
+    /** Closes the window - via the actor if there is one, otherwise by itself. */
     void CloseSelf();
 
 public:
-    // Wird vom Listeneintrag-Widget aufgerufen
+    // Called by the list entry widget
     void HandleSlotItemClicked(const FString& InSlotName)
     {
         SlotName = InSlotName;
@@ -143,13 +143,13 @@ public:
 private:
     FString SlotName;
 
-    /** Zeitpunkt des ersten Druecks - nur fuer den Notnagel ohne Bestaetigungsfeld. */
+    /** Time of the first press - only for the fallback without a confirmation panel. */
     double ResetArmedAt = -1.0;
 
     UPROPERTY()
     ASaveGameActor* OwningActor;
 
-    // Hält die pro-Button-Handler am Leben
+    // Keeps the per-button handlers alive
     UPROPERTY()
     TArray<USaveSlotClickHandler*> SlotClickHandlers;
 };

@@ -58,37 +58,37 @@ protected:
 	UButton* ExitButton;
 
 	/**
-	 * Startet die aktuelle Karte neu. Optional gebunden, damit vorhandene Menue-Widgets
-	 * ohne diesen Knopf weiter kompilieren - wer ihn will, legt im Widget einen Button
-	 * namens "RestartButton" an, mehr ist nicht noetig.
-	 */
+	  * Restarts the current map. Optionally bound, so existing menu widgets
+	  * without this button still compile - whoever wants it adds a button
+	  * named "RestartButton" in the widget, nothing more is needed.
+	  */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UButton* RestartButton;
 
 	/**
-	 * Haelt das Spiel an und laesst es wieder laufen. Wie RestartButton optional gebunden,
-	 * damit Menue-Widgets ohne diesen Knopf weiter kompilieren.
-	 *
-	 * Das Widget selbst muss waehrend der Pause bedienbar bleiben - deshalb setzt der
-	 * Konstruktor bIsFocusable und der Pausezustand wird ueber SetGamePaused geschaltet,
-	 * das UMG nicht mit anhaelt.
-	 */
+	  * Pauses the game and lets it run again. Like RestartButton optionally bound,
+	  * so menu widgets without this button still compile.
+	  *
+	  * The widget itself must remain operable during the pause - that is why the
+	  * constructor sets bIsFocusable and the pause state is switched via SetGamePaused,
+	  * which does not stop UMG.
+	  */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UButton* PauseButton;
 
-	/** Beschriftung des Pauseknopfs, falls vorhanden - wechselt zwischen Pause und Weiter. */
+	/** Label of the pause button, if present - toggles between Pause and Resume. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UTextBlock* PauseLabel;
 
-	/** Aufgeben. Loest die Niederlage fuer das eigene Team aus. */
+	/** Give up. Triggers the defeat for the own team. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UButton* SurrenderButton;
 
 	/**
-	 * Wiederholung ansehen und Zuschauen. Beide sind gesperrt, solange man noch mitspielt -
-	 * sie ergeben erst Sinn, wenn man aufgegeben hat oder die Partie fuer einen vorbei ist.
-	 * Die Klickbehandlung liegt weiterhin im Widget-Blueprint; hier wird nur freigeschaltet.
-	 */
+	  * Watch replay and spectate. Both are locked as long as you are still playing -
+	  * they only make sense once you have given up or the match is over for you.
+	  * Click handling still lives in the widget blueprint; here it is only unlocked.
+	  */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UButton* ReplayButton;
 
@@ -218,13 +218,13 @@ protected:
 	UFUNCTION()
 	void OnSurrenderClicked();
 
-	/** Sperrt oder gibt Wiederholung und Zuschauen frei, je nachdem ob schon aufgegeben wurde. */
-	void AktualisiereNachAufgabe();
+	/** Locks or unlocks replay and spectate depending on whether already given up. */
+	void UpdateAfterTask();
 
-	bool bHatAufgegeben = false;
+	bool bHasGivenUp = false;
 
-	/** Schreibt die Beschriftung passend zum aktuellen Pausezustand. */
-	void AktualisierePauseBeschriftung();
+	/** Writes the label matching the current pause state. */
+	void UpdatePauseLabel();
 
 	bool bAlreadyClicked = false;
 

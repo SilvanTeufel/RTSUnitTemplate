@@ -52,15 +52,15 @@ public:
 	int64 GetAlliedTeamsMask(int32 TeamId) const;
 
 private:
-	// PlayerId -> TeamId (kann über Travel neu vergeben werden)
+	// PlayerId -> TeamId (may be reassigned across travel)
 	UPROPERTY()
 	TMap<int32, int32> PendingTeams;
 
-	// Spielername -> TeamId (robuster bei non-seamless Travel, sofern Namen stabil/unique sind)
+	// Player name -> TeamId (more robust with non-seamless travel, provided names are stable/unique)
 	UPROPERTY()
 	TMap<FString, int32> PendingTeamsByName;
 
-	// Netzwerkadresse (z.B. "IP:Port") -> TeamId als letzter Fallback
+	// Network address (e.g. "IP:Port") -> TeamId as last fallback
 	UPROPERTY()
 	TMap<FString, int32> PendingTeamsByNetworkAddress;
 

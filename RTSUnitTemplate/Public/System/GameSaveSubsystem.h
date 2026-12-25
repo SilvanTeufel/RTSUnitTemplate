@@ -12,7 +12,7 @@ class URTSSaveGame;
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnUnitSaveLoad, AUnitBase*, FUnitSaveData&);
 
 /**
- * Subsystem zum Speichern und Laden von Spielzuständen inkl. Map-Wechsel.
+ * Subsystem for saving and loading game states incl. map change.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UGameSaveSubsystem : public UGameInstanceSubsystem
@@ -24,72 +24,72 @@ public:
     virtual void Deinitialize() override;
 
     /**
-     * Holt NUR die Freischaltungen der MapSwitch-Ziele aus dem juengsten Spielstand.
+     * Gets ONLY the unlocks of the MapSwitch targets from the latest save game.
      *
-     * Wofuer: startet man das Spiel neu, steht man im Menue wieder vor verschlossenen Portalen,
-     * obwohl der Fortschritt laengst gespeichert ist. Der Zustand liegt im UMapSwitchSubsystem
-     * und wandert zwar in jeden Spielstand, aber bisher kam er nur ueber LoadGameFromSlot
-     * zurueck - und das REIST zur gespeicherten Karte. Wer im Menue bleiben will, kann ihn also
-     * gar nicht holen.
+     * What for: if you restart the game, you stand in front of locked portals in the menu again,
+     * although the progress has long been saved. The state lives in UMapSwitchSubsystem
+     * and does go into every save game, but so far it only came back via LoadGameFromSlot
+     * - and that TRAVELS to the saved map. Whoever wants to stay in the menu could
+     * not get it at all.
      *
-     * Deshalb dieser schmale Weg: er liest ausschliesslich MapEnabledSwitchTags und ruehrt
-     * Einheiten, Ressourcen und Karte nicht an. Das Menuelevel bleibt stehen.
+     * Hence this narrow path: it reads only MapEnabledSwitchTags and does not touch
+     * units, resources or the map. The menu level stays.
      *
-     * "Juengster" heisst hier woertlich der groesste SavedUnixTimeSeconds - NICHT der
-     * Spielstand mit dem weitesten Fortschritt. Wer zurueckspringt, soll auch zurueckspringen.
+     * "Latest" here literally means the largest SavedUnixTimeSeconds - NOT the
+     * save game with the furthest progress. Whoever jumps back should also jump back.
      *
-     * @return true, wenn ein Spielstand gefunden und uebernommen wurde.
+     * @return true if a save game was found and applied.
      */
     UFUNCTION(BlueprintCallable, Category="Save")
     bool RestoreUnlocksFromLatestSave();
 
     /**
-     * Die Gegenstelle zu RestoreUnlocksFromLatestSave: schreibt NUR die Freischaltungen zurueck.
+     * The counterpart to RestoreUnlocksFromLatestSave: writes back ONLY the unlocks.
      *
-     * Wofuer: UMapSwitchSubsystem::MarkSwitchEnabledForMap legt den Tag ausschliesslich im
-     * Speicher ab. Gesichert wurde er bisher erst beim naechsten vollen SaveCurrentGame - wer
-     * durch die Hoehle ging und danach das Spiel beendete, stand beim naechsten Start wieder
-     * vor dem verschlossenen Bossziel.
+     * What for: UMapSwitchSubsystem::MarkSwitchEnabledForMap stores the tag only in
+     * memory. It was only persisted on the next full SaveCurrentGame - whoever
+     * went through the cave and then quit the game stood in front of the locked
+     * boss target again on the next start.
      *
-     * Geschrieben wird in den JUENGSTEN vorhandenen Spielstand, also in denselben, aus dem die
-     * Leseseite holt. Alles andere darin bleibt unveraendert - Karte, Einheiten, Ressourcen
-     * werden weder gelesen noch ueberschrieben. Gibt es noch gar keinen Spielstand, entsteht
-     * einer, der nur Karte, Zeitstempel und die Freischaltungen traegt.
+     * It writes into the LATEST existing save game, i.e. the same one the
+     * read side takes from. Everything else in it stays unchanged - map, units, resources
+     * are neither read nor overwritten. If there is no save game at all yet, one
+     * is created that only carries map, timestamp and the unlocks.
      *
-     * Bewusst NICHT der Weg ueber SaveCurrentGame: der schriebe den Zustand der laufenden Karte
-     * mit hinein - beim Kartenwechsel also einen halb abgebauten Stand.
+     * Deliberately NOT via SaveCurrentGame: that would write the state of the running map
+     * into it - on map change thus a half torn-down state.
      *
-     * @return true, wenn geschrieben wurde.
+     * @return true if something was written.
      */
     UFUNCTION(BlueprintCallable, Category="Save")
     bool PersistUnlocksToLatestSave();
 
     /**
-     * Beginnt ein neues Spiel, OHNE etwas zu loeschen.
+     * Starts a new game WITHOUT deleting anything.
      *
-     * Legt einen frischen Spielstand ohne Fortschritt an. Weil er den juengsten Zeitstempel
-     * traegt, ist er der, den RestoreUnlocksFromLatestSave beim naechsten Start findet - die
-     * Portale stehen also wieder zu. Die bisherigen Spielstaende bleiben liegen und lassen sich
-     * jederzeit wieder laden.
+     * Creates a fresh save game without progress. Because it carries the latest timestamp,
+     * it is the one RestoreUnlocksFromLatestSave finds on the next start - the
+     * portals are thus closed again. The previous save games remain and can be
+     * loaded again at any time.
      *
-     * Bewusst NICHT ueber SaveCurrentGame: das schriebe den Zustand der gerade offenen Karte
-     * mit hinein - im Menue also dessen Aktoren. Ein neues Spiel soll leer sein, nicht ein
-     * Abbild des Menues.
+     * Deliberately NOT via SaveCurrentGame: that would write the state of the currently open map
+     * into it - in the menu thus its actors. A new game should be empty, not a
+     * copy of the menu.
      *
-     * @param SlotName Name des neuen Spielstands. Leer nimmt einen eindeutigen "NewGame"-Namen.
-     * @return Der tatsaechlich verwendete Name, oder leer bei Fehlschlag.
+     * @param SlotName Name of the new save game. Empty takes a unique "NewGame" name.
+     * @return The name actually used, or empty on failure.
      */
     UFUNCTION(BlueprintCallable, Category="Save")
     FString StartNewGame(const FString& SlotName);
 
     /**
-     * Loescht ALLE Spielstaende und setzt die Freischaltungen zurueck - neues Spiel.
+     * Deletes ALL save games and resets the unlocks - new game.
      *
-     * Entfernt die .sav-Dateien, die IstSpielstandDatei als Spielstand erkennt. Alles andere im
-     * Ordner (Faehigkeiten je Einheit, Replays, Indexdateien) bleibt unberuehrt; dort liegen
-     * gemessen ueber siebentausend Dateien, von denen die wenigsten Spielstaende sind.
+     * Removes the .sav files that IsSaveGameFile recognises as save games. Everything else in the
+     * folder (abilities per unit, replays, index files) stays untouched; measured, there are
+     * over seven thousand files there, very few of which are save games.
      *
-     * @return Anzahl der geloeschten Spielstaende.
+     * @return Number of deleted save games.
      */
     UFUNCTION(BlueprintCallable, Category="Save")
     int32 ResetAllProgress();
@@ -103,19 +103,19 @@ public:
     UFUNCTION(BlueprintCallable, Category="Save")
     void LoadGameFromSlot(const FString& SlotName);
 
-    // Liefert alle vorhandenen Slots (Dateinamen ohne .sav)
+    // Returns all existing slots (file names without .sav)
     UFUNCTION(BlueprintCallable, Category="Save")
     TArray<FString> GetAllSaveSlots() const;
 
-    // Liest Metadaten eines Slots (gibt true bei Erfolg)
+    // Reads metadata of a slot (returns true on success)
     UFUNCTION(BlueprintCallable, Category="Save")
     /**
-     * Sieht nur in den Kopf der Datei: sieht das nach einem Spielstand aus?
+     * Looks only at the file header: does this look like a save game?
      *
-     * Ohne diese Vorpruefung laedt LoadSaveSummary JEDE Datei im Speicherordner vollstaendig -
-     * auch Replays von ueber 30 MB. Genau daran hing die lange Wartezeit des SaveGame-Widgets.
+     * Without this pre-check LoadSaveSummary loads EVERY file in the save folder completely -
+     * including replays over 30 MB. That is exactly what caused the long wait of the SaveGame widget.
      */
-    bool IstSpielstandDatei(const FString& SlotName) const;
+    bool IsSaveGameFile(const FString& SlotName) const;
 
     bool LoadSaveSummary(const FString& SlotName, FString& OutMapAssetName, FString& OutLongPackageName, int64& OutUnixTime) const;
 
@@ -125,7 +125,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Save")
     FString GetUniqueSaveSlotName(const FString& BaseName) const;
 
-    // Fallback-Klasse zum Spawn fehlender Einheiten (im Editor/INI konfigurierbar)
+    // Fallback class for spawning missing units (configurable in editor/INI)
     UPROPERTY(EditDefaultsOnly, Category="Save")
     TSubclassOf<AUnitBase> DefaultUnitClass;
 
@@ -139,24 +139,24 @@ private:
 
     void ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* SaveData);
 
-    /** Einmal je Sitzung: die Freischaltungen sind schon geholt. */
+    /** Once per session: the unlocks have already been fetched. */
     bool bUnlocksRestored = false;
 
     /**
-     * Sucht den juengsten Spielstand - groesster SavedUnixTimeSeconds, nicht weitester Fortschritt.
+     * Finds the latest save game - largest SavedUnixTimeSeconds, not furthest progress.
      *
-     * Herausgezogen, damit Lese- und Schreibseite der Freischaltungen zwingend denselben
-     * Spielstand treffen. Zwei Kopien derselben Suche waeren genau die Art Abweichung, die
-     * erst auffaellt, wenn ein Fortschritt verschwindet.
+     * Extracted so that the read and write side of the unlocks necessarily hit the same
+     * save game. Two copies of the same search would be exactly the kind of divergence that
+     * only shows up when progress disappears.
      *
-     * Die Vorauswahl laeuft ueber das DATEIdatum und oeffnet hoechstens MaxKandidaten Dateien:
-     * im Speicherordner liegen nicht nur Spielstaende (gemessen 7860 Dateien, fast alle
-     * Faehigkeitsdateien je Einheit, dazu Replays). Entschieden wird danach ueber den im
-     * Spielstand gespeicherten Zeitstempel.
+     * The pre-selection goes by FILE date and opens at most MaxCandidates files:
+     * the save folder does not only contain save games (measured 7860 files, almost all
+     * ability files per unit, plus replays). The decision is then made by the
+     * timestamp stored in the save game.
      */
-    FString FindeJuengstenSpielstand(int64& OutZeitstempel, int32& OutGeprueft,
-                                     int32& OutKandidaten) const;
+    FString FindNewestSaveGame(int64& OutTimestamp, int32& OutChecked,
+                                     int32& OutCandidates) const;
 
-    // Callback wenn eine Map geladen wurde
+    // Callback when a map was loaded
     void OnPostLoadMapWithWorld(UWorld* LoadedWorld);
 };

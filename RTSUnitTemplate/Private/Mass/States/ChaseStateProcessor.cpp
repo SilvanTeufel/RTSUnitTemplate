@@ -1,9 +1,10 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/States/ChaseStateProcessor.h" // Passe Pfad an
+#include "Mass/States/ChaseStateProcessor.h" // Adjust path
+#include "Core/RTSLog.h"
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
 
-// Fragmente und Tags
+// Fragments and tags
 #include "MassActorSubsystem.h"
 #include "MassCommonFragments.h"
 #include "MassMovementFragments.h"
@@ -14,9 +15,10 @@
 #include "MassSignalSubsystem.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Core/RTSUnitUtils.h"
+#include "Mass/States/CombatPlaceholder.h"
 
 #include "Mass/UnitMassTag.h"
-#include "Mass/UnitNavigationFragments.h"  // FUnitNavigationPathFragment - nur fuer die Stall-Diagnose
+#include "Mass/UnitNavigationFragments.h"  // FUnitNavigationPathFragment - only for the stall diagnostics
 #include "NavigationSystem.h"
 #include "NavigationData.h"
 #include "Mass/Signals/MySignals.h"
@@ -41,19 +43,19 @@ UChaseStateProcessor::UChaseStateProcessor(): EntityQuery()
 void UChaseStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
     EntityQuery.Initialize(EntityManager);
-    EntityQuery.AddTagRequirement<FMassStateChaseTag>(EMassFragmentPresence::All); // Nur Chase-Entitäten
+    EntityQuery.AddTagRequirement<FMassStateChaseTag>(EMassFragmentPresence::All); // Only chase entities
 
-    EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Zustand ändern, Timer lesen
-    EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly); // Ziel lesen
-    EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly); // Eigene Position lesen
-    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Eigene Stats lesen
+    EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Change state, read timer
+    EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly); // Read target
+    EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly); // Read own position
+    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Read own stats
     EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
-    EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional); // Bewegungsziel setzen
-    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional); // Geschwindigkeit setzen (zum Stoppen)
+    EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional); // Set move target
+    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional); // Set speed (for stopping)
     EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassNetworkIDFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FMassClientPredictionFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
-    // Nur fuer die Stall-Diagnose: existiert ueberhaupt ein Navigationspfad?
+    // Only for the stall diagnostics: does a navigation path exist at all?
     EntityQuery.AddRequirement<FUnitNavigationPathFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 
     EntityQuery.AddTagRequirement<FMassStateGoToBuildTag>(EMassFragmentPresence::None);
@@ -69,7 +71,7 @@ void UChaseStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>
     EntityQuery.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassStateIdleTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
-    // Optional: FMassActorFragment für Rotation oder Fähigkeits-Checks?
+    // Optional: FMassActorFragment for rotation or ability checks?
 
     EntityQuery.AddTagRequirement<FMassRotateToMouseTag>(EMassFragmentPresence::None);
     
@@ -113,7 +115,7 @@ FVector CalculateChaseOffset(const FMassEntityHandle& Entity, float MinRadius = 
 void UChaseStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UChaseStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UChaseStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UChaseStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -235,16 +237,18 @@ void UChaseStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMas
                 const float EffectiveAttackRange = Stats.AttackRange + CombinedRadii;
                 const float AttackRangeSq = FMath::Square(EffectiveAttackRange + Tolerance);
 
-                // In 2D-Reichweite, aber Gelaende dazwischen (Ziel oben auf der Klippe): weiter verfolgen.
-                if (DistSq <= AttackRangeSq
+                // Within 2D range, but terrain in between (target up on the cliff): keep pursuing.
+                // Or the server already holds the unit in combat (Attack/Pause) - then the client stops chasing too.
+                if ((DistSq <= AttackRangeSq
                     && !URTSLineOfSightSubsystem::IsTargetHidden(World, Entity, CharFrag, Stats, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag))
+                    || RTSUnitUtils::ClientServerHoldsCombat(EntityManager, Entity, ActorList[i].GetMutable()))
                 {
                     if (!StateFrag.SwitchingStateClient)
                     {
                         StateFrag.SwitchingStateClient = true;
                         StateFrag.StateTimerClient = 0.f;
 
-                        // Tags lokal manipulieren, damit der PauseStateProcessor übernimmt
+                        // Manipulate tags locally so the PauseStateProcessor takes over
                         auto& Defer = ChunkContext.Defer();
                         Defer.RemoveTag<FMassStateChaseTag>(Entity);
                         Defer.AddTag<FMassStatePauseTag>(Entity);
@@ -307,7 +311,7 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
         auto MoveTargetList = ChunkContext.GetMutableFragmentView<FMassMoveTargetFragment>(); // Mutable for Update/Stop
         const bool bHasMoveTarget = MoveTargetList.Num() > 0;
         const auto CharList = ChunkContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
-        const auto NavPathList = ChunkContext.GetFragmentView<FUnitNavigationPathFragment>(); // nur Diagnose
+        const auto NavPathList = ChunkContext.GetFragmentView<FUnitNavigationPathFragment>(); // diagnostics only
         const bool bHasNavPathFrag = NavPathList.Num() > 0;
 
             
@@ -331,13 +335,13 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
                 }
             }
 
-            // Haengengebliebenes SwitchingState loesen - und zwar VOR jedem Ausstieg aus dieser
-            // Schleife. Der Aufruf stand frueher weiter unten, hinter dem "Ziel verloren"-Zweig,
-            // der das Flag selbst setzt und dann per continue aussteigt: eine Einheit, die ihr
-            // Ziel verlor, setzte das Flag, uebersprang den Watchdog, betrat im naechsten Tick
-            // denselben Zweig und blieb so fuer den Rest ihres Lebens bewegungslos in Chase
-            // stehen - gemessen 160 s ohne einen einzigen Positionswechsel. Der Watchdog konnte
-            // ausgerechnet die Einheiten nicht retten, fuer die er gebaut wurde.
+            // Release a stuck SwitchingState - BEFORE every exit from this
+            // loop. The call used to sit further down, behind the "target lost" branch,
+            // which sets the flag itself and then exits via continue: a unit that lost its
+            // target set the flag, skipped the watchdog, entered the same branch on the next
+            // tick and thus stood motionless in Chase for the rest of its life
+            // - measured 160 s without a single change of position. The watchdog could not
+            // save exactly the units it was built for.
             RTSUnitUtils::TickSwitchingStateWatchdog(StateFrag, ExecutionInterval);
 
             if (StateFrag.HoldPosition)
@@ -360,32 +364,32 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
             bool bIsTargetActive = RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.TargetEntity);
             const bool bIsFriendlyActive = RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.FriendlyTargetEntity);
 
-            // Fortschrittswaechter - dieselbe Luecke, die der RunStateProcessor hatte, nur eine
-            // Ebene weiter: Chase steigt aus, wenn das Ziel ein Verbuendeter (unten) oder tot bzw.
-            // ungueltig ist. Verfolgt eine Einheit aber ein LEBENDES, nur unerreichbares Ziel, ist
-            // bIsTargetActive wahr, kein Ausstieg greift, und sie laeuft endlos ohne anzukommen.
-            // Genau das passiert hier staendig: ein Nahkaempfer (Reichweite 200) jagt einen
-            // Fernkaempfer (Reichweite 900), der im Rueckzug feuert - das Ziel bleibt dauerhaft
-            // gueltig und wird nie erreicht. Deshalb VOR allen Ausstiegszweigen pruefen.
-            // Werte bewusst identisch zum RunStall-Waechter (6 s / 25 Einheiten).
+            // Progress watchdog - the same gap the RunStateProcessor had, just one
+            // level further: Chase exits when the target is an ally (below) or dead or
+            // invalid. But if a unit pursues a LIVING, merely unreachable target,
+            // bIsTargetActive is true, no exit applies, and it runs endlessly without arriving.
+            // Exactly this happens here constantly: a melee fighter (range 200) chases a
+            // ranged fighter (range 900) that fires while retreating - the target stays permanently
+            // valid and is never reached. Therefore check BEFORE all exit branches.
+            // Values deliberately identical to the RunStall watchdog (6 s / 25 units).
             {
-                // FORTSCHRITT HEISST NAEHER AM ZIEL, nicht "irgendwie bewegt".
-                // Die erste Fassung mass die rohe Verschiebung der Einheit gegen
-                // LastProgressLocation. Genau daran ist sie gescheitert: eine Einheit, die vor
-                // dem Gegner hin- und herzappelt, verschiebt sich jeden Takt um mehr als die
-                // Schwelle und setzt den Timer damit dauernd zurueck - der Waechter konnte nie
-                // ausloesen. Gemessen am 2026-08-14: Chase stellte den mit Abstand groessten
-                // Anteil der "laeuft auf der Stelle"-Meldungen, und dieselbe Einheit wurde an
-                // derselben Stelle immer wieder gemeldet.
+                // PROGRESS MEANS CLOSER TO THE TARGET, not "moved somehow".
+                // The first version measured the unit's raw displacement against
+                // LastProgressLocation. That is exactly what made it fail: a unit that wriggles back and forth
+                // in front of the enemy moves more than the threshold every tick
+                // and thus keeps resetting the timer - the watchdog could never
+                // trigger. Measured on 2026-08-14: Chase accounted for by far the largest
+                // share of "running on the spot" reports, and the same unit was reported
+                // again and again at the same spot.
                 const float ChaseStallTimeout = 6.f;
                 const float ChaseStallProgressDistance = 25.f;
                 const FVector ChaseNow = Transform.GetLocation();
                 const float DistToTarget = FVector::Dist2D(ChaseNow, TargetFrag.LastKnownLocation);
 
-                // Zielwechsel (anderer Gegner, oder das Ziel ist weit gesprungen)? Dann ist die
-                // alte Bestmarke bedeutungslos - neu ansetzen statt faelschlich Stillstand zu
-                // melden. Ein Gegner, der sich normal fortbewegt, bleibt innerhalb der Toleranz
-                // und wird weiterhin korrekt als "kein Fortschritt" gewertet.
+                // Target change (different enemy, or the target jumped far)? Then the
+                // old best mark is meaningless - start over instead of wrongly reporting a standstill.
+                // An enemy moving normally stays within the tolerance
+                // and is still correctly counted as "no progress".
                 if (FVector::Dist2D(StateFrag.BestTargetRefDestination, TargetFrag.LastKnownLocation) > 1000.f)
                 {
                     StateFrag.BestTargetRefDestination = TargetFrag.LastKnownLocation;
@@ -405,48 +409,43 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
                     StateFrag.NoProgressTimer += ExecutionInterval;
                     if (StateFrag.NoProgressTimer >= ChaseStallTimeout)
                     {
-                        // TRIAGE: die drei Verdaechtigen lassen sich hier in EINER Zeile trennen.
-                        //   DesiredSpeed == 0        -> der Bewegungsbefehl wurde gar nicht gesetzt
-                        //   DesiredSpeed > 0, v ~ 0  -> Befehl da, aber blockiert (Kollision/Separation/Nav)
-                        //   v > 0, kein Fortschritt  -> sie bewegt sich, laeuft aber im Kreis/hin und her
-                        // Ausserdem: Abstand Bewegungsziel <-> Gegner. Weichen die auseinander, zeigt der
-                        // Befehl gar nicht auf den Gegner.
+                        // TRIAGE: the three suspects can be separated here in ONE line.
+                        //   DesiredSpeed == 0        -> the move order was never set
+                        //   DesiredSpeed > 0, v ~ 0  -> order there, but blocked (collision/separation/nav)
+                        //   v > 0, no progress       -> it moves, but runs in circles/back and forth
+                        // Also: distance move target <-> enemy. If they diverge, the order
+                        // does not point at the enemy at all.
                         const float Tempo = FVector::Dist2D(ChaseNow, StateFrag.LastProgressLocation);
-                        const float SollTempo = bHasMoveTarget ? MoveTargetList[i].DesiredSpeed.Get() : -1.f;
-                        const float ZielAbw = bHasMoveTarget
+                        const float TargetSpeed = bHasMoveTarget ? MoveTargetList[i].DesiredSpeed.Get() : -1.f;
+                        const float TargetDev = bHasMoveTarget
                             ? FVector::Dist2D(MoveTargetList[i].Center, TargetFrag.LastKnownLocation) : -1.f;
 
-                        // Navigationslage: trennt "kein Pfad gefunden" von "Pfad da, Bewegung
-                        // wird nicht ausgefuehrt". -1 heisst: das Fragment fehlt der Entity ganz.
-                        int32 PfadPunkte = -1;
-                        int32 PfadIndex = -1;
-                        int32 SuchtGerade = -1;
-                        float NaechsterWP = -1.f;
+                        // Navigation situation: separates "no path found" from "path there, movement
+                        // is not executed". -1 means: the entity lacks the fragment altogether.
+                        int32 PathPoints = -1;
+                        int32 PathIndex = -1;
+                        int32 SearchesStraight = -1;
+                        float NextWP = -1.f;
                         if (bHasNavPathFrag)
                         {
                             const FUnitNavigationPathFragment& Nav = NavPathList[i];
-                            SuchtGerade = Nav.bIsPathfindingInProgress ? 1 : 0;
-                            PfadIndex = Nav.CurrentPathPointIndex;
+                            SearchesStraight = Nav.bIsPathfindingInProgress ? 1 : 0;
+                            PathIndex = Nav.CurrentPathPointIndex;
                             if (Nav.CurrentPath.IsValid())
                             {
-                                const TArray<FNavPathPoint>& Punkte = Nav.CurrentPath->GetPathPoints();
-                                PfadPunkte = Punkte.Num();
-                                if (Punkte.IsValidIndex(Nav.CurrentPathPointIndex))
+                                const TArray<FNavPathPoint>& PointList = Nav.CurrentPath->GetPathPoints();
+                                PathPoints = PointList.Num();
+                                if (PointList.IsValidIndex(Nav.CurrentPathPointIndex))
                                 {
-                                    NaechsterWP = FVector::Dist2D(ChaseNow, Punkte[Nav.CurrentPathPointIndex].Location);
+                                    NextWP = FVector::Dist2D(ChaseNow, PointList[Nav.CurrentPathPointIndex].Location);
                                 }
                             }
                             else
                             {
-                                PfadPunkte = 0;
+                                PathPoints = 0;
                             }
                         }
 
-                        UE_LOG(LogTemp, Warning,
-                            TEXT("[ChaseStall] bei (%.0f, %.0f) DistZiel=%.0f Reichweite=%.0f SollTempo=%.0f Versatz=%.0f ZielBefehlAbw=%.0f Pfadpunkte=%d Index=%d NaechsterWP=%.0f Sucht=%d"),
-                            ChaseNow.X, ChaseNow.Y, DistToTarget,
-                            Stats.AttackRange, SollTempo, Tempo, ZielAbw,
-                            PfadPunkte, PfadIndex, NaechsterWP, SuchtGerade);
 
                         StateFrag.NoProgressTimer = 0.f;
                         StateFrag.BestTargetDistance = TNumericLimits<float>::Max();
@@ -466,7 +465,7 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
                 }
             }
 
-            // Folgende Einheiten duerfen jagen, bis die Leine zum Anfuehrer reisst (FollowerMayEngage, mit Hysterese).
+            // Following units may hunt until the leash to the leader breaks (FollowerMayEngage, with hysteresis).
             if (bIsFriendlyActive && !RTSUnitUtils::FollowerMayEngage(EntityManager, TargetFrag, Transform.GetLocation()))
             {
                 StateFrag.StoredLocation = Transform.GetLocation();
@@ -506,7 +505,7 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
                 continue;
             }
 
-            // (Watchdog laeuft jetzt weiter oben, vor den Ausstiegszweigen.)
+            // (The watchdog now runs further up, before the exit branches.)
 
             // --- Distance Check ---
 
@@ -514,9 +513,9 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
             const FTransformFragment* TargetTransformFrag = RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.TargetEntity) ? EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetFrag.TargetEntity) : nullptr;
             const FTransform* TargetTransform = TargetTransformFrag ? &TargetTransformFrag->GetTransform() : nullptr;
 
-            // Lebendes Ziel = seine jetzige Position ist die letzte bekannte. Ohne das
-            // verfolgte die Einheit einen eingefrorenen Punkt, hielt sich dort fuer
-            // angekommen und blieb in Chase stehen; ausfuehrliche Begruendung in
+            // Living target = its current position is the last known one. Without this,
+            // the unit pursued a frozen point, considered itself arrived there
+            // and stayed in Chase; detailed reasoning in
             // UPauseStateProcessor::ServerExecute.
             if (TargetTransform)
             {
@@ -528,27 +527,27 @@ void UChaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMas
             const float CombinedRadii = RTSUnitUtils::GetCombinedRadii(CharFrag, Transform, TargetCharFrag, TargetTransform, TargetFrag.LastKnownLocation);
             const float EffectiveAttackRange = Stats.AttackRange + CombinedRadii;
 
-            // Chase haelt bewusst ETWAS INNERHALB der Reichweite an, nicht genau auf ihrer Kante.
+            // Chase deliberately stops SLIGHTLY INSIDE the range, not exactly on its edge.
             //
-            // Vorher war die Ankunftsschwelle hier exakt EffectiveAttackRange - und
-            // UPauseStateProcessor schickt die Einheit wieder los, sobald Dist > EffectiveAttackRange.
-            // Das sind komplementaere Schwellen OHNE Totband: eine Einheit, die genau auf der Kante
-            // zum Stehen kommt, kippt bei jedem Ruckeln der Distanz zwischen Chase und Pause hin und
-            // her. Weil sich beide Gegner bewegen, schwankt Dist staendig um diesen Punkt - genau das
-            // sichtbare "Zittern", wenn zwei Einheiten sich begegnen.
+            // Previously the arrival threshold here was exactly EffectiveAttackRange - and
+            // UPauseStateProcessor sends the unit off again as soon as Dist > EffectiveAttackRange.
+            // These are complementary thresholds WITHOUT a dead band: a unit coming to rest exactly on the edge
+            // flips between Chase and Pause on every jitter of the distance.
+            // Since both opponents move, Dist constantly fluctuates around this point - exactly the
+            // visible "trembling" when two units meet.
             //
-            // Die Loesung gehoert auf DIESE Seite: die Pause-Schwelle darf nicht aufgeweicht werden
-            // (mit BreakOffRange dort entstand frueher der umgekehrte Fehler - Einheiten parkten
-            // dauerhaft auf Abstand, siehe Kommentar in PauseStateProcessor). Wer naeher herangeht
-            // als noetig, erzeugt dagegen ein sauberes Totband: Chase stoppt bei 0.9 * Reichweite,
-            // Pause greift erst ab 1.0 * Reichweite - dazwischen passiert nichts.
+            // The solution belongs on THIS side: the pause threshold must not be softened
+            // (with BreakOffRange there the opposite bug arose earlier - units parked
+            // permanently at a distance, see the comment in PauseStateProcessor). Whoever approaches closer
+            // than necessary, on the other hand, creates a clean dead band: Chase stops at 0.9 * range,
+            // Pause only takes hold from 1.0 * range - nothing happens in between.
             const float ArrivalRange = EffectiveAttackRange * FMath::Clamp(ChaseArrivalRangeFactor, 0.1f, 1.f);
             const float AttackRangeSq = FMath::Square(ArrivalRange);
 
             // --- In Attack Range ---
-            // In 2D-Reichweite, aber Gelaende dazwischen (Ziel oben auf der Klippe): weiter verfolgen, der Pfad fuehrt
-            // ueber den Hang hinauf - siehe RTSUnitUtils::IsTargetBehindTerrain. Direkt schiessende Fernkaempfer brauchen
-            // zusaetzlich freie Sicht (Landschaft, Gebaeude) - URTSLineOfSightSubsystem.
+            // Within 2D range, but terrain in between (target up on the cliff): keep pursuing, the path leads
+            // up the slope - see RTSUnitUtils::IsTargetBehindTerrain. Direct-fire ranged units also need
+            // line of sight (landscape, buildings) - URTSLineOfSightSubsystem.
             if (DistSq <= AttackRangeSq && !StateFrag.SwitchingState
                 && !URTSLineOfSightSubsystem::IsTargetHidden(World, Entity, CharFrag, Stats, Transform.GetLocation(), TargetFrag.LastKnownLocation, TargetCharFrag))
             {
@@ -651,14 +650,14 @@ void UChaseStateProcessor::SwitchToPlaceholderState(FMassEntityManager& EntityMa
 
         StateFrag.SwitchingStateClient = true;
         
-        // --- PRÄZISES TAG-MANAGEMENT ---
-        // Entferne nur die Tags, die definitiv NICHT dem Ziel-Zustand entsprechen
+        // --- PRECISE TAG MANAGEMENT ---
+        // Only remove tags that definitely do NOT match the target state
         if (StateFrag.PlaceholderSignal != UnitSignals::Run) Defer.RemoveTag<FMassStateRunTag>(Entity);
         if (StateFrag.PlaceholderSignal != UnitSignals::PatrolRandom) Defer.RemoveTag<FMassStatePatrolRandomTag>(Entity);
         if (StateFrag.PlaceholderSignal != UnitSignals::PatrolIdle) Defer.RemoveTag<FMassStatePatrolIdleTag>(Entity);
         if (StateFrag.PlaceholderSignal != UnitSignals::Idle) Defer.RemoveTag<FMassStateIdleTag>(Entity);
 
-        // Diese Tags können immer entfernt werden, da sie nicht als Placeholder dienen
+        // These tags can always be removed, since they do not serve as placeholders
         Defer.RemoveTag<FMassStateChaseTag>(Entity);
         Defer.RemoveTag<FMassStateAttackTag>(Entity);
         Defer.RemoveTag<FMassStatePauseTag>(Entity);
@@ -670,7 +669,7 @@ void UChaseStateProcessor::SwitchToPlaceholderState(FMassEntityManager& EntityMa
         Defer.RemoveTag<FMassStateGoToResourceExtractionTag>(Entity);
         Defer.RemoveTag<FMassStateResourceExtractionTag>(Entity);
 
-        // Prediction: Setzen des korrekten Placeholder-Tags basierend auf dem Signal
+        // Prediction: set the correct placeholder tag based on the signal
         if (StateFrag.PlaceholderSignal == UnitSignals::PatrolRandom)
         {
             Defer.AddTag<FMassStatePatrolRandomTag>(Entity);
@@ -688,7 +687,7 @@ void UChaseStateProcessor::SwitchToPlaceholderState(FMassEntityManager& EntityMa
             Defer.AddTag<FMassStateIdleTag>(Entity);
         }
         
-        // Lokale Actor-Synchronisation (UnitStatePlaceholder)
+        // Local actor synchronisation (UnitStatePlaceholder)
         if (AUnitBase* UnitBase = Cast<AUnitBase>(UnitActor))
         {
             if (StateFrag.PlaceholderSignal == UnitSignals::PatrolRandom) UnitBase->UnitStatePlaceholder = UnitData::Patrol;

@@ -1,11 +1,12 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/States/MainStateProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassExecutionContext.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/UnitMassTag.h"
-#include "Mass/UnitNavigationFragments.h"  // nur fuer die Stall-Diagnose
-#include "NavigationSystem.h"  // nur fuer die Stall-Diagnose: liegt die Einheit auf dem Navmesh?
+#include "Mass/UnitNavigationFragments.h"  // only for the stall diagnostic
+#include "NavigationSystem.h"  // only for the stall diagnostic: is the unit on the navmesh?
 #include "Mass/Signals/MySignals.h"
 #include "Async/Async.h"
 #include "Characters/Unit/UnitBase.h"
@@ -25,13 +26,13 @@ void UMainStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>&
 {
     EntityQuery.Initialize(EntityManager);
 
-    EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Zustand ändern, Timer lesen
-    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadWrite); // Eigene Stats lesen/schreiben
+    EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Change state, read timer
+    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadWrite); // Read/write own stats
     EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FEffectAreaImpactFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
-    // Nur fuer die [Stall]-Diagnose: Soll-Tempo, Restweg und Pfadzustand. Optional, damit die
-    // Abfrage dieselben Entitaeten trifft wie bisher - eine Pflichtangabe wuerde den Prozessor
-    // stillschweigend auf einen Teil der Einheiten einschraenken.
+    // Only for the [Stall] diagnostic: target speed, remaining distance and path state. Optional, so the
+    // query hits the same entities as before - a required entry would silently
+    // restrict the processor to a subset of the units.
     EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     EntityQuery.AddRequirement<FUnitNavigationPathFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     EntityQuery.AddTagRequirement<FMassStateFrozenTag>(EMassFragmentPresence::None);
@@ -51,7 +52,7 @@ void UMainStateProcessor::InitializeInternal(UObject& Owner, const TSharedRef<FM
 void UMainStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMainStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMainStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMainStateProcessor);
 
     // --- Throttling Check ---
@@ -94,9 +95,9 @@ void UMainStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
         const auto MoveList = ChunkContext.GetFragmentView<FMassMoveTargetFragment>();
         const auto NavList  = ChunkContext.GetFragmentView<FUnitNavigationPathFragment>();
 
-        // DIAGNOSE "laeuft auf der Stelle": der Zustand steckt in Tags, und alle Einheiten eines
-        // Chunks teilen sich den Archetyp - also einmal pro Chunk bestimmen, nicht pro Einheit.
-        // Nur Bewegungszustaende sind interessant; wer idlet oder angreift, SOLL stehen.
+        // DIAGNOSTIC "runs on the spot": the state is in tags, and all units of a
+        // chunk share the archetype - so determine once per chunk, not per unit.
+        // Only movement states are of interest; whoever idles or attacks SHOULD stand.
         const TCHAR* StallStateName = nullptr;
         if      (ChunkContext.DoesArchetypeHaveTag<FMassStateChaseTag>())        StallStateName = TEXT("Chase");
         else if (ChunkContext.DoesArchetypeHaveTag<FMassStateRunTag>())          StallStateName = TEXT("Run");
@@ -115,13 +116,13 @@ void UMainStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
 
             HandleLoseSightExtension(StateFrag, StatsFrag);
 
-            // DIAGNOSE "laeuft auf der Stelle" - nur protokollieren, kein Eingriff.
+            // DIAGNOSTIC "runs on the spot" - only log, no intervention.
             if (StallStateName)
             {
-                const FVector Jetzt = TransformList[i].GetTransform().GetLocation();
-                if (FVector::Dist2D(Jetzt, StateFrag.StallDiagLocation) > 40.f)
+                const FVector NowSeconds = TransformList[i].GetTransform().GetLocation();
+                if (FVector::Dist2D(NowSeconds, StateFrag.StallDiagLocation) > 40.f)
                 {
-                    StateFrag.StallDiagLocation = Jetzt;
+                    StateFrag.StallDiagLocation = NowSeconds;
                     StateFrag.StallDiagTimer = 0.f;
                     StateFrag.bStallDiagReported = false;
                 }
@@ -131,54 +132,54 @@ void UMainStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
                     if (StateFrag.StallDiagTimer >= 8.f && !StateFrag.bStallDiagReported)
                     {
                         StateFrag.bStallDiagReported = true;
-                            // Scheitert die Projektion der EIGENEN Position, ist die Einheit neben dem
-                            // Navigationsnetz gelandet - dann setzt UnitMovementProcessor Tempo 0 und
-                            // verwirft den Pfad, und im naechsten Takt genau dasselbe. Sie muesste sich
-                            // bewegen, um zurueckzukommen, bewegt sich aber ohne Pfad nicht. Diese Zahl
-                            // trennt "steht selbst falsch" von "Ziel nicht erreichbar".
-                            // Zwei Projektionen: die eigene Position UND das Ziel. Die erste hat sich
-                            // erledigt (2 von 116 lagen daneben) - die Einheit steht richtig, die
-                            // Startprojektion gelingt, die Pfadanfrage geht raus und scheitert. Bleibt
-                            // die Frage, ob das ZIEL ueberhaupt auf dem Netz liegt; dann waere die
-                            // Baustelle an einer unerreichbaren Stelle gesetzt worden.
-                            int32 AufNetz = -1, ZielAufNetz = -1;
+                            // If the projection of the OWN position fails, the unit has landed next to the
+                            // navigation mesh - then UnitMovementProcessor sets speed 0 and
+                            // discards the path, and exactly the same in the next tick. It would have to
+                            // move to get back, but does not move without a path. This number
+                            // separates "stands wrongly itself" from "target unreachable".
+                            // Two projections: the own position AND the target. The first is settled
+                            // (2 of 116 were off) - the unit stands correctly, the
+                            // start projection succeeds, the path request goes out and fails. That leaves
+                            // the question whether the TARGET is on the mesh at all; then the
+                            // construction site would have been placed at an unreachable spot.
+                            int32 OnNavMesh = -1, TargetOnNavMesh = -1;
                             if (UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(World))
                             {
-                                FNavLocation Projiziert;
-                                AufNetz = NavSys->ProjectPointToNavigation(
-                                    Jetzt, Projiziert, FVector(500.f, 500.f, 500.f)) ? 1 : 0;
+                                FNavLocation ProjectedPoint;
+                                OnNavMesh = NavSys->ProjectPointToNavigation(
+                                    NowSeconds, ProjectedPoint, FVector(500.f, 500.f, 500.f)) ? 1 : 0;
                                 if (MoveList.Num() > 0)
                                 {
-                                    FNavLocation ZielProjiziert;
-                                    ZielAufNetz = NavSys->ProjectPointToNavigation(
-                                        MoveList[i].Center, ZielProjiziert, FVector(500.f, 500.f, 500.f)) ? 1 : 0;
+                                    FNavLocation TargetProjected;
+                                    TargetOnNavMesh = NavSys->ProjectPointToNavigation(
+                                        MoveList[i].Center, TargetProjected, FVector(500.f, 500.f, 500.f)) ? 1 : 0;
                                 }
                             }
-                            float SollTempo = -1.f, RestWeg = -1.f;
-                            int32 PfadPunkte = -1, PfadIndex = -1, Sucht = -1;
+                            float TargetSpeed = -1.f, RemainingPath = -1.f;
+                            int32 PathPoints = -1, PathIndex = -1, Searches = -1;
                             if (MoveList.Num() > 0)
                             {
-                                SollTempo = MoveList[i].DesiredSpeed.Get();
-                                RestWeg = MoveList[i].DistanceToGoal;
+                                TargetSpeed = MoveList[i].DesiredSpeed.Get();
+                                RemainingPath = MoveList[i].DistanceToGoal;
                             }
                             if (NavList.Num() > 0)
                             {
                                 const FUnitNavigationPathFragment& Nav = NavList[i];
-                                Sucht = Nav.bIsPathfindingInProgress ? 1 : 0;
-                                PfadIndex = Nav.CurrentPathPointIndex;
-                                PfadPunkte = Nav.CurrentPath.IsValid() ? Nav.CurrentPath->GetPathPoints().Num() : 0;
+                                Searches = Nav.bIsPathfindingInProgress ? 1 : 0;
+                                PathIndex = Nav.CurrentPathPointIndex;
+                                PathPoints = Nav.CurrentPath.IsValid() ? Nav.CurrentPath->GetPathPoints().Num() : 0;
                             }
-                        // SwitchingState mitloggen: GoToBuildStateProcessor haengt BEIDE Ausgaenge (Abbruch und
-                            // Ankunft) an !SwitchingState, und der Wachhund
-                            // RTSUnitUtils::TickSwitchingStateWatchdog laeuft nur in Attack/Chase/Pause.
-                            // Steht das Flag, ist der Arbeiter dauerhaft eingefroren. Ohne diese Angabe
-                            // laesst sich die Vermutung nicht von "steht nur im Weg" unterscheiden.
-                            UE_LOG(LogTemp, Warning,
+                        // Log SwitchingState too: GoToBuildStateProcessor hangs BOTH exits (abort and
+                            // arrival) on !SwitchingState, and the watchdog
+                            // RTSUnitUtils::TickSwitchingStateWatchdog only runs in Attack/Chase/Pause.
+                            // If the flag is set, the worker is permanently frozen. Without this information
+                            // the suspicion cannot be told apart from "is just standing in the way".
+                            UE_LOG(LogRTSMass, Warning,
                             TEXT("[Stall] Team=%d Einheit steht seit %.0fs im Zustand %s bei (%.0f, %.0f) Wechselt=%d "
                                  "SollTempo=%.0f RestWeg=%.0f Pfadpunkte=%d Index=%d Sucht=%d AufNetz=%d ZielAufNetz=%d"),
-                            StatsFrag.TeamId, StateFrag.StallDiagTimer, StallStateName, Jetzt.X, Jetzt.Y,
+                            StatsFrag.TeamId, StateFrag.StallDiagTimer, StallStateName, NowSeconds.X, NowSeconds.Y,
                             StateFrag.SwitchingState ? 1 : 0,
-                            SollTempo, RestWeg, PfadPunkte, PfadIndex, Sucht, AufNetz, ZielAufNetz);
+                            TargetSpeed, RemainingPath, PathPoints, PathIndex, Searches, OnNavMesh, TargetOnNavMesh);
                     }
                 }
             }
@@ -219,12 +220,12 @@ void UMainStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
             bool bShouldDie = false;
             if (StatsFrag.MaxHealth > 0.f)
             {
-                // Normale Einheiten sterben bei Health <= 0
+                // Normal units die at Health <= 0
                 bShouldDie = (StatsFrag.Health <= 0.f);
             }
             else if (ImpactFragPtr)
             {
-                // EffectAreas mit MaxHealth 0 sterben nur bei expliziter Zerstörungsanforderung
+                // EffectAreas with MaxHealth 0 die only on an explicit destruction request
                 bShouldDie = ImpactFragPtr->bPendingDestruction;
             }
 
@@ -335,7 +336,7 @@ void UMainStateProcessor::HandleLoseSightExtension(FMassAIStateFragment& StateFr
         if (StateFrag.ExtendedLoseSightTimer <= 0.f)
         {
             // Clear the additive detection bonus (see ApplyAttackedDetectionBonus in UnitMassTag.h).
-            // This used to divide StatsFrag.LoseSightRadius by LoseSightRadiusFaktor instead. That was
+            // This used to divide StatsFrag.LoseSightRadius by LoseSightRadiusFactor instead. That was
             // broken: UUnitActorToFragmentSyncProcessor::SyncCombatStats rewrites LoseSightRadius from
             // the actor every PrePhysics tick, so the *= boost was gone after one tick and this /= then
             // HALVED the configured radius for a tick - the opposite of the intended effect.

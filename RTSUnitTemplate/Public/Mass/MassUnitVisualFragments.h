@@ -285,6 +285,18 @@ struct RTSUNITTEMPLATE_API FMassVisualEffectFragment : public FMassFragment
     FVector VertexTurret3DPivot[MaxVertexTurrets3D] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
     uint8 VertexTurret3DFilter[MaxVertexTurrets3D] = { 0, 0, 0, 0 }; // EMassTurretTargetFilter
     FVector2f VertexTurret3DPitchLimits[MaxVertexTurrets3D] = { FVector2f(-89.f, 89.f), FVector2f(-89.f, 89.f), FVector2f(-89.f, 89.f), FVector2f(-89.f, 89.f) };
+    // FMassVertexTurret3D::bPitchBySpeed: X = pitch hovering on the spot, Y = speed for level, Z = turn duration (X = 0 and Y = 0: off).
+    FVector3f VertexTurret3DSpeedPitch[MaxVertexTurrets3D] = { FVector3f::ZeroVector, FVector3f::ZeroVector, FVector3f::ZeroVector, FVector3f::ZeroVector };
+    bool bVertexTurret3DSpeedPitch[MaxVertexTurrets3D] = { false, false, false, false };
+    // FMassVertexTurret3D::AttachedComponents with their Blueprint relative location / rotation (turned around the
+    // pivot). Fixed arrays - Mass fragments must stay trivially copyable.
+    static constexpr int32 MaxTurret3DComps = 4;
+    TWeakObjectPtr<class USceneComponent> VertexTurret3DComps[MaxVertexTurrets3D][MaxTurret3DComps];
+    FVector VertexTurret3DCompStartLoc[MaxVertexTurrets3D][MaxTurret3DComps];
+    FRotator VertexTurret3DCompStartRot[MaxVertexTurrets3D][MaxTurret3DComps];
+    int32 NumVertexTurret3DComps[MaxVertexTurrets3D] = { 0, 0, 0, 0 };
+    float VertexTurrets3DSpeed = 0.f;
+    FVector VertexTurrets3DLastLocation = FVector::ZeroVector;
     // Current yaw / pitch (degrees, relative to the hull) and what was last written to custom data.
     FVector2f VertexTurret3DAngles[MaxVertexTurrets3D] = { FVector2f::ZeroVector, FVector2f::ZeroVector, FVector2f::ZeroVector, FVector2f::ZeroVector };
     FVector2f VertexTurret3DWritten[MaxVertexTurrets3D] = { FVector2f(-1000.f), FVector2f(-1000.f), FVector2f(-1000.f), FVector2f(-1000.f) };
@@ -334,6 +346,18 @@ struct RTSUNITTEMPLATE_API FMassVisualEffectFragment : public FMassFragment
 
     UPROPERTY()
     FVector DriveLastLocation = FVector::ZeroVector;
+
+    // UMassActorBindingComponent::ThrusterEffects: components shown only above IgniteSpeed.
+    bool bThrusterEnabled = false;
+    bool bThrusterOn = false;
+    bool bThrusterApplied = false;
+    float ThrusterIgniteSpeed = 250.f;
+    float ThrusterExtinguishSpeed = 150.f;
+    float ThrusterSpeed = 0.f;
+    FVector ThrusterLastLocation = FVector::ZeroVector;
+    static constexpr int32 MaxThrusterComps = 4;
+    TWeakObjectPtr<class USceneComponent> ThrusterComponents[MaxThrusterComps];
+    int32 NumThrusterComponents = 0;
 
     // Hideable part (AMassUnitBase::bVertexPartVisible, e.g. a shield baked into the VAT), instance custom data 27.
     // The last written value and the instance it went to: a pool reassign resets 27, so a new instance gets it again.

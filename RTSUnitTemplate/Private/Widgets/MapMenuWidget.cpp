@@ -99,7 +99,7 @@ void UMapMenuWidget::SetVisibility(ESlateVisibility InVisibility)
 			UGameplayStatics::SetGamePaused(World, false);
 		}
 	}
-	AktualisierePauseBeschriftung();
+	UpdatePauseLabel();
 }
 
 void URTSLanguageChoice::HandleClicked()
@@ -114,7 +114,7 @@ void UMapMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
-	// Vor dem Slate-Aufbau einfuegen, damit die Reihenfolge in der Liste stimmt.
+	// Insert before the Slate build so the order in the list is right.
 	UButton* KeyLayoutButton = Cast<UButton>(GetWidgetFromName(KeyLayoutButtonName));
 	if (!KeyLayoutButton && WidgetTree)
 	{
@@ -131,8 +131,8 @@ void UMapMenuWidget::NativeOnInitialized()
 			KeyLayoutButton->SetColorAndOpacity(Template->GetColorAndOpacity());
 			KeyLayoutButton->SetBackgroundColor(Template->GetBackgroundColor());
 
-			// Die Beschriftung als Kopie der Vorlage: Schrift, Farbe, Ausrichtung und vor allem die
-			// Mindestbreite - ueber sie sind alle Knoepfe im Menue gleich breit.
+			// The caption as a copy of the template: font, colour, alignment and above all the
+			// minimum width - it makes all buttons in the menu equally wide.
 			UTextBlock* TemplateLabel = Template->GetChildrenCount() > 0 ? Cast<UTextBlock>(Template->GetChildAt(0)) : nullptr;
 			UTextBlock* Label = TemplateLabel ? DuplicateObject<UTextBlock>(TemplateLabel, WidgetTree) : WidgetTree->ConstructWidget<UTextBlock>();
 			Label->Slot = nullptr;
@@ -203,6 +203,14 @@ void UMapMenuWidget::NativeOnInitialized()
 				NSLOCTEXT("MapMenu", "Language", "Language"));
 		}
 		if (LanguageButton) LanguageButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnLanguageClicked);
+		// "Resume" (user 21.12.2026): closes the menu and lifts the pause - in single player the menu pauses by itself,
+		// in multiplayer it ends a pause set with the Pause button. Same text key as the Pause button's Resume label.
+		if (!ResumeButton)
+		{
+			ResumeButton = RTSMenuButtonLayout::CloneButton(WidgetTree, Template, TEXT("ResumeButton"),
+				NSLOCTEXT("RTSUnitTemplate", "MenueWeiter", "Resume"));
+		}
+		if (ResumeButton) ResumeButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnResumeClicked);
 		if (SolarSystem)
 		{
 			SolarSystem->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnSolarSystemClicked);
@@ -216,7 +224,7 @@ void UMapMenuWidget::NativeOnInitialized()
 		RTSMenuButtonLayout::SetLabel(SurrenderButton, NSLOCTEXT("MapMenu", "Surrender", "Surrender"));
 		RTSMenuButtonLayout::SetLabel(ExitButton, NSLOCTEXT("MapMenu", "ExitDesktop", "Exit to Desktop"));
 
-		const TArray<UButton*> Order = { Wishlist, SolarSystem, SurrenderButton, PauseButton,
+		const TArray<UButton*> Order = { ResumeButton, Wishlist, SolarSystem, SurrenderButton, PauseButton,
 			Cast<UButton>(GetWidgetFromName(TEXT("GraphicsButton"))), KeyLayoutButton, LanguageButton.Get(), ExitToMenu, ExitButton };
 
 		// The buttons get their own framed box, centred: as wide as the widest label (the title above made the whole
@@ -352,7 +360,7 @@ void UMapMenuWidget::ChooseLanguage(const FString& Culture)
 	}
 	ShowLanguagePage(false);
 	RefreshLanguageLabels();
-	AktualisierePauseBeschriftung();
+	UpdatePauseLabel();
 }
 
 void UMapMenuWidget::RefreshLanguageLabels()
@@ -469,7 +477,7 @@ void UMapMenuWidget::NativeConstruct()
 	if (PauseButton)
 	{
 		PauseButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnPauseClicked);
-		AktualisierePauseBeschriftung();
+		UpdatePauseLabel();
 	}
 	UpdatePauseButtonVisibility();
 
@@ -483,7 +491,7 @@ void UMapMenuWidget::NativeConstruct()
 		ResumeButton->OnClicked.AddUniqueDynamic(this, &UMapMenuWidget::OnResumeClicked);
 	}
 
-	AktualisiereNachAufgabe();
+	UpdateAfterTask();
 }
 
 bool UMapMenuWidget::CloseSubPage()
@@ -508,31 +516,31 @@ bool UMapMenuWidget::CloseSubPage()
 	return bWasOpen;
 }
 
-void UMapMenuWidget::AktualisiereNachAufgabe()
+void UMapMenuWidget::UpdateAfterTask()
 {
-	// Wiederholung und Zuschauen sind erst sinnvoll, wenn man nicht mehr mitspielt.
-	if (ReplayButton)    ReplayButton->SetIsEnabled(bHatAufgegeben);
-	if (SpectatorButton) SpectatorButton->SetIsEnabled(bHatAufgegeben);
-	if (SurrenderButton) SurrenderButton->SetIsEnabled(!bHatAufgegeben);
+	// Replay and spectating only make sense once you are no longer playing.
+	if (ReplayButton)    ReplayButton->SetIsEnabled(bHasGivenUp);
+	if (SpectatorButton) SpectatorButton->SetIsEnabled(bHasGivenUp);
+	if (SurrenderButton) SurrenderButton->SetIsEnabled(!bHasGivenUp);
 }
 
 void UMapMenuWidget::OnSurrenderClicked()
 {
-	if (bHatAufgegeben) return;
+	if (bHasGivenUp) return;
 
 	if (ACameraControllerBase* PC = Cast<ACameraControllerBase>(GetOwningPlayer()))
 	{
 		PC->Server_Surrender();
-		bHatAufgegeben = true;
-		AktualisiereNachAufgabe();
+		bHasGivenUp = true;
+		UpdateAfterTask();
 
-		// Das Menue vollstaendig schliessen. Nur die Sichtbarkeit zu setzen reichte NICHT:
-		// der Blur blieb stehen und BlockControls blieb true, der Spieler sah also ein
-		// verschwommenes Bild und kam nicht ans Spiel. CloseMapMenu macht alle drei Schritte,
-		// genau wie der Esc-Weg.
-		if (AExtendedCameraBase* Kamera = Cast<AExtendedCameraBase>(GetOwningPlayerPawn()))
+		// Close the menu completely. Only setting visibility was NOT enough:
+		// the blur remained and BlockControls stayed true, so the player saw a
+		// blurry picture and could not get back to the game. CloseMapMenu does all three steps,
+		// just like the Esc path.
+		if (AExtendedCameraBase* CameraPawn = Cast<AExtendedCameraBase>(GetOwningPlayerPawn()))
 		{
-			Kamera->CloseMapMenu();
+			CameraPawn->CloseMapMenu();
 		}
 		else
 		{
@@ -543,20 +551,20 @@ void UMapMenuWidget::OnSurrenderClicked()
 
 void UMapMenuWidget::OnResumeClicked()
 {
-	// Zurueck ins Spiel heisst auch: eine Pause aus dem Menue endet hier.
+	// Back to the game also means: a pause from the menu ends here.
 	if (UWorld* World = GetWorld())
 	{
 		if (UGameplayStatics::IsGamePaused(World))
 		{
 			UGameplayStatics::SetGamePaused(World, false);
-			AktualisierePauseBeschriftung();
+			UpdatePauseLabel();
 		}
 	}
 
-	// Derselbe Weg wie Esc: Sichtbarkeit, BlockControls und Blur - siehe OnSurrenderClicked.
-	if (AExtendedCameraBase* Kamera = Cast<AExtendedCameraBase>(GetOwningPlayerPawn()))
+	// Same path as Esc: visibility, BlockControls and blur - see OnSurrenderClicked.
+	if (AExtendedCameraBase* CameraPawn = Cast<AExtendedCameraBase>(GetOwningPlayerPawn()))
 	{
-		Kamera->CloseMapMenu();
+		CameraPawn->CloseMapMenu();
 	}
 	else
 	{
@@ -564,27 +572,27 @@ void UMapMenuWidget::OnResumeClicked()
 	}
 }
 
-void UMapMenuWidget::AktualisierePauseBeschriftung()
+void UMapMenuWidget::UpdatePauseLabel()
 {
 	if (!PauseLabel) return;
-	const bool bPausiert = UGameplayStatics::IsGamePaused(GetWorld());
-	PauseLabel->SetText(bPausiert ? NSLOCTEXT("RTSUnitTemplate", "MenueWeiter", "Resume")
+	const bool bPaused = UGameplayStatics::IsGamePaused(GetWorld());
+	PauseLabel->SetText(bPaused ? NSLOCTEXT("RTSUnitTemplate", "MenueWeiter", "Resume")
 	                              : NSLOCTEXT("RTSUnitTemplate", "MenuePause", "Pause"));
 }
 
 void UMapMenuWidget::OnPauseClicked()
 {
-	// Bewusst OHNE die bAlreadyClicked-Sperre: die gilt fuer Aktionen, die das Menue
-	// verlassen (Kartenwechsel, Neustart, Beenden). Pause soll beliebig oft umschaltbar sein.
+	// Deliberately WITHOUT the bAlreadyClicked guard: that applies to actions that leave the
+	// menu (map change, restart, quit). Pause should be toggleable any number of times.
 	//
-	// SetGamePaused haelt nur die Spielwelt an; das Menue bleibt bedienbar, weil UMG in der
-	// Pause weiterlaeuft. Im Netzwerkspiel greift es nur auf dem Server - ein Client bekommt
-	// ein false zurueck und die Beschriftung bleibt dann korrekt auf "Pause" stehen.
+	// SetGamePaused only halts the game world; the menu stays operable because UMG keeps running
+	// while paused. In a network game it only takes effect on the server - a client gets
+	// false back and the caption then correctly stays at "Pause".
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	const bool bPausiert = UGameplayStatics::IsGamePaused(World);
-	if (bPausiert)
+	const bool bPaused = UGameplayStatics::IsGamePaused(World);
+	if (bPaused)
 	{
 		// The button reads "Resume" while paused (tester 10.12.2026): back into the game, i.e. unpause AND close the
 		// menu - same as the Resume button.
@@ -592,7 +600,7 @@ void UMapMenuWidget::OnPauseClicked()
 		return;
 	}
 	UGameplayStatics::SetGamePaused(World, true);
-	AktualisierePauseBeschriftung();
+	UpdatePauseLabel();
 }
 
 void UMapMenuWidget::OnRestartClicked()
@@ -605,8 +613,8 @@ void UMapMenuWidget::OnRestartClicked()
 	if (ExitButton)   ExitButton->SetIsEnabled(false);
 	if (RestartButton) RestartButton->SetIsEnabled(false);
 
-	// Der Controller kennt die aktuelle Karte und reist ueber Server_TravelToMap -
-	// damit klappt es auch, wenn ein Client den Knopf drueckt.
+	// The controller knows the current map and travels via Server_TravelToMap -
+	// that way it also works when a client presses the button.
 	if (ACameraControllerBase* PC = Cast<ACameraControllerBase>(GetOwningPlayer()))
 	{
 		PC->RequestRestartCurrentMap();

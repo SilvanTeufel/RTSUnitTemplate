@@ -7,17 +7,17 @@
 #include "DamageNumberSubsystem.generated.h"
 
 /**
- * Eine schwebende Schadenszahl - reine Daten, kein UObject, kein Aktor, kein Tick.
+ * A floating damage number - pure data, no UObject, no actor, no tick.
  */
 USTRUCT()
 struct FDamageNumberEntry
 {
 	GENERATED_BODY()
 
-	/** Startpunkt in der Welt, bereits mit dem Versatz ueber der Einheit. */
+	/** Start point in the world, already with the offset above the unit. */
 	FVector StartLocation = FVector::ZeroVector;
 
-	/** Seitliche Abdrift je Sekunde - ersetzt das Zufallszittern des alten Aktors. */
+	/** Sideways drift per second - replaces the random jitter of the old actor. */
 	FVector2D DriftPerSecond = FVector2D::ZeroVector;
 
 	float Damage = 0.f;
@@ -25,27 +25,27 @@ struct FDamageNumberEntry
 	FLinearColor LowColor = FLinearColor::White;
 	float ColorOffset = 0.f;
 
-	/** Weltzeit der Entstehung. Alter und Ausblenden haengen daran. */
+	/** World time of creation. Age and fade-out depend on it. */
 	float SpawnTime = 0.f;
 
 	bool bActive = false;
 };
 
 /**
- * Haelt alle sichtbaren Schadenszahlen EINER Welt.
+ * Holds all visible damage numbers of ONE world.
  *
- * Ersetzt seit dem 20.09.2026 den alten Weg, je Treffer einen AIndicatorActor mit
- * UWidgetComponent zu spawnen. Der kostete pro Zahl einen Aktor, einen eigenen Slate-Baum,
- * einen Tick und einen zuverlaessigen Multicast - bei einem Gefecht mit hunderten Treffern je
- * Sekunde der teuerste denkbare Weg.
+ * Since 20.09.2026 replaces the old way of spawning an AIndicatorActor with a
+ * UWidgetComponent per hit. That cost one actor, one own Slate tree,
+ * one tick and one reliable multicast per number - in a battle with hundreds of hits per
+ * second the most expensive way imaginable.
  *
- * Hier liegt stattdessen ein Ringpuffer fester Groesse. Gezeichnet wird einmal je Bild fuer
- * alle Zahlen zusammen (AHUDBase::DrawDamageNumbers). Zahlen sind ohnehin bildschirmgross und
- * sollen nicht perspektivisch schrumpfen - der Umweg ueber 3D-Widgets kaufte nichts.
+ * Instead there is a ring buffer of fixed size. Drawing happens once per frame for
+ * all numbers together (AHUDBase::DrawDamageNumbers). Numbers are screen-sized anyway and
+ * should not shrink with perspective - the detour via 3D widgets bought nothing.
  *
- * NEBEL DES KRIEGES: hier wird NICHT gefiltert. Der Filter sitzt weiterhin in
- * APerformanceUnit::SpawnDamageIndicator, also je Client vor dem Einreihen - genau dort, wo er
- * vorher auch sass.
+ * FOG OF WAR: there is NO filtering here. The filter still sits in
+ * APerformanceUnit::SpawnDamageIndicator, i.e. per client before queuing - exactly where it
+ * sat before.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UDamageNumberSubsystem : public UWorldSubsystem
@@ -54,29 +54,29 @@ class RTSUNITTEMPLATE_API UDamageNumberSubsystem : public UWorldSubsystem
 
 public:
 	/**
-	 * Reiht eine Zahl ein. Ist der Ringpuffer voll, wird der aelteste Eintrag ueberschrieben -
-	 * in einer Schlacht ist die aelteste Zahl ohnehin die, die gleich verschwindet.
+	 * Queues a number. If the ring buffer is full, the oldest entry is overwritten -
+	 * in a battle the oldest number is the one about to disappear anyway.
 	 */
 	void AddNumber(const FVector& WorldLocation, float Damage,
 	               FLinearColor HighColor, FLinearColor LowColor, float ColorOffset);
 
-	/** Alle Eintraege; der Zeichner ueberspringt die inaktiven und die abgelaufenen selbst. */
+	/** All entries; the drawer skips the inactive and expired ones itself. */
 	const TArray<FDamageNumberEntry>& GetEntries() const { return Entries; }
 
-	/** Lebensdauer einer Zahl in Sekunden. Entspricht AIndicatorActor::MaxLifeTime. */
+	/** Lifetime of a number in seconds. Corresponds to AIndicatorActor::MaxLifeTime. */
 	static constexpr float MaxLifeSeconds = 2.f;
 
-	/** Steiggeschwindigkeit. Der alte Aktor stieg ZDrift (5 uu) JE TICK - bei 60 Bildern also 300 uu/s. */
+	/** Rise speed. The old actor rose ZDrift (5 uu) PER TICK - so 300 uu/s at 60 frames. */
 	static constexpr float RisePerSecond = 300.f;
 
-	/** Versatz ueber der Einheit. Entspricht AIndicatorActor::DamageIndicatorCompLocation. */
+	/** Offset above the unit. Corresponds to AIndicatorActor::DamageIndicatorCompLocation. */
 	static constexpr float HeightOffset = 50.f;
 
 private:
 	/**
-	 * Feste Groesse, bewusst kein TArray, das mitwaechst: eine Schlacht darf die Bildrate nicht
-	 * dadurch druecken, dass sich Zahlen aufstauen. 256 gleichzeitig sichtbare Zahlen sind mehr,
-	 * als ein Mensch lesen kann.
+	 * Fixed size, deliberately no growing TArray: a battle must not push down the frame rate
+	 * by numbers piling up. 256 numbers visible at the same time are more
+	 * than a human can read.
 	 */
 	static constexpr int32 Capacity = 256;
 

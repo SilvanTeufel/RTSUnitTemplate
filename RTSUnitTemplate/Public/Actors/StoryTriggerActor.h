@@ -95,24 +95,24 @@ protected:
 	virtual void BeginPlay() override;
 
 	/**
-	 * Loest die Story von Hand aus - ohne dass jemand die Auslaeseflaeche betreten muss.
+	 * Triggers the story manually - without anyone having to enter the trigger area.
 	 *
-	 * Gedacht fuer Aufhaenger wie OnHealthThresholdCrossed oder IsDead. Der Name ist bewusst
-	 * derselbe wie beim AStoryDialogueTriggerActor, damit bestehende Blueprint-Verdrahtungen
-	 * beim Umhaengen nicht neu gezogen werden muessen.
+	 * Meant for hooks like OnHealthThresholdCrossed or IsDead. The name is deliberately
+	 * the same as on AStoryDialogueTriggerActor, so existing Blueprint wiring does not
+	 * have to be redrawn when switching over.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Story")
 	void TriggerStory();
 
 	/**
-	 * Zeigt Story-Zeilen, OHNE dass ein Aktor im Level stehen muss.
+	 * Shows story lines WITHOUT an actor having to be in the level.
 	 *
-	 * Gedacht als Ersatz fuer UStoryBlueprintLibrary::PlayStoryScene an Stellen, an denen
-	 * waehrenddessen weitergespielt wird. PlayStoryScene oeffnet den vollen Dialog
-	 * (WBP_StoryDialogue_AH), der Eingabe und Kamera an sich zieht - im Bosskampf heisst das,
-	 * dass der Spieler mitten im Gefecht die Steuerung verliert. Diese Fassung reiht die
-	 * Zeilen stattdessen in die StoryTriggerQueue: kleines Bild oben links, eine Figur nach
-	 * der anderen, Spiel laeuft weiter.
+	 * Meant as a replacement for UStoryBlueprintLibrary::PlayStoryScene in places where
+	 * play continues meanwhile. PlayStoryScene opens the full dialogue
+	 * (WBP_StoryDialogue_AH), which takes over input and camera - in a boss fight that means
+	 * the player loses control in the middle of combat. This version instead queues the
+	 * lines into the StoryTriggerQueue: small picture top left, one character after
+	 * another, game keeps running.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Story",
 	          meta = (WorldContext = "WorldContextObject", AutoCreateRefTerm = "RowIds"))
@@ -139,14 +139,14 @@ protected:
 	FName StoryRowId;
 
 	/**
-	 * Mehrere Zeilen nacheinander, in Array-Reihenfolge - fuer Dialoge WAEHREND des Spiels.
+	 * Several lines one after another, in array order - for dialogues DURING the game.
 	 *
-	 * Ist die Liste gefuellt, gewinnt sie gegen StoryRowId und UseRandomRow. Jede Zeile wird
-	 * einzeln in die StoryTriggerQueue eingereiht; die zeigt immer nur EIN Widget gleichzeitig
-	 * und startet das naechste erst, wenn das vorige abgelaufen ist. Damit spricht nie mehr als
-	 * eine Figur auf einmal, und das Spiel laeuft waehrenddessen normal weiter - anders als beim
-	 * AStoryDialogueTriggerActor, der Eingabe und Kamera an sich zieht und deshalb nur in
-	 * Story-Leveln ohne Gameplay etwas zu suchen hat.
+	 * If the list is filled, it wins over StoryRowId and UseRandomRow. Each line is
+	 * queued individually into the StoryTriggerQueue; it always shows only ONE widget at a time
+	 * and starts the next only when the previous has finished. So never more than
+	 * one character speaks at once, and the game keeps running normally meanwhile - unlike the
+	 * AStoryDialogueTriggerActor, which takes over input and camera and therefore only belongs in
+	 * story levels without gameplay.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Data")
 	TArray<FName> StoryRowIds;
@@ -282,9 +282,9 @@ private:
 
 	void RemoveActiveWidget();
 
-	/** Reiht die Story ein: entweder die Zeilenfolge aus StoryRowIds oder die eine gemerkte Zeile. */
-	void StoryEinreihen();
+	/** Queues the story: either the line sequence from StoryRowIds or the one remembered line. */
+	void QueueStory();
 
-	/** Baut aus einer Tabellenzeile einen Warteschlangeneintrag und reiht ihn ein. */
-	void ZeileEinreihen(const struct FStoryWidgetTable& Zeile);
+	/** Builds a queue entry from a table row and queues it. */
+	void EnqueueRow(const struct FStoryWidgetTable& TableRow);
 };

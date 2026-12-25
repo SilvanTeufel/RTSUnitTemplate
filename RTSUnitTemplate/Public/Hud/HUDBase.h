@@ -237,20 +237,20 @@ private:
 	TArray<FClickIndicator> ClickIndicators;
 
 	/**
-	 * Zuletzt erzeugte Klick-Materialinstanz, zur Wiederverwendung innerhalb EINES Klicks.
+	 * Last created click material instance, for reuse within ONE click.
 	 *
-	 * WOFUER: AddClickIndicator legte je Indikator eine eigene UMaterialInstanceDynamic an. Ein
-	 * Rechtsklick erzeugt aber einen Indikator JE EINHEIT - bei 510 ausgewaehlten Einheiten also
-	 * 510 Materialinstanzen in einem einzigen Bild.
+	 * WHAT FOR: AddClickIndicator created its own UMaterialInstanceDynamic per indicator. But a
+	 * right click creates one indicator PER UNIT - with 510 selected units thus
+	 * 510 material instances in a single frame.
 	 *
-	 * Gemessen am 17.09.2026 auf LevelSix: ein Rechtsklick kostete 202-276 ms. Davon entfielen
-	 * nur rund 21 ms auf die Bodenspuren (eine einzelne Spur: 0,042 ms) - der weitaus groesste
-	 * Teil ging fuer diese Materialinstanzen drauf.
+	 * Measured on 17.09.2026 on LevelSix: a right click cost 202-276 ms. Of that
+	 * only about 21 ms were due to the ground traces (a single trace: 0.042 ms) - by far the largest
+	 * part went into these material instances.
 	 *
-	 * WARUM TEILEN ERLAUBT IST: die Instanz traegt nur Progress, Radius und Farbe. Alle
-	 * Indikatoren desselben Klicks haben dieselbe Startzeit, denselben Radius und dieselbe Farbe,
-	 * also auch denselben Progress in jedem Bild. Das Ergebnis ist Pixel fuer Pixel dasselbe.
-	 * Sobald sich einer der drei Werte unterscheidet, entsteht wieder eine neue Instanz.
+	 * WHY SHARING IS ALLOWED: the instance only carries Progress, radius and colour. All
+	 * indicators of the same click have the same start time, radius and colour,
+	 * so also the same Progress in every frame. The result is pixel for pixel the same.
+	 * As soon as one of the three values differs, a new instance is created again.
 	 */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> LastClickMID = nullptr;
@@ -265,39 +265,39 @@ private:
 	void DrawMaterialDisc(const FClickIndicator& Indicator);
 	
 	/**
-	 * @param OutBatch  Wenn gesetzt, werden die Dreiecke dort angehaengt statt sofort gezeichnet.
+	 * @param OutBatch  If set, the triangles are appended there instead of drawn immediately.
 	 *
-	 * WOFUER: die Funktion legte je Einheit ein eigenes TArray an und schickte ein eigenes
-	 * FCanvasTriangleItem los. Bei 510 ausgewaehlten Einheiten sind das 510 Heap-Allokationen und
-	 * 510 Zeichenauftraege - JE BILD. Gemessen am 17.09.2026 auf LevelSix: 5,8 ms im Posten "UI",
-	 * gegenueber 0,4 ms ohne Auswahl. Der Spiel-Thread lag bei 16,5 ms von 16,5 ms Bildzeit, die
-	 * Auswahlindikatoren waren davon der groesste Einzelposten.
+	 * WHAT FOR: the function created its own TArray per unit and sent off its own
+	 * FCanvasTriangleItem. With 510 selected units that is 510 heap allocations and
+	 * 510 draw jobs - PER FRAME. Measured on 17.09.2026 on LevelSix: 5.8 ms in the "UI" item,
+	 * compared to 0.4 ms without selection. The game thread was at 16.5 ms of 16.5 ms frame time, the
+	 * selection indicators were the largest single item of it.
 	 *
-	 * Mit dem Puffer sammelt der Aufrufer alle Einheiten ein und schickt EINEN Auftrag je Material
-	 * (es gibt drei Einstellungssaetze: Boden, fliegend, Gebaeude). Das Ergebnis ist pixelgleich -
-	 * es aendert sich nur, wann die Dreiecke abgeschickt werden, nicht welche.
+	 * With the buffer the caller collects all units and sends ONE job per material
+	 * (there are three settings sets: ground, flying, building). The result is pixel identical -
+	 * only when the triangles are submitted changes, not which.
 	 */
 	void DrawSelectionIndicator(class AUnitBase* Unit, const FVector& Location, float RadiusX, float RadiusY, const FRotator& Rotation, const FSelectionSettings& Settings, bool bDisableOcclusionOverride = false, int32 InSegments = -1, TArray<FCanvasUVTri>* OutBatch = nullptr);
 
-	/** Sammelpuffer je Material. Bleibt zwischen den Bildern bestehen, damit nichts neu belegt wird. */
+	/** Collection buffer per material. Persists between frames so nothing is newly allocated. */
 	TMap<TObjectPtr<UMaterialInterface>, TArray<FCanvasUVTri>> SelectionBatches;
 
 	/**
-	 * Ab wievielen ausgewaehlten Einheiten die Kreise groeber gezeichnet werden.
+	 * From how many selected units on the circles are drawn coarser.
 	 *
-	 * Bei so vielen Einheiten ist der einzelne Kreis nur noch wenige Pixel gross; die Segmente
-	 * sieht ohnehin niemand. Hochdrehen, wenn es doch auffaellt.
+	 * With this many units the single circle is only a few pixels large; nobody sees the
+	 * segments anyway. Turn up if it does show.
 	 */
 	/**
-	 * Groesste Entfernung, bis zu der ein Auswahlindikator gezeichnet wird (uu). 0 = unbegrenzt.
+	 * Maximum distance up to which a selection indicator is drawn (uu). 0 = unlimited.
 	 *
-	 * WOFUER: die Sichtbarkeitspruefung lief bisher ueber ProjectWorldLocationToScreen - also
-	 * ERST projizieren, DANN verwerfen. Je Einheit sind das vier Projektionen (eine im Aufrufer,
-	 * drei in DrawSelectionIndicator), bei 510 ausgewaehlten Einheiten ueber 2000 pro Bild.
-	 * Gemessen am 17.09.2026: 4,19 ms, der zweitgroesste Posten des Spiel-Threads.
+	 * WHAT FOR: the visibility check so far ran via ProjectWorldLocationToScreen - i.e.
+	 * project FIRST, THEN discard. Per unit that is four projections (one in the caller,
+	 * three in DrawSelectionIndicator), with 510 selected units over 2000 per frame.
+	 * Measured on 17.09.2026: 4.19 ms, the second largest item of the game thread.
 	 *
-	 * Eine Entfernungs- und Blickrichtungspruefung in Weltkoordinaten kostet dagegen ein
-	 * Skalarprodukt. Sie laeuft jetzt VOR der Projektion.
+	 * A distance and view-direction check in world coordinates, by contrast, costs one
+	 * dot product. It now runs BEFORE the projection.
 	 */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Selection")
 	float SelectionMaxDrawDistance = 25000.f;
@@ -305,7 +305,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Selection")
 	int32 SelectionCoarseThreshold = 150;
 
-	/** Zweite Stufe: noch groeber. Siehe SelectionCoarseThreshold. */
+	/** Second stage: even coarser. See SelectionCoarseThreshold. */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Selection")
 	int32 SelectionVeryCoarseThreshold = 350;
 	void DrawAllSelectedUnitsIndicators();
@@ -321,19 +321,19 @@ private:
 
 public:
 	/**
-	 * Zeichnet ALLE schwebenden Schadenszahlen in einem Durchgang.
+	 * Draws ALL floating damage numbers in one pass.
 	 *
-	 * Ersetzt seit dem 20.09.2026 den alten AIndicatorActor je Treffer. Die Zahlen liegen im
-	 * UDamageNumberSubsystem; hier werden sie nur projiziert und geschrieben.
+	 * Since 20.09.2026 replaces the old AIndicatorActor per hit. The numbers live in the
+	 * UDamageNumberSubsystem; here they are only projected and written.
 	 */
 	void DrawDamageNumbers();
 
 	/**
-	 * Schrift der Schadenszahlen.
+	 * Font of the damage numbers.
 	 *
-	 * ACHTUNG: Vorher kam die Schrift aus dem UMG-Widget (UDamageIndicator::IndicatorFont).
-	 * Bleibt dieses Feld leer, faellt der Zeichner auf die Engine-Schrift zurueck - dann sieht
-	 * die Zahl ANDERS aus als vorher. Hier dieselbe Schrift eintragen, die im Widget stand.
+	 * NOTE: Previously the font came from the UMG widget (UDamageIndicator::IndicatorFont).
+	 * If this field stays empty, the drawer falls back to the engine font - then
+	 * the number looks DIFFERENT than before. Enter the same font here that was in the widget.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage Numbers")
 	TObjectPtr<UFont> DamageNumberFont;
@@ -566,10 +566,10 @@ public:
 	int32 FormationPathMaxSegments = 256;
 
 	/**
-	 * Zeichnet die gestrichelte Linie entlang der gezogenen Formation.
+	 * Draws the dashed line along the dragged formation.
 	 *
-	 * Aus, weil die Punkte je Einheit bereits zeigen, wohin marschiert wird - die Linie war nur
-	 * zusaetzliches Gekritzel. Die Punkte bleiben davon unberuehrt.
+	 * Off because the points per unit already show where they march - the line was just
+	 * additional scribble. The points are unaffected.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bDrawFormationPathLine = false;
@@ -673,12 +673,12 @@ public:
 	void DeselectAllUnits();
 
 	// ================================================================================================
-	// LUX-ANPASSUNG (17.08.2026) - jeder Spieler soll nur SEINE CameraUnit selektieren koennen.
-	// Die Assignment macht bereits der GameMode ueber "Character.CameraUnit.<Spielerindex>"
-	// (RTSGameModeBase, SetCameraUnitWithTag) - Spieler 1 bekommt .0, Spieler 2 bekommt .1 usw.
-	// Diese Pruefung setzt das in der Auswahl durch: Einheiten mit einem CameraUnit-Tag sind nur
-	// fuer den Spieler waehlbar, dem sie zugewiesen wurden. Alle anderen Einheiten bleiben
-	// unveraendert selektierbar.
+	// LUX-ANPASSUNG (17.08.2026) - each player should only be able to select THEIR CameraUnit.
+	// The assignment is already done by the GameMode via "Character.CameraUnit.<player index>"
+	// (RTSGameModeBase, SetCameraUnitWithTag) - player 1 gets .0, player 2 gets .1 etc.
+	// This check enforces it in the selection: units with a CameraUnit tag are only
+	// selectable for the player they were assigned to. All other units stay
+	// selectable unchanged.
 	// ================================================================================================
 	UFUNCTION(BlueprintCallable, Category = "TopDownRTSTemplate")
 	bool IsForeignCameraUnit(const AUnitBase* Unit) const;

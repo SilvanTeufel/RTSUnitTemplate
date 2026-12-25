@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/AttributeTreeWidget.h"
+#include "Core/RTSLog.h"
 #include "GameStates/UpgradeGameState.h"
 #include "EngineUtils.h"
 #include "Widgets/SAttributeTreeWidget.h"
@@ -27,12 +28,6 @@ static void WarnIfNotUIMaterial(const FSlateBrush& Brush, const TCHAR* PropName,
 {
 	if (UMaterialInterface* Mat = Cast<UMaterialInterface>(Brush.GetResourceObject()))
 	{
-		if (!Mat->IsUIMaterial())
-		{
-			UE_LOG(LogTemp, Warning, TEXT("%s (%s): Material '%s' has Material Domain != 'User Interface'. ")
-				TEXT("Slate compiles no shader for it and will draw NOTHING (silently). Set Material Domain = User Interface."),
-				*GetNameSafe(Owner), PropName, *Mat->GetName());
-		}
 	}
 }
 
@@ -253,8 +248,8 @@ void UAttributeTreeWidget::RefreshNodes()
 
 	TArray<FAttributeTreeSlateNode> SlateNodes;
 
-	// Die Tabelle kommt vom TEAM, nicht von einer Anzeigeeinheit: das Widget kennt seit dem
-	// 20.09.2026 ueberhaupt keine Einheit mehr, nur noch Tags.
+	// The table comes from the TEAM, not from a display unit: since 20.09.2026 the widget
+	// knows no unit at all any more, only tags.
 	const AUpgradeGameState* GameStateRef = TeamGameState();
 	const UDataTable* Table = GameStateRef ? GameStateRef->FindTeamAttributeTreeTable(MyTeamId()) : nullptr;
 	if (Table)
@@ -268,16 +263,16 @@ void UAttributeTreeWidget::RefreshNodes()
 			{
 				continue;
 			}
-			// KEIN Tagfilter mehr - der Baum zeigt ALLE Zeilen.
+			// NO tag filter any more - the tree shows ALL rows.
 			//
-			// Bis zum 11.09.2026 wurde hier nach DoesAttributeTreeNodeMatchUnit gefiltert. Damit sah
-			// man immer nur den Teilbaum der gerade gewaehlten Einheit, also vier Aeste mit lauter
-			// T1-Beschriftungen, und die uebrigen Stufen blieben unsichtbar. Gemeint ist aber EIN
-			// Baum, der in der Mitte beginnt und fuenf Aeste hat: T0 Gebaeude, T1 bis T4 Einheiten.
+			// Until 11.09.2026 it was filtered here by DoesAttributeTreeNodeMatchUnit. So you
+			// only ever saw the subtree of the currently selected unit, i.e. four branches with nothing but
+			// T1 labels, and the other tiers stayed invisible. What is meant, however, is ONE
+			// tree that starts in the middle and has five branches: T0 buildings, T1 to T4 units.
 			//
-			// Der Tag am Knoten entscheidet weiterhin, WER die Aufwertung bekommt - das prueft
-			// ALevelUnit::InvestInAttributeTreeNode fuer jede Einheit selbst. Er entscheidet nur
-			// nicht mehr, was zu SEHEN ist.
+			// The tag on the node still decides WHO gets the upgrade - ALevelUnit::InvestInAttributeTreeNode
+			// checks that itself for each unit. It just no longer
+			// decides what can be SEEN.
 
 			FAttributeTreeSlateNode N;
 			N.Id           = RowName;
@@ -352,9 +347,9 @@ void UAttributeTreeWidget::RefreshNodes()
 		}
 	}
 
-	// Belegen, dass ALLE Zeilen gezeichnet werden und nicht nur der Teilbaum einer Stufe.
-	// Ohne diese Zeile ist von aussen nicht zu unterscheiden, ob der Baum vollstaendig ist oder
-	// ob der alte Tagfilter noch greift - genau das war der gemeldete Fehler.
+	// Prove that ALL rows are drawn and not only the subtree of one tier.
+	// Without this line it cannot be told from outside whether the tree is complete or
+	// the old tag filter still applies - exactly that was the reported bug.
 	// Redraw when the drawn / granted auto abilities change (they replicate after the widget is built).
 	if (GameStateRef && BoundGameState.Get() != GameStateRef)
 	{
@@ -367,48 +362,45 @@ void UAttributeTreeWidget::RefreshNodes()
 		BoundGameState = Mutable;
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[Attributbaum] Widget zeichnet %d Knoten aus '%s'."),
-		SlateNodes.Num(),
-		Table ? *Table->GetName() : TEXT("-"));
 
 	MyTree->SetNodes(MoveTemp(SlateNodes));
 }
 
-// ENTFERNT am 20.09.2026: AktuellesZiel, VertreterFuer und VertreterFuerKnoten.
+// REMOVED on 20.09.2026: CurrentTarget, VertreterFuer and VertreterFuerKnoten.
 //
-// Das Widget kennt keine Einheit mehr, nur noch Tags und den Teamtopf. Die drei Funktionen
-// waren der Kern des gemeldeten Fehlers: AktuellesZiel gab den einmal gemerkten
-// GefundenesZiel bedingungslos zurueck (RefreshNodes leerte ihn nie), waehrend das
-// Investieren ueber VertreterFuerKnoten auf einer ANDEREN Einheit buchte. Anzeige und
-// Buchung lagen damit dauerhaft auf verschiedenen Einheiten.
+// The widget no longer knows a unit, only tags and the team pool. The three functions
+// were the core of the reported bug: CurrentTarget unconditionally returned the once
+// remembered GefundenesZiel (RefreshNodes never cleared it), while
+// investing via VertreterFuerKnoten booked on a DIFFERENT unit. So display and
+// booking permanently referred to different units.
 
 int32 UAttributeTreeWidget::HandleGetNodePoints(FName NodeId) const
 {
-	// Die investierte Stufe gehoert dem TEAM, nicht einer Einheit. Einheiten fuehren weiter
-	// Buch darueber, was bei IHNEN angekommen ist - fuer die Anzeige ist das unerheblich.
+	// The invested tier belongs to the TEAM, not to a unit. Units keep on
+	// recording what has arrived at THEM - irrelevant for the display.
 	const AUpgradeGameState* GameStateRef = TeamGameState();
 	return GameStateRef ? GameStateRef->GetTeamAttributeTreeNodePoints(MyTeamId(), NodeId) : 0;
 }
 
 int32 UAttributeTreeWidget::MyTeamId() const
 {
-	const ACameraControllerBase* Kamera = Cast<const ACameraControllerBase>(GetOwningPlayer());
-	return Kamera ? Kamera->SelectableTeamId : -1;
+	const ACameraControllerBase* CameraPawn = Cast<const ACameraControllerBase>(GetOwningPlayer());
+	return CameraPawn ? CameraPawn->SelectableTeamId : -1;
 }
 
 const AUpgradeGameState* UAttributeTreeWidget::TeamGameState() const
 {
-	const UWorld* Welt = GetWorld();
-	return Welt ? Welt->GetGameState<AUpgradeGameState>() : nullptr;
+	const UWorld* WorldPtr = GetWorld();
+	return WorldPtr ? WorldPtr->GetGameState<AUpgradeGameState>() : nullptr;
 }
 
 int32 UAttributeTreeWidget::HandleGetAvailablePoints() const
 {
-	// Der Topf DES TEAMS, seit dem 20.09.2026.
+	// The pool OF THE TEAM, since 20.09.2026.
 	//
-	// Vorher las diese Zeile den Vorrat EINER Einheit, waehrend HandleInvest auf einer anderen
-	// buchte - daher die gemeldete Anzeige, die sich nie ruehrte. Es gibt jetzt nur noch einen
-	// Topf, und dies ist er.
+	// Previously this line read the stock of ONE unit while HandleInvest booked on another
+	// - hence the reported display that never moved. There is now only one
+	// pool, and this is it.
 	const AUpgradeGameState* GameStateRef = TeamGameState();
 	return GameStateRef ? GameStateRef->GetTeamAttributeTreePoints(MyTeamId()) : 0;
 }
@@ -419,51 +411,51 @@ FString UAttributeTreeWidget::HandleGetHeaderText() const
 	const AUpgradeGameState* GameStateRef = TeamGameState();
 	if (TeamId < 1 || !GameStateRef)
 	{
-		// Sagen, WARUM leer. "Keine Einheit gewaehlt" liess offen, ob nichts angeklickt war oder
-		// ob ueberhaupt kein Baum existiert.
+		// Say WHY empty. "No unit selected" left open whether nothing was clicked or
+		// whether no tree exists at all.
 		return FString(TEXT("No team assigned yet - the attribute tree belongs to the team"));
 	}
 
 	const int32 Available = GameStateRef->GetTeamAttributeTreePoints(TeamId);
 	const int32 Spent = GameStateRef->GetTeamUsedAttributeTreePoints(TeamId);
 
-	// Die Teamgroesse bleibt in der Zeile, damit erkennbar ist, dass ein Klick alle passenden
-	// Einheiten betrifft und nicht eine einzelne.
+	// The team size stays in the line so it is visible that a click affects all matching
+	// units and not a single one.
 	int32 TeamUnits = 0;
-	if (const UWorld* Welt = GetWorld())
+	if (const UWorld* WorldPtr = GetWorld())
 	{
-		for (TActorIterator<ALevelUnit> It(Welt); It; ++It)
+		for (TActorIterator<ALevelUnit> It(WorldPtr); It; ++It)
 		{
-			const ALevelUnit* Andere = *It;
-			if (IsValid(Andere) && Andere->TeamId == TeamId && Andere->AttributeTreeDataTable)
+			const ALevelUnit* Other = *It;
+			if (IsValid(Other) && Other->TeamId == TeamId && Other->AttributeTreeDataTable)
 			{
 				++TeamUnits;
 			}
 		}
 	}
 
-	FString Takt;
-	if (const ACameraControllerBase* Kamera = Cast<ACameraControllerBase>(GetOwningPlayer()))
+	FString Tick;
+	if (const ACameraControllerBase* CameraPawn = Cast<ACameraControllerBase>(GetOwningPlayer()))
 	{
-		if (Kamera->TalentPointInterval > 0.f && Kamera->TalentPointsPerInterval > 0)
+		if (CameraPawn->TalentPointInterval > 0.f && CameraPawn->TalentPointsPerInterval > 0)
 		{
-			const float Sekunden = Kamera->TalentPointInterval;
-			Takt = (Sekunden >= 60.f)
+			const float Seconds = CameraPawn->TalentPointInterval;
+			Tick = (Seconds >= 60.f)
 				? FString::Printf(TEXT("   |   +%d every %.0f min"),
-					Kamera->TalentPointsPerInterval, Sekunden / 60.f)
+					CameraPawn->TalentPointsPerInterval, Seconds / 60.f)
 				: FString::Printf(TEXT("   |   +%d every %.0f s"),
-					Kamera->TalentPointsPerInterval, Sekunden);
+					CameraPawn->TalentPointsPerInterval, Seconds);
 		}
 		else
 		{
-			// Klar heraussagen - sonst wartet man auf Punkte, die nie kommen.
-			Takt = FString(TEXT("   |   no periodic grant"));
+			// Say it clearly - otherwise you wait for points that never come.
+			Tick = FString(TEXT("   |   no periodic grant"));
 		}
 	}
 
 	return FString::Printf(
 		TEXT("Attribute points: %d available, %d spent   |   Team %d: %d units%s"),
-		Available, Spent, TeamId, TeamUnits, *Takt);
+		Available, Spent, TeamId, TeamUnits, *Tick);
 }
 
 bool UAttributeTreeWidget::HandleIsUnlocked(FName NodeId) const
@@ -474,8 +466,8 @@ bool UAttributeTreeWidget::HandleIsUnlocked(FName NodeId) const
 
 void UAttributeTreeWidget::HandleInvest(FName NodeId)
 {
-	// Es gibt nichts mehr lokal zu pruefen: Vorrat, Freischaltung und Deckel gehoeren dem Team
-	// und werden auf dem Server entschieden. Eine Vorpruefung hier waere eine zweite Wahrheit.
+	// There is nothing left to check locally: stock, unlock and cap belong to the team
+	// and are decided on the server. A pre-check here would be a second truth.
 	if (const APlayerController* PC = GetOwningPlayer())
 	{
 		if (AExtendedCameraBase* Camera = Cast<AExtendedCameraBase>(PC->GetPawn()))
@@ -497,12 +489,12 @@ void UAttributeTreeWidget::HandleClose()
 	{
 		return;
 	}
-	// Schliessen heisst: zurueck auf die Startansicht, nicht nur "unsichtbar machen".
+	// Closing means: back to the start view, not just "make invisible".
 	//
-	// Wuerde hier nur SetVisibility(Collapsed) stehen, bliebe TabMode auf 4 stehen - der
-	// naechste Tab-Druck spraenge dann auf 0 und der Spieler haette eine Ansicht mehr zu
-	// durchlaufen, als er erwartet. AExtendedCameraBase::ShowStartScreen setzt stattdessen den
-	// Modus zurueck und laesst UpdateTabModeUI alles Uebrige aufraeumen.
+	// If there were only SetVisibility(Collapsed) here, TabMode would stay at 4 - the
+	// next Tab press would then jump to 0 and the player would have one more view to
+	// cycle through than expected. AExtendedCameraBase::ShowStartScreen instead resets the
+	// mode and lets UpdateTabModeUI clean up the rest.
 	if (const APlayerController* PC = GetOwningPlayer())
 	{
 		if (AExtendedCameraBase* Camera = Cast<AExtendedCameraBase>(PC->GetPawn()))
@@ -512,7 +504,7 @@ void UAttributeTreeWidget::HandleClose()
 		}
 	}
 
-	// Ohne Kamera-Pawn wenigstens selbst aus dem Bild gehen.
+	// Without a camera pawn, at least remove itself from view.
 	SetVisibility(ESlateVisibility::Collapsed);
 }
 

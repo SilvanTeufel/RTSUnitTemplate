@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/ProceduralPond.h"
+#include "Core/RTSLog.h"
 
 #include "AI/NavigationModifier.h"
 #include "AI/Navigation/NavigationRelevantData.h"
@@ -394,10 +395,8 @@ void AProceduralPond::RemoveInstancedPlants()
 			++Hidden;
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Ponds] Pond %d (pass %d): %d grass strips, %d plants removed, %d props hidden."), Index, PlantPass, GrassStrips.Num(), Removed, Hidden);
 	for (const TPair<FString, int32>& S : Skipped)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Ponds] Pond %d: kept %d instances of %s in the water."), Index, S.Value, *S.Key);
 	}
 }
 

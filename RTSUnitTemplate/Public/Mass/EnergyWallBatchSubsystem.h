@@ -11,9 +11,9 @@ class UStaticMesh;
 class UMaterialInterface;
 
 /**
- * Welcher der drei Teile einer Energiewand gezeichnet wird.
+ * Which of the three parts of an energy wall is drawn.
  *
- * Die Reihenfolge ist der Index in die Feldreihe unten - nicht umsortieren.
+ * The order is the index into the field array below - do not reorder.
  */
 UENUM()
 enum class EEnergyWallPart : uint8
@@ -21,37 +21,37 @@ enum class EEnergyWallPart : uint8
 	TopRod   = 0,
 	BottomRod = 1,
 	Shield   = 2,
-	Anzahl   = 3
+	Count    = 3
 };
 
 /**
- * Zeichnet ALLE Energiewaende einer Welt in drei gemeinsamen ISM-Komponenten.
+ * Draws ALL energy walls of a world in three shared ISM components.
  *
- * Vorher hielt jede Wand drei eigene ISMs mit je EINER Instanz - bei N Waenden also 3N
- * Zeichenaufrufe fuer drei Meshes. Hier gibt es drei ISMs insgesamt, egal wie viele Waende stehen.
+ * Previously each wall held three own ISMs with ONE instance each - so 3N draw calls
+ * for three meshes with N walls. Here there are three ISMs in total, no matter how many walls stand.
  *
- * Zwei Dinge liefen vorher je Komponente und mussten umziehen, weil ein gemeinsamer ISM nur EIN
- * Material hat und Sichtbarkeit nur je Komponente kennt:
+ * Two things ran per component before and had to move, because a shared ISM has only ONE
+ * material and only knows visibility per component:
  *
- *   - Schildflackern und Nebelsichtbarkeit liefen ueber SetHiddenInGame JE KOMPONENTE. Das gaebe es
- *     je Instanz nicht, also heisst unsichtbar jetzt: Instanzskalierung null. Das kommt OHNE
- *     Materialeingriff aus und passt zum vorhandenen Aussehen - die Wand faehrt beim Auf- und Abbau
- *     ohnehin ueber ihre Y-Skalierung hoch und runter.
- *   - `DespawnStartTime` war ein Skalarparameter auf einem dynamischen Material JE WAND; geteilt
- *     haetten alle Waende dieselbe Aufloesezeit. Der Wert steht jetzt in Custom Data 0.
+ *   - Shield flicker and fog visibility ran via SetHiddenInGame PER COMPONENT. That does not exist
+ *     per instance, so invisible now means: instance scale zero. That works WITHOUT touching any
+ *     material and matches the existing look - the wall moves up and down via its Y scale
+ *     during build-up and teardown anyway.
+ *   - `DespawnStartTime` was a scalar parameter on a dynamic material PER WALL; shared,
+ *     all walls would have had the same dissolve time. The value is now in custom data 0.
  *
- * Zum Aufloeseparameter, gemessen am 09.09.2026: WEDER `M_Shield_AH_Inst` NOCH `MI_Emissive_03`
- * kennt einen Parameter `DespawnStartTime`. Der alte Code erzeugte je Wand ein dynamisches Material
- * und schrieb einen Wert hinein, den nie jemand las - ein stiller Leerlauf. Custom Data 0 wird
- * deshalb zwar geschrieben, aber von den heutigen Materialien noch nicht gelesen. Wer das Aufloesen
- * sichtbar machen will, liest im Material `PerInstanceCustomData` Index 0; die Werte liegen bereit.
+ * About the dissolve parameter, measured on 09.09.2026: NEITHER `M_Shield_AH_Inst` NOR `MI_Emissive_03`
+ * knows a parameter `DespawnStartTime`. The old code created a dynamic material per wall
+ * and wrote a value into it that nobody ever read - silently doing nothing. Custom data 0 is
+ * therefore written, but not yet read by today's materials. Whoever wants to make the dissolve
+ * visible reads `PerInstanceCustomData` index 0 in the material; the values are there.
  *
- * Freiliste statt RemoveInstance: RemoveInstance schiebt die LETZTE Instanz in die entstandene
- * Luecke und macht damit jeden anderswo gemerkten Index ungueltig. Freigegebene Plaetze werden
- * deshalb auf Skalierung null gesetzt und wiederverwendet.
+ * Free list instead of RemoveInstance: RemoveInstance moves the LAST instance into the resulting
+ * gap and thus invalidates every index remembered elsewhere. Released slots are therefore
+ * set to scale zero and reused.
  *
- * Laeuft auf Server UND Client: das Zeichnen ist rein oertlich, jede Seite fuehrt ihre eigenen
- * Instanzen aus dem replizierten Wandzustand.
+ * Runs on server AND client: drawing is purely local, each side maintains its own
+ * instances from the replicated wall state.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UEnergyWallBatchSubsystem : public UWorldSubsystem
@@ -64,109 +64,109 @@ public:
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Deinitialize() override;
 
-	/** Custom-Data-Platz 0: Weltzeit, zu der das Aufloesen begann. Negativ = laeuft nicht. */
+	/** Custom data slot 0: world time at which dissolving started. Negative = not running. */
 	static constexpr int32 CustomDataDespawnStart = 0;
 
 	/**
-	 * Custom-Data-Platz 1: Sichtbarkeit, 0 oder 1.
+	 * Custom data slot 1: visibility, 0 or 1.
 	 *
-	 * Wird mitgefuehrt, aber NICHT als Sichtbarkeitsschalter benutzt - das macht die Skalierung
-	 * (siehe Kopfkommentar). Der Platz bleibt fuer ein Material, das ausblenden weich gestalten will.
+	 * Carried along, but NOT used as a visibility switch - the scale does that
+	 * (see header comment). The slot remains for a material that wants to fade softly.
 	 */
-	static constexpr int32 CustomDataSichtbar = 1;
+	static constexpr int32 CustomDataVisible = 1;
 
 	/**
-	 * Custom-Data-Platz 2: Steigung der Wand je Laengeneinheit (dZ pro uu entlang der lokalen
-	 * Y-Achse).
+	 * Custom data slot 2: slope of the wall per unit of length (dZ per uu along the local
+	 * Y axis).
 	 *
-	 * Das Material baut daraus die Scherung: WorldPositionOffset.Z = Steigung * lokales Y. Damit
-	 * bleiben die Seitenkanten der Wand senkrecht und nur Ober- und Unterkante laufen schraeg -
-	 * eine gekippte Instanz waere dagegen ein gekipptes Rechteck und stuende schief zu den Tuermen.
+	 * The material builds the shear from it: WorldPositionOffset.Z = slope * local Y. This keeps
+	 * the side edges of the wall vertical and only the top and bottom edges run slanted -
+	 * a tilted instance, in contrast, would be a tilted rectangle and stand skewed against the towers.
 	 *
-	 * MUSS ueber den Batch laufen: die eigenen ISMs der Wandaktoren sind unsichtbar geschaltet
-	 * (SetVisibility(false)), gezeichnet wird ausschliesslich aus dem gemeinsamen Batch-ISM. Werte,
-	 * die auf den Aktor-ISMs landen, haben KEINE sichtbare Wirkung - genau daran ist der erste
-	 * Anlauf gescheitert.
+	 * MUST go through the batch: the own ISMs of the wall actors are switched invisible
+	 * (SetVisibility(false)), drawing happens exclusively from the shared batch ISM. Values
+	 * landing on the actor ISMs have NO visible effect - exactly that is where the first
+	 * attempt failed.
 	 */
-	static constexpr int32 CustomDataSteigung = 2;
+	static constexpr int32 CustomDataSlope = 2;
 
 	/**
-	 * Custom-Data-Plaetze 3 und 4: waagerechte Richtung der Wand (X, Y), normiert.
+	 * Custom data slots 3 and 4: horizontal direction of the wall (X, Y), normalized.
 	 *
-	 * WOFUER: das Material muss wissen, WIE WEIT ein Vertex entlang der Wand vom Instanzmittelpunkt
-	 * entfernt ist. Der naheliegende Weg ueber TransformPosition World->Local funktioniert bei
-	 * einem ISM NICHT wie erwartet - "Local" ist dort der KOMPONENTENraum, und der Batch-ISM sitzt
-	 * im Weltursprung. Die Rechnung liefert damit faktisch Weltkoordinaten, und die Scherung warf
-	 * die Wand weit weg ("im Boden oder in der Luft").
+	 * PURPOSE: the material needs to know HOW FAR a vertex is from the instance center along the
+	 * wall. The obvious way via TransformPosition World->Local does NOT work as expected with
+	 * an ISM - "Local" there is the COMPONENT space, and the batch ISM sits at the world
+	 * origin. The computation thus effectively yields world coordinates, and the shear threw
+	 * the wall far away ("into the ground or into the air").
 	 *
-	 * Mit der Richtung geht es instanzbezogen und damit verlaesslich:
-	 *     entlang = dot(WeltPosition - ObjectPositionWS, Richtung)
-	 *     WorldPositionOffset.Z = Steigung * entlang
-	 * ObjectPositionWS ist bei einem ISM der Mittelpunkt DER INSTANZ - genau der Bezug, der fehlte.
+	 * With the direction it works per instance and thus reliably:
+	 *     along = dot(WorldPosition - ObjectPositionWS, Direction)
+	 *     WorldPositionOffset.Z = slope * along
+	 * For an ISM, ObjectPositionWS is the center OF THE INSTANCE - exactly the reference that was missing.
 	 */
-	static constexpr int32 CustomDataRichtungX = 3;
-	static constexpr int32 CustomDataRichtungY = 4;
+	static constexpr int32 CustomDataDirectionX = 3;
+	static constexpr int32 CustomDataDirectionY = 4;
 
-	static constexpr int32 CustomDataAnzahl = 5;
+	static constexpr int32 CustomDataCount = 5;
 
 	/**
-	 * Belegt einen Instanzplatz und gibt seinen Index zurueck, oder INDEX_NONE.
+	 * Allocates an instance slot and returns its index, or INDEX_NONE.
 	 *
-	 * Mesh und Materialien kommen von der ERSTEN Wand, die sich meldet - die Wandklasse setzt sie
-	 * im Blueprint, das Plugin kennt sie nicht. Spaetere Waende mit abweichendem Mesh werden
-	 * gemeldet und weiter im gemeinsamen ISM gezeichnet; unterschiedliche Meshes je Wand waeren mit
-	 * einem Batch grundsaetzlich unvereinbar.
+	 * Mesh and materials come from the FIRST wall that registers - the wall class sets them
+	 * in the Blueprint, the plugin does not know them. Later walls with a different mesh are
+	 * reported and still drawn in the shared ISM; different meshes per wall would be fundamentally
+	 * incompatible with a batch.
 	 */
-	int32 BelegePlatz(EEnergyWallPart Teil, const UInstancedStaticMeshComponent* Vorlage,
-		const FTransform& WeltTransform);
+	int32 OccupySlot(EEnergyWallPart Part, const UInstancedStaticMeshComponent* Template,
+		const FTransform& WorldTransform);
 
-	/** Setzt Lage und Groesse eines Platzes. WeltTransform, nicht relativ. */
-	void SetzeTransform(EEnergyWallPart Teil, int32 Index, const FTransform& WeltTransform);
+	/** Sets pose and size of a slot. WorldTransform, not relative. */
+	void SetTransform(EEnergyWallPart Part, int32 Index, const FTransform& WorldTransform);
 
-	/** Setzt die Steigung fuer die Scherung im Material (Custom Data 2). */
-	void SetzeSteigung(EEnergyWallPart Teil, int32 Index, float SteigungJeEinheit, const FVector2D& RichtungXY);
+	/** Sets the slope for the shear in the material (custom data 2). */
+	void SetSlope(EEnergyWallPart Part, int32 Index, float SlopePerUnit, const FVector2D& DirectionXY);
 
-	/** Setzt Sichtbarkeit (Custom Data 1). */
-	void SetzeSichtbar(EEnergyWallPart Teil, int32 Index, bool bSichtbar);
+	/** Sets visibility (custom data 1). */
+	void SetVisible(EEnergyWallPart Part, int32 Index, bool bIsVisible);
 
-	/** Setzt den Beginn des Aufloesens (Custom Data 0). Negativ schaltet es ab. */
-	void SetzeAufloesebeginn(EEnergyWallPart Teil, int32 Index, float Weltzeit);
+	/** Sets the start of dissolving (custom data 0). Negative turns it off. */
+	void SetDissolveStart(EEnergyWallPart Part, int32 Index, float WorldTime);
 
-	/** Gibt einen Platz zurueck: Skalierung null, Index wandert in die Freiliste. */
-	void GibPlatzFrei(EEnergyWallPart Teil, int32 Index);
+	/** Returns a slot: scale zero, index moves to the free list. */
+	void ReleaseSlot(EEnergyWallPart Part, int32 Index);
 
-	/** Wie viele Plaetze gerade belegt sind - fuer die Diagnose. */
+	/** How many slots are currently occupied - for diagnostics. */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|EnergyWall")
-	int32 GetBelegtePlaetze() const { return BelegteAnzahl; }
+	int32 GetOccupiedSlots() const { return OccupiedCount; }
 
-	/** Der gemeinsame ISM eines Teils, oder nullptr solange sich keine Wand gemeldet hat. */
-	const UInstancedStaticMeshComponent* GibISM(EEnergyWallPart Teil) const
+	/** The shared ISM of a part, or nullptr while no wall has registered. */
+	const UInstancedStaticMeshComponent* GetISM(EEnergyWallPart Part) const
 	{
-		const int32 i = static_cast<int32>(Teil);
-		return (i >= 0 && i < static_cast<int32>(EEnergyWallPart::Anzahl)) ? ISMs[i].Get() : nullptr;
+		const int32 i = static_cast<int32>(Part);
+		return (i >= 0 && i < static_cast<int32>(EEnergyWallPart::Count)) ? ISMs[i].Get() : nullptr;
 	}
 
-	/** Wie viele Plaetze eines Teils in der Freiliste auf Wiederverwendung warten. */
-	int32 GibFreieAnzahl(EEnergyWallPart Teil) const
+	/** How many slots of a part are waiting in the free list for reuse. */
+	int32 GetFreeCount(EEnergyWallPart Part) const
 	{
-		const int32 i = static_cast<int32>(Teil);
-		return (i >= 0 && i < static_cast<int32>(EEnergyWallPart::Anzahl)) ? FreieIndizes[i].Num() : 0;
+		const int32 i = static_cast<int32>(Part);
+		return (i >= 0 && i < static_cast<int32>(EEnergyWallPart::Count)) ? FreeIndices[i].Num() : 0;
 	}
 
 private:
-	UInstancedStaticMeshComponent* HoleOderBaue(EEnergyWallPart Teil,
-		const UInstancedStaticMeshComponent* Vorlage);
+	UInstancedStaticMeshComponent* GetOrCreate(EEnergyWallPart Part,
+		const UInstancedStaticMeshComponent* Template);
 
 	UPROPERTY()
-	TObjectPtr<AActor> BatchAktor = nullptr;
+	TObjectPtr<AActor> BatchActor = nullptr;
 
 	UPROPERTY()
-	TObjectPtr<UInstancedStaticMeshComponent> ISMs[static_cast<int32>(EEnergyWallPart::Anzahl)] = { nullptr, nullptr, nullptr };
+	TObjectPtr<UInstancedStaticMeshComponent> ISMs[static_cast<int32>(EEnergyWallPart::Count)] = { nullptr, nullptr, nullptr };
 
-	TArray<int32> FreieIndizes[static_cast<int32>(EEnergyWallPart::Anzahl)];
+	TArray<int32> FreeIndices[static_cast<int32>(EEnergyWallPart::Count)];
 
-	int32 BelegteAnzahl = 0;
+	int32 OccupiedCount = 0;
 
-	/** Einmal melden, wenn eine Wand ein anderes Mesh mitbringt als das zuerst gesehene. */
-	bool bMeshAbweichungGemeldet[static_cast<int32>(EEnergyWallPart::Anzahl)] = { false, false, false };
+	/** Report once if a wall brings a different mesh than the one seen first. */
+	bool bMeshDeviationReported[static_cast<int32>(EEnergyWallPart::Count)] = { false, false, false };
 };

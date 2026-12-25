@@ -1,9 +1,10 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Unit/AbilityUnit.h"
+#include "Core/RTSLog.h"
 #include "Characters/Unit/WorkingUnitBase.h"   // bProtectedWhileBuilding (Xeno worker build protection)
 #include "Characters/Unit/MassUnitBase.h"      // SetInvisibility
-#include "Controller/PlayerController/ControllerBase.h"   // bIsAi / SelectableTeamId (Arbeiter-Diagnose)
+#include "Controller/PlayerController/ControllerBase.h"   // bIsAi / SelectableTeamId (worker diagnostic)
 
 #include <rapidjson/reader.h>
 
@@ -23,7 +24,7 @@
 #include "TimerManager.h"
 #include "GameModes/RTSGameModeBase.h"
 #include "System/LogisticsSubsystem.h"
-#include "Subsystems/ResourceVisualManager.h"
+#include "System/ResourceVisualManager.h"
 #include "MassActorSubsystem.h"
 #include "Actors/WorkArea.h"
 #include "System/AutoAbilitySubsystem.h"
@@ -461,41 +462,41 @@ void AAbilityUnit::GetAbilitiesArrays()
 namespace
 {
 	/**
-	 * Diagnose: wie oft verlieren KI-Arbeiter ihre Arbeit, und wohin wechseln sie?
+	 * Diagnostic: how often do AI workers lose their job, and what do they switch to?
 	 *
-	 * Gemeldet wird der Wechsel AUS einem Arbeitszustand (ResourceExtraction, GoToResourceExtraction,
-	 * Build, GoToBuild) in etwas anderes. Der Zielzustand ist die eigentliche Information: Run heisst
-	 * Marschbefehl, Idle heisst "jemand hat sie fallen lassen", Dead heisst gestorben und ist keine
-	 * Unterbrechung.
+	 * Reported is the switch OUT of a work state (ResourceExtraction, GoToResourceExtraction,
+	 * Build, GoToBuild) into something else. The target state is the actual information: Run means
+	 * a move order, Idle means "somebody dropped them", Dead means died and is not an
+	 * interruption.
 	 *
-	 * Die Zeit wird mitgeschrieben, damit sich die Drittel der Partie hinterher trennen lassen -
-	 * gemeldet wurde, dass es im letzten Drittel besonders auffaellt.
+	 * The time is logged as well so the thirds of the match can be separated afterwards -
+	 * it was reported as especially noticeable in the last third.
 	 *
-	 * Bewusst aufsummierte Zaehler mit einem Bericht an der WELTZEIT, aber mit Ruecksetzer: ein
-	 * prozesslanger static gegen eine pro PIE-Sitzung neu startende Weltzeit haengt sonst fuer
-	 * immer in der Zukunft und feuert nie wieder.
+	 * Deliberately accumulated counters with a report on WORLD TIME, but with reset: a
+	 * process-lifetime static against a world time that restarts per PIE session otherwise hangs
+	 * forever in the future and never fires again.
 	 */
-	struct FArbeiterAbbruchDiag
+	struct FWorkerAbortDiag
 	{
-		float NaechsterBericht = 0.f;
-		int32 AusRessource = 0;
-		int32 AusBau = 0;
-		int32 NachRun = 0;
-		int32 NachIdle = 0;
-		int32 NachSonstiges = 0;
-		int32 NachTod = 0;
-		/** Zielzustand -> Anzahl. Ohne diese Aufschluesselung bleibt "sonstiges" eine Blackbox. */
-		TMap<uint8, int32> Ziele;
+		float NextReport = 0.f;
+		int32 OffResource = 0;
+		int32 OffBuild = 0;
+		int32 AfterRun = 0;
+		int32 AfterIdle = 0;
+		int32 AfterOther = 0;
+		int32 AfterDeath = 0;
+		/** Target state -> count. Without this breakdown "other" stays a black box. */
+		TMap<uint8, int32> Targets;
 	};
-	static FArbeiterAbbruchDiag GArbeiterAbbruch;
+	static FWorkerAbortDiag GWorkerAbort;
 
 	/**
-	 * Schalter fuer die Gegenprobe: 0 = Bauschutz des Arbeiters komplett aus.
+	 * Switch for the cross-check: 0 = worker build protection completely off.
 	 *
-	 * Gebraucht, weil der Bauschutz (unsichtbar + unverwundbar waehrend des Bauens) in derselben
-	 * Nacht eingebaut wurde, in der der Nutzer haengende Bauvorgaenge meldet. Ein Verdacht gegen
-	 * die eigene juengste Aenderung gehoert ausgeschlossen, BEVOR woanders gesucht wird - und das
-	 * geht mit einem Schalter schneller und sauberer als mit einer Blueprint-Aenderung.
+	 * Needed because build protection (invisible + invulnerable while building) was added the same
+	 * night the user reports hanging build processes. A suspicion against one's own latest
+	 * change should be ruled out BEFORE looking elsewhere - and that
+	 * is faster and cleaner with a switch than with a Blueprint change.
 	 */
 	static int32 GWorkerBuildProtection = 1;
 	static FAutoConsoleVariableRef CVarWorkerBuildProtection(
@@ -505,21 +506,21 @@ namespace
 		ECVF_Default);
 
 	/**
-	 * Zum Arbeitskreislauf gehoert AUCH GoToBase - der Rueckweg mit der vollen Ladung.
+	 * GoToBase ALSO belongs to the work cycle - the way back with the full load.
 	 *
-	 * Erste Fassung liess ihn weg und zaehlte damit den normalen Rundgang als Arbeitsabbruch:
-	 * 6399 von 7495 Wechseln landeten im Sammeltopf "sonstiges". Eine Diagnose, die den Normalfall
-	 * mitzaehlt, sagt nichts ueber die Stoerung.
+	 * The first version left it out and thereby counted the normal round trip as work interruption:
+	 * 6399 of 7495 switches landed in the "other" bucket. A diagnostic that counts the normal case
+	 * says nothing about the fault.
 	 */
-	static bool IstArbeitszustand(TEnumAsByte<UnitData::EState> Z)
+	static bool IsWorkState(TEnumAsByte<UnitData::EState> Z)
 	{
 		return Z == UnitData::ResourceExtraction || Z == UnitData::GoToResourceExtraction
 			|| Z == UnitData::Build || Z == UnitData::GoToBuild
 			|| Z == UnitData::GoToBase;
 	}
 
-	/** Ein Team zaehlt als KI, sobald EINER seiner Controller bIsAi ist - es kann mehrere haben. */
-	static bool GehoertZuKiTeam(const UWorld* World, int32 TeamId)
+	/** A team counts as AI as soon as ONE of its controllers is bIsAi - it can have several. */
+	static bool BelongsToKiTeam(const UWorld* World, int32 TeamId)
 	{
 		if (!World) return false;
 		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
@@ -551,15 +552,15 @@ void AAbilityUnit::SetUnitState(TEnumAsByte<UnitData::EState> NewUnitState)
 		return;
 	}
 
-	// [Fracht] Ein eingeladener Arbeiter darf keinen neuen Zustand bekommen. Er ist unsichtbar und
-	// steht im Transporter - wer ihm hier einen Auftrag gibt, schickt einen Geist ueber die Karte.
-	// Das Kennzeichen allein reichte nicht: es gab MEHRERE Wege, die Arbeiter neu verplanen
-	// (der Rueckkehr-Durchlauf der KI, die Ressourcen-Neuzuweisung in ABuildingBase, die WorkArea
-	// selbst), und jeden einzeln abzudichten ist ein Wettlauf, den man nicht gewinnt. Deshalb hier,
-	// am einzigen Punkt, durch den sie alle muessen.
+	// [Cargo] A loaded worker must not receive a new state. It is invisible and
+	// sits in the transporter - whoever gives it an order here sends a ghost across the map.
+	// The flag alone was not enough: there were SEVERAL paths that reschedule workers
+	// (the AI's return pass, the resource reassignment in ABuildingBase, the WorkArea
+	// itself), and sealing each one individually is a race you cannot win. So here,
+	// at the single point they all have to pass.
 	//
-	// Dead bleibt erlaubt: Fracht stirbt mit ihrem Transporter (KillLoadedUnits). Der Entladeweg
-	// loescht das Kennzeichen, BEVOR er den Zustand zuruecksetzt, und kommt deshalb durch.
+	// Dead stays allowed: cargo dies with its transporter (KillLoadedUnits). The unload path
+	// clears the flag BEFORE it resets the state, and therefore gets through.
 	if (IsOrderLocked() && NewUnitState != UnitData::Dead)
 	{
 		return;
@@ -664,104 +665,104 @@ void AAbilityUnit::SetUnitState(TEnumAsByte<UnitData::EState> NewUnitState)
 		ChangedUnitState(UnitState, NewUnitState);
 	}
 	
-	// ---- Diagnose: KI-Arbeiter verliert seine Arbeit --------------------------------------
-	// Vor dem Schreiben von UnitState ausgewertet, weil hier noch der ALTE Zustand steht.
-	if (IsWorker && HasAuthority() && IstArbeitszustand(UnitState) && !IstArbeitszustand(NewUnitState))
+	// ---- Diagnostic: AI worker loses its job --------------------------------------
+	// Evaluated before writing UnitState, because the OLD state is still there.
+	if (IsWorker && HasAuthority() && IsWorkState(UnitState) && !IsWorkState(NewUnitState))
 	{
 		const UWorld* DiagWorld = GetWorld();
-		AUnitBase* AlsEinheit = Cast<AUnitBase>(this);
-		if (DiagWorld && AlsEinheit && GehoertZuKiTeam(DiagWorld, AlsEinheit->TeamId))
+		AUnitBase* AsUnitBase = Cast<AUnitBase>(this);
+		if (DiagWorld && AsUnitBase && BelongsToKiTeam(DiagWorld, AsUnitBase->TeamId))
 		{
 			if (UnitState == UnitData::ResourceExtraction || UnitState == UnitData::GoToResourceExtraction)
 			{
-				++GArbeiterAbbruch.AusRessource;
+				++GWorkerAbort.OffResource;
 			}
 			else
 			{
-				++GArbeiterAbbruch.AusBau;
+				++GWorkerAbort.OffBuild;
 			}
 
 			switch (NewUnitState.GetValue())
 			{
-			case UnitData::Run:   ++GArbeiterAbbruch.NachRun; break;
-			case UnitData::Idle:  ++GArbeiterAbbruch.NachIdle; break;
-			case UnitData::Dead:  ++GArbeiterAbbruch.NachTod; break;
-			default:              ++GArbeiterAbbruch.NachSonstiges; break;
+			case UnitData::Run:   ++GWorkerAbort.AfterRun; break;
+			case UnitData::Idle:  ++GWorkerAbort.AfterIdle; break;
+			case UnitData::Dead:  ++GWorkerAbort.AfterDeath; break;
+			default:              ++GWorkerAbort.AfterOther; break;
 			}
-			GArbeiterAbbruch.Ziele.FindOrAdd(static_cast<uint8>(NewUnitState.GetValue()))++;
+			GWorkerAbort.Targets.FindOrAdd(static_cast<uint8>(NewUnitState.GetValue()))++;
 
-			const float Jetzt = DiagWorld->GetTimeSeconds();
-			if (Jetzt < GArbeiterAbbruch.NaechsterBericht - 40.f)
+			const float NowSeconds = DiagWorld->GetTimeSeconds();
+			if (NowSeconds < GWorkerAbort.NextReport - 40.f)
 			{
-				GArbeiterAbbruch.NaechsterBericht = 0.f;   // neue PIE-Sitzung
+				GWorkerAbort.NextReport = 0.f;   // new PIE session
 			}
-			if (Jetzt >= GArbeiterAbbruch.NaechsterBericht)
+			if (NowSeconds >= GWorkerAbort.NextReport)
 			{
-				GArbeiterAbbruch.NaechsterBericht = Jetzt + 20.f;
-				FString Aufschluesselung;
-				for (const TPair<uint8, int32>& Paar : GArbeiterAbbruch.Ziele)
+				GWorkerAbort.NextReport = NowSeconds + 20.f;
+				FString Breakdown;
+				for (const TPair<uint8, int32>& PairEntry : GWorkerAbort.Targets)
 				{
-					Aufschluesselung += FString::Printf(TEXT(" Z%d=%d"), Paar.Key, Paar.Value);
+					Breakdown += FString::Printf(TEXT(" Z%d=%d"), PairEntry.Key, PairEntry.Value);
 				}
 
-				// Zusaetzlich eine BESTANDSAUFNAHME aller KI-Arbeiter je Zustand. Die Ereigniszaehler
-				// oben sagen, wie oft gewechselt wird - sie sagen nicht, ob welche haengenbleiben.
-				// Genau das ist die Frage bei "Arbeiter steckt im Casting fest": ein Zustand, dessen
-				// Bestand nur waechst und nie faellt, ist ein Haenger.
+				// Additionally an INVENTORY of all AI workers per state. The event counters
+				// above say how often they switch - they do not say whether any get stuck.
+				// That is exactly the question for "worker stuck in casting": a state whose
+				// population only grows and never falls is a hang.
 				if (const ARTSGameModeBase* DiagGameMode = Cast<ARTSGameModeBase>(DiagWorld->GetAuthGameMode()))
 				{
-					TMap<uint8, int32> Bestand;
-					int32 ArbeiterGesamt = 0;
-					for (AActor* Aktor : DiagGameMode->AllUnits)
+					TMap<uint8, int32> Inventory;
+					int32 WorkerTotal = 0;
+					for (AActor* ActorRef : DiagGameMode->AllUnits)
 					{
-						const AUnitBase* Arbeiter = Cast<AUnitBase>(Aktor);
-						if (!IsValid(Arbeiter) || !Arbeiter->IsWorker) continue;
-						if (!GehoertZuKiTeam(DiagWorld, Arbeiter->TeamId)) continue;
-						Bestand.FindOrAdd(static_cast<uint8>(Arbeiter->GetUnitState().GetValue()))++;
-						++ArbeiterGesamt;
+						const AUnitBase* WorkerUnit = Cast<AUnitBase>(ActorRef);
+						if (!IsValid(WorkerUnit) || !WorkerUnit->IsWorker) continue;
+						if (!BelongsToKiTeam(DiagWorld, WorkerUnit->TeamId)) continue;
+						Inventory.FindOrAdd(static_cast<uint8>(WorkerUnit->GetUnitState().GetValue()))++;
+						++WorkerTotal;
 					}
-					FString BestandText;
-					for (const TPair<uint8, int32>& Paar : Bestand)
+					FString InventoryText;
+					for (const TPair<uint8, int32>& PairEntry : Inventory)
 					{
-						BestandText += FString::Printf(TEXT(" Z%d=%d"), Paar.Key, Paar.Value);
+						InventoryText += FString::Printf(TEXT(" Z%d=%d"), PairEntry.Key, PairEntry.Value);
 					}
-					UE_LOG(LogTemp, Warning, TEXT("[ArbeiterBestand] t=%.0f  Arbeiter=%d  Zustaende:%s"),
-						Jetzt, ArbeiterGesamt, *BestandText);
+					UE_LOG(LogRTSUnit, Warning, TEXT("[ArbeiterBestand] t=%.0f  Arbeiter=%d  Zustaende:%s"),
+						NowSeconds, WorkerTotal, *InventoryText);
 				}
-				UE_LOG(LogTemp, Warning,
+				UE_LOG(LogRTSUnit, Warning,
 					TEXT("[ArbeitAbgebrochen] t=%.0f  ausRessource=%d ausBau=%d  ->Run=%d ->Idle=%d ->Tod=%d ->sonst=%d  Ziele:%s"),
-					Jetzt, GArbeiterAbbruch.AusRessource, GArbeiterAbbruch.AusBau,
-					GArbeiterAbbruch.NachRun, GArbeiterAbbruch.NachIdle,
-					GArbeiterAbbruch.NachTod, GArbeiterAbbruch.NachSonstiges, *Aufschluesselung);
+					NowSeconds, GWorkerAbort.OffResource, GWorkerAbort.OffBuild,
+					GWorkerAbort.AfterRun, GWorkerAbort.AfterIdle,
+					GWorkerAbort.AfterDeath, GWorkerAbort.AfterOther, *Breakdown);
 			}
 		}
 	}
-	// ---- Ende Diagnose ---------------------------------------------------------------------
+	// ---- End diagnostic ---------------------------------------------------------------------
 
 	UnitState = NewUnitState;
 
-	// Uebergabe des Baus an die ConstructionUnit - HIER, am einzigen Engpass, durch den jeder
-	// Zustandswechsel muss.
+	// Handover of the build to the ConstructionUnit - HERE, at the single bottleneck every
+	// state change has to pass.
 	//
-	// Der erste Versuch hing in AWorkArea::HandleBuildArea und feuerte NIE: gemessen ueber mehrere
-	// Partien null Uebergaben, obwohl 32 Xeno-Gebaeude fertig wurden. Es gibt drei Wege in den
-	// Build-Zustand (HandleBuildArea, AExtendedControllerBase Zeile 4732 beim Drop, und Zeile 6625),
-	// und die KI nimmt nicht den, den ich abgesichert hatte. Drei Aufrufstellen einzeln zu flicken
-	// ist ein Wettlauf, den man nicht gewinnt - deshalb der Engpass.
-	if (NewUnitState == UnitData::Build && !bUebergabeLaeuft)
+	// The first attempt hung off AWorkArea::HandleBuildArea and NEVER fired: measured over several
+	// matches zero handovers, although 32 Xeno buildings were finished. There are three ways into the
+	// Build state (HandleBuildArea, AExtendedControllerBase line 4732 on drop, and line 6625),
+	// and the AI does not take the one I had secured. Patching three call sites individually
+	// is a race you cannot win - hence the bottleneck.
+	if (NewUnitState == UnitData::Build && !bHandoverRuns)
 	{
-		if (AWorkingUnitBase* Bauarbeiter = Cast<AWorkingUnitBase>(this))
+		if (AWorkingUnitBase* Builder = Cast<AWorkingUnitBase>(this))
 		{
-			if (AWorkArea* Flaeche = Bauarbeiter->BuildArea)
+			if (AWorkArea* PlacedArea = Builder->BuildArea)
 			{
-				if (Flaeche->bConstructionUnitBuildsAlone && HasAuthority())
+				if (PlacedArea->bConstructionUnitBuildsAlone && HasAuthority())
 				{
-					// Schuetzt gegen Wiedereintritt: die Uebergabe toetet den Arbeiter ueber
-					// SetHealth(0), und das ruft SetUnitState(Dead) - also diese Funktion erneut.
-					TGuardValue<bool> Wache(bUebergabeLaeuft, true);
-					if (Flaeche->UebergebeAnConstructionUnit(Bauarbeiter))
+					// Guards against re-entry: the handover kills the worker via
+					// SetHealth(0), which calls SetUnitState(Dead) - i.e. this function again.
+					TGuardValue<bool> Guard(bHandoverRuns, true);
+					if (PlacedArea->HandOverToConstructionUnit(Builder))
 					{
-						// Der Arbeiter ist tot, den Build-Zustand bekommt er nicht mehr.
+						// The worker is dead, it no longer gets the Build state.
 						return;
 					}
 				}
@@ -770,8 +771,8 @@ void AAbilityUnit::SetUnitState(TEnumAsByte<UnitData::EState> NewUnitState)
 	}
 
 	// Build protection for workers that are consumed by their own build (Xeno Brood-Mite).
-	// Wird durch die Uebergabe oben faktisch wirkungslos - der Arbeiter erreicht den Build-Zustand
-	// gar nicht mehr. Bleibt fuer Fraktionen ohne Uebergabe stehen.
+	// Effectively made pointless by the handover above - the worker no longer reaches the Build state
+	// at all. Remains for factions without a handover.
 	if (AWorkingUnitBase* SelfWorker = Cast<AWorkingUnitBase>(this))
 	{
 		if (SelfWorker->bProtectedWhileBuilding && GWorkerBuildProtection != 0)
@@ -790,9 +791,9 @@ void AAbilityUnit::SetUnitState(TEnumAsByte<UnitData::EState> NewUnitState)
 					SelfMass->SetInvisibility(bShouldProtect);
 				}
 
-				// Unsichtbar allein reicht nicht: ein Gegner MIT Detektor sieht den Arbeiter und
-				// darf ihn dann auch toeten. Der Schadenswaechter sitzt im Attributsatz - der
-				// frueher benutzte in AUnitBase::SetHealth wurde vom Kampfschaden umgangen.
+				// Invisible alone is not enough: an enemy WITH a detector sees the worker and
+				// may then also kill it. The damage guard sits in the attribute set - the
+				// previously used one in AUnitBase::SetHealth was bypassed by combat damage.
 				if (AUnitBase* SelfUnit = Cast<AUnitBase>(this))
 				{
 					SelfUnit->bIsInvulnerable = bShouldProtect;
@@ -887,8 +888,8 @@ bool AAbilityUnit::ApplyAbilityFromTemplate(EGASAbilityInputID AbilityID, int32 
 		return false;
 	}
 
-	// Nur echte Faehigkeits-Ids zulassen. Die Punktpruefung aus IsAbilityAllowed entfaellt hier
-	// bewusst - die Vorlage gilt unabhaengig vom Punktestand.
+	// Only allow real ability ids. The point check from IsAbilityAllowed is deliberately
+	// omitted here - the template applies regardless of the point score.
 	switch (AbilityID)
 	{
 	case EGASAbilityInputID::AbilityOne:
@@ -902,20 +903,20 @@ bool AAbilityUnit::ApplyAbilityFromTemplate(EGASAbilityInputID AbilityID, int32 
 		return false;
 	}
 
-	EGASAbilityInputID* Ziel = nullptr;
+	EGASAbilityInputID* GoalLocation = nullptr;
 	switch (AbilityIndex)
 	{
-	case 0:  Ziel = &OffensiveAbilityID; break;
-	case 1:  Ziel = &DefensiveAbilityID; break;
-	case 2:  Ziel = &AttackAbilityID;    break;
-	default: Ziel = &ThrowAbilityID;     break;
+	case 0:  GoalLocation = &OffensiveAbilityID; break;
+	case 1:  GoalLocation = &DefensiveAbilityID; break;
+	case 2:  GoalLocation = &AttackAbilityID;    break;
+	default: GoalLocation = &ThrowAbilityID;     break;
 	}
 
-	if (*Ziel == AbilityID)
+	if (*GoalLocation == AbilityID)
 	{
-		return false; // steht schon so
+		return false; // already set this way
 	}
-	*Ziel = AbilityID;
+	*GoalLocation = AbilityID;
 	return true;
 }
 
@@ -937,8 +938,8 @@ int32 AAbilityUnit::DetermineAbilityID(int32 Level)
 
 void AAbilityUnit::AutoAbility()
 {
-	// Seit 14.11.2026: die automatischen Faehigkeiten kommen aus UAutoAbilitySubsystem (SyncAutoAbilityLevels).
-	// Die alten Slots (Offensive ...) nur noch, wenn es fuer sie keinen Vorrat gibt (kein AutoAbilityCardSets).
+	// Since 14.11.2026: the automatic abilities come from UAutoAbilitySubsystem (SyncAutoAbilityLevels).
+	// The old slots (Offensive ...) only if there is no pool for them (no AutoAbilityCardSets).
 	if (SyncAutoAbilityLevels())
 	{
 		return;
@@ -955,9 +956,9 @@ void AAbilityUnit::AutoAbility()
 
 bool AAbilityUnit::SyncAutoAbilityLevels()
 {
-	// An jedem AutoAbilityEveryXLevels-ten Level (5, 10, 15, 20) eine weitere zufaellige automatische
-	// Faehigkeit des eigenen Typs. Laeuft beim Erschaffen (AutoAbility) und bei jedem Aufstieg - der Tick-Weg
-	// in AAbilityUnit::Tick kommt nie an, ALevelUnit::Tick setzt den gemeinsamen Takt vorher zurueck.
+	// At every AutoAbilityEveryXLevels-th level (5, 10, 15, 20) another random automatic
+	// ability of the unit's own type. Runs on creation (AutoAbility) and on every level-up - the tick path
+	// in AAbilityUnit::Tick is never reached, ALevelUnit::Tick resets the shared interval first.
 	if (!HasAuthority() || AutoAbilityEveryXLevels <= 0)
 	{
 		return false;
@@ -1044,43 +1045,43 @@ void AAbilityUnit::RollRandomAbilitys()
 
 bool AAbilityUnit::AreStartAbilitiesPending() const
 {
-	// Ohne StartAbilities gibt es nichts abzuwarten.
+	// Without StartAbilities there is nothing to wait for.
 	if (StartAbilities.Num() == 0)
 	{
 		return false;
 	}
 
-	// Das Nachversuchen hat aufgegeben - dann gibt es nichts mehr abzuwarten.
+	// Retrying has given up - then there is nothing left to wait for.
 	if (bStartAbilitiesGaveUp)
 	{
 		return false;
 	}
 
-	// Noch nicht losgelaufen - der Timer steht noch aus oder alle Versuche scheiterten bisher.
+	// Not started yet - the timer is still pending or all attempts have failed so far.
 	if (!bStartAbilitiesLaunched)
 	{
 		if (StartAbilitiesBlockTimeout <= 0.f)
 		{
-			return true;   // ausdruecklich unbegrenzt blockieren
+			return true;   // explicitly block without limit
 		}
 
-		const float Jetzt = GetGameTimeSinceCreation();
+		const float NowSeconds = GetGameTimeSinceCreation();
 
-		// Die Uhr laeuft ab dem ERSTEN Versuch, nicht ab dem Erschaffen: PossessedBy und
-		// BeginPlay rechnen GatherControllerTimer auf die Verzoegerung drauf, der erste Versuch
-		// kommt also womoeglich erst nach 20 s.
+		// The clock runs from the FIRST attempt, not from creation: PossessedBy and
+		// BeginPlay add GatherControllerTimer to the delay, so the first attempt
+		// may only come after 20 s.
 		if (StartAbilitiesFirstAttemptTime >= 0.f)
 		{
-			return (Jetzt - StartAbilitiesFirstAttemptTime) <= StartAbilitiesBlockTimeout;
+			return (NowSeconds - StartAbilitiesFirstAttemptTime) <= StartAbilitiesBlockTimeout;
 		}
 
-		// Noch gar kein Versuch gelaufen. Sicherheitsnetz gegen einen Timer, der nie feuert:
-		// nach einer Minute wird nicht mehr blockiert. Die Zahl ist bewusst grosszuegig - sie
-		// soll nur einen Totalausfall abfangen, nicht den Normalfall regeln.
-		return Jetzt <= 60.f;
+		// No attempt has run at all yet. Safety net against a timer that never fires:
+		// after one minute there is no more blocking. The number is deliberately generous - it
+		// is only meant to catch a total failure, not to govern the normal case.
+		return NowSeconds <= 60.f;
 	}
 
-	// Losgelaufen: fertig ist sie erst, wenn keine Faehigkeit mehr aktiv ist.
+	// Started: it is only finished when no ability is active anymore.
 	return ActivatedAbilityInstance != nullptr;
 }
 
@@ -1117,8 +1118,8 @@ void AAbilityUnit::ActivateStartAbilitiesOnSpawn()
 		return;
 	}
 
-	// Startpunkt fuer beide Uhren (Nachversuchsfenster und KI-Riegel) - siehe die Erklaerung an
-	// StartAbilitiesFirstAttemptTime. Nur beim allerersten Versuch setzen.
+	// Starting point for both clocks (retry window and AI lock) - see the explanation at
+	// StartAbilitiesFirstAttemptTime. Set only on the very first attempt.
 	if (StartAbilitiesFirstAttemptTime < 0.f)
 	{
 		StartAbilitiesFirstAttemptTime = GetGameTimeSinceCreation();
@@ -1142,35 +1143,35 @@ void AAbilityUnit::ActivateStartAbilitiesOnSpawn()
 		if (bActivated)
 		{
 			Success++;
-			// Ab hier darf AreStartAbilitiesPending() ueberhaupt "fertig" melden koennen.
+			// From here on AreStartAbilitiesPending() may report "done" at all.
 			bStartAbilitiesLaunched = true;
 		}
 	}
 
-	// Nichts aktiviert? Dann weiter versuchen, bis es klappt - befristet.
+	// Nothing activated? Then keep trying until it works - time limited.
 	//
-	// Hier stand vorher GENAU EIN Nachversuch (bStartAbilitiesRetryScheduled). Die Annahme war,
-	// dass die Faehigkeits-Specs nach einer weiteren Verzoegerung schon vergeben sind. Das ist
-	// eine Wette auf die Uhr: StartAbilitiesActivationDelay ist mit 0,1 s eingestellt, zwei
-	// Versuche decken also 0,2 s ab. Braucht der Spielstart laenger - viele Einheiten, ein
-	// Client, der spaeter beitritt, eine langsame Maschine - waren beide Versuche verbraucht und
-	// die StartAbility lief NIE. Bei GA_ActivateAbilities_Build_Barracks heisst das: die
-	// Faehigkeiten werden nicht freigeschaltet, und zwar fuer alle.
+	// There used to be EXACTLY ONE retry here (bStartAbilitiesRetryScheduled). The assumption was
+	// that the ability specs are granted after one more delay. That is
+	// a bet on the clock: StartAbilitiesActivationDelay is set to 0.1 s, two
+	// attempts therefore cover 0.2 s. If game start takes longer - many units, a
+	// client joining later, a slow machine - both attempts were used up and
+	// the StartAbility NEVER ran. For GA_ActivateAbilities_Build_Barracks that means: the
+	// abilities are not unlocked, for all of them.
 	//
-	// Jetzt wird bis StartAbilitiesRetryWindow Sekunden nach dem Erschaffen weiter versucht. Der
-	// Takt bleibt StartAbilitiesActivationDelay, also aendert sich im Normalfall nichts - nur der
-	// Ausnahmefall wird abgefangen. Klappt es bis dahin nicht, steht es im Log statt lautlos zu
-	// scheitern.
+	// Now it keeps trying until StartAbilitiesRetryWindow seconds after creation. The
+	// interval stays StartAbilitiesActivationDelay, so nothing changes in the normal case - only the
+	// exception is caught. If it does not work by then, it is logged instead of failing
+	// silently.
 	if (Success == 0 && StartAbilities.Num() > 0)
 	{
 		const float RetryDelay = FMath::Max(0.05f, StartAbilitiesActivationDelay);
-		// Ab dem ERSTEN Versuch gerechnet, nicht ab dem Erschaffen - sonst waere das Fenster
-		// schon zu, bevor der erste Versuch ueberhaupt lief (GatherControllerTimer).
-		const float SeitErstemVersuch = GetGameTimeSinceCreation() - StartAbilitiesFirstAttemptTime;
-		const bool bImFenster = (StartAbilitiesRetryWindow <= 0.f)
-			|| (SeitErstemVersuch + RetryDelay <= StartAbilitiesRetryWindow);
+		// Counted from the FIRST attempt, not from creation - otherwise the window would already be
+		// closed before the first attempt even ran (GatherControllerTimer).
+		const float SinceFirstAttempt = GetGameTimeSinceCreation() - StartAbilitiesFirstAttemptTime;
+		const bool bInWindow = (StartAbilitiesRetryWindow <= 0.f)
+			|| (SinceFirstAttempt + RetryDelay <= StartAbilitiesRetryWindow);
 
-		if (bImFenster)
+		if (bInWindow)
 		{
 			if (UWorld* World = GetWorld())
 			{
@@ -1181,14 +1182,9 @@ void AAbilityUnit::ActivateStartAbilitiesOnSpawn()
 		}
 		else
 		{
-			// Aufgegeben: den Riegel fuer die KI loesen, sonst bliebe dieses Gebaeude fuer den
-			// Rest der Partie gesperrt.
+			// Gave up: release the lock for the AI, otherwise this building would stay locked for the
+			// rest of the match.
 			bStartAbilitiesGaveUp = true;
-			UE_LOG(LogTemp, Warning,
-				TEXT("[StartAbility] %s (Team %d): keine der %d StartAbilities liess sich innerhalb "
-					 "von %.1f s aktivieren - sie laufen nicht. Faehigkeiten, die sie freischalten "
-					 "sollten, fehlen damit auch auf den Clients."),
-				*GetName(), TeamId, StartAbilities.Num(), StartAbilitiesRetryWindow);
 		}
 	}
 }

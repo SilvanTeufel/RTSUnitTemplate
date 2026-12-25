@@ -131,6 +131,28 @@ struct FMassVertexTurret3D
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (ClampMin = "-90", ClampMax = "90"))
 	float MaxPitch = 89.f;
+
+	// Swivelling engine instead of a gun (VTOL nozzles, DatastreamTransport 20.12.2026): no target, no shots - the
+	// pitch follows the unit's horizontal speed while it is in the air: SpeedPitchAtStand hovering on the spot,
+	// 0 at SpeedForLevel and faster, linear in between (half speed = half the angle). On the ground 0 (yaw always 0).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	bool bPitchBySpeed = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bPitchBySpeed", ClampMin = "-90", ClampMax = "90"))
+	float SpeedPitchAtStand = 90.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bPitchBySpeed", ClampMin = "1"))
+	float SpeedForLevel = 600.f;
+
+	// Seconds to close most of the gap to the wanted pitch (a heavy engine swivels slower than a gun turns).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bPitchBySpeed", ClampMin = "0"))
+	float SpeedPitchTurnDuration = 0.6f;
+
+	// Components of the unit actor (by name, e.g. the engine flames Niagara / Niagara_B) that turn with this turret
+	// around Pivot - same yaw / pitch as the material, from their Blueprint transform. Relative to their parent, so
+	// they have to hang on the actor root (actor space, like Pivot).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret")
+	TArray<FName> AttachedComponents;
 };
 
 // Several turrets in the ONE unit mesh that turn in 3D (yaw + pitch), each in its own material slot
@@ -165,6 +187,29 @@ struct FMassVertexTurrets3DSettings
 	// Seconds the last aim point is kept when the target is missing (between attacks, short target switches).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Turret", meta = (EditCondition = "bEnabled", ClampMin = "0"))
 	float HoldAimSeconds = 1.5f;
+};
+
+// Engine / thruster effects that ignite only once the unit has some speed (ShardInterceptor 20.12.2026): the named
+// components (Niagara) are shown above IgniteSpeed and hidden again below ExtinguishSpeed (hysteresis, no flicker at
+// the threshold). Speed = horizontal position change, smoothed (~0.3 s), so it works on clients too. HiddenInGame like
+// the Blueprint did before - the fog of war keeps owning Visibility.
+USTRUCT(BlueprintType)
+struct FMassThrusterEffectSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Thruster")
+	bool bEnabled = false;
+
+	// Component names on the unit actor (e.g. Niagara_A, Niagara_B).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Thruster", meta = (EditCondition = "bEnabled"))
+	TArray<FName> ComponentNames = { TEXT("Niagara_A"), TEXT("Niagara_B") };
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Thruster", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float IgniteSpeed = 250.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Thruster", meta = (EditCondition = "bEnabled", ClampMin = "0"))
+	float ExtinguishSpeed = 150.f;
 };
 
 // Arm and weapon of a vertex-animated unit raise / lower toward the target (pitch only - the unit itself turns
@@ -289,7 +334,7 @@ struct FMassVertexAimSettings
 	bool bOnlyWhileAttacking = true;
 };
 
-// Delegate-Definition
+// Delegate definition
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnMassArchetypeBuilding, AActor* /*Owner*/, TArray<const UScriptStruct*>& /*FragmentsAndTags*/);
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
@@ -393,6 +438,10 @@ public:
 
 	
 	void InitializeMassEntityStatsFromOwner(FMassEntityManager& EntityManager, FMassEntityHandle EntityHandle, AActor* OwnerActor); // <<< ADD THIS
+	/** InitializeMassEntityStatsFromOwner steps (22.12.2026, moved out unchanged). */
+	void InitializeEffectAreaStatsFromOwner(FMassEntityManager& EntityManager, FMassEntityHandle EntityHandle, AActor* OwnerActor);
+	void InitializeCharacteristicsFromOwner(FMassEntityManager& EntityManager, FMassEntityHandle EntityHandle, AActor* OwnerActor,
+		struct FMassAgentCharacteristicsFragment& CharFragRef, class AUnitBase* UnitOwner, class UAttributeSetBase* UnitAttributes);
 
 	// Getter for the handle
 	FMassEntityHandle GetMassEntityHandle() const { return MassEntityHandle; }
@@ -408,10 +457,10 @@ public:
 	float LoseSightRadius = 2500.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
-	float LoseSightRadiusFaktor = 2.f;
+	float LoseSightRadiusFactor = 2.f;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
-	float LoseSightRadiusFaktorTimer = 2.f;
+	float LoseSightRadiusFactorTimer = 2.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass")
 	float DespawnTime = 10.0f;
@@ -494,6 +543,10 @@ public:
 	/** Several ball turrets in the material, yaw + pitch, filtered by flying / ground target - see FMassVertexTurrets3DSettings. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Turret")
 	FMassVertexTurrets3DSettings VertexTurrets3D;
+
+	/** Engine effects shown only above a speed threshold - see FMassThrusterEffectSettings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Visual")
+	FMassThrusterEffectSettings ThrusterEffects;
 
 	/** Arm + weapon raise / lower toward the target in the material - see FMassVertexAimSettings. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Turret")

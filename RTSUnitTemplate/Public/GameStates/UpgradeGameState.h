@@ -39,31 +39,31 @@ struct FTeamUpgrades : public FFastArraySerializer
 };
 
 /**
- * Punktevorrat und investierte Stufen EINES Teams.
- *
- * Bis zum 20.09.2026 lag beides je Einheit (ALevelUnit::AttributeTreePoints und
- * ::AttributeTreeNodes). Das trug nicht: die Anzeige las den Topf der einen Einheit, das
- * Investieren buchte auf einer anderen, und jede neu gespawnte Einheit fing bei null an.
- * Der Vorrat gehoert deshalb ans Team - die Wirkung an den Tag des Knotens.
- *
- * Liegt bewusst im GameState und nicht in einem Subsystem: Subsysteme replizieren nicht
- * (das war die Ursache des Verbuendeten-Healthbar-Flackerns), das Widget zeichnet aber auf
- * dem Client.
- */
+  * Point stock and invested levels of ONE team.
+  *
+  * Until 20.09.2026 both were per unit (ALevelUnit::AttributeTreePoints and
+  * ::AttributeTreeNodes). That did not work: the display read the pot of one unit, the
+  * investment booked on another, and every newly spawned unit started at zero.
+  * So the stock belongs to the team - the effect to the node's tag.
+  *
+  * Deliberately in the GameState and not in a subsystem: subsystems do not replicate
+  * (that was the cause of the allied health bar flicker), but the widget draws on
+  * the client.
+  */
 USTRUCT(BlueprintType)
 struct FTeamAttributeTree
 {
     GENERATED_BODY()
 
-    /** Freie Punkte des Teams. */
+    /** Free points of the team. */
     UPROPERTY(BlueprintReadOnly, Category = "Attribute Tree")
     int32 AvailablePoints = 0;
 
-    /** Bereits ausgegebene Punkte - Grundlage der Rueckerstattung beim Zuruecksetzen. */
+    /** Points already spent - basis for the refund on reset. */
     UPROPERTY(BlueprintReadOnly, Category = "Attribute Tree")
     int32 UsedPoints = 0;
 
-    /** Investierte Stufen je Knoten. Nur Knoten mit mehr als 0 Punkten stehen drin. */
+    /** Invested levels per node. Only nodes with more than 0 points are in here. */
     UPROPERTY(BlueprintReadOnly, Category = "Attribute Tree")
     TArray<FAttributeTreeNodeState> Nodes;
 };
@@ -119,10 +119,10 @@ class RTSUNITTEMPLATE_API AUpgradeGameState : public AResourceGameState
 
 public:
     // ----------------------------------------------------------------------
-    //  Automatische Faehigkeiten je Team (14.11.2026). Karten (UStartLoadoutComponent::
-    //  AutoAbilityCardSets) und Auto-Knoten des Attributbaums schalten eine UAutoAbility fuer
-    //  einen Einheitentyp frei; UAutoAbilitySubsystem verteilt sie an die Einheiten. Repliziert,
-    //  weil Baum-Tooltips und Karten auf dem Client zeigen, was gezogen wurde.
+    //  Automatic abilities per team (14.11.2026). Cards (UStartLoadoutComponent::
+    //  AutoAbilityCardSets) and auto nodes of the attribute tree unlock a UAutoAbility for
+    //  a unit type; UAutoAbilitySubsystem distributes them to the units. Replicated,
+    //  because tree tooltips and cards on the client show what was drawn.
     // ----------------------------------------------------------------------
 
     UPROPERTY(ReplicatedUsing = OnRep_AutoAbilities, VisibleAnywhere, BlueprintReadOnly, Category = "Auto Abilities")
@@ -195,11 +195,11 @@ public:
     void ResearchUpgradeByName(int32 TeamId, FString UpgradeName);
 
     // ----------------------------------------------------------------------
-    //  Attributbaum je Team
+    //  Attribute tree per team
     //
-    //  Indiziert wie TeamUpgradesArray: TeamIndex = TeamId - 1, TeamId beginnt bei 1.
-    //  Alle Schreibzugriffe nur auf dem Server; die Replikation traegt das Ergebnis zum
-    //  Client, wo das Widget zeichnet.
+    //  Indexed like TeamUpgradesArray: TeamIndex = TeamId - 1, TeamId starts at 1.
+    //  All write access only on the server; replication carries the result to the
+    //  client, where the widget draws.
     // ----------------------------------------------------------------------
 
     UPROPERTY(ReplicatedUsing = OnRep_TeamAttributeTrees, VisibleAnywhere, BlueprintReadOnly, Category = "Attribute Tree")
@@ -208,82 +208,82 @@ public:
     UFUNCTION()
     void OnRep_TeamAttributeTrees();
 
-    /** Legt Punkte in den Topf des Teams. Nur Server. */
+    /** Puts points into the team's pot. Server only. */
     UFUNCTION(BlueprintCallable, Category = "Attribute Tree")
     void GrantTeamAttributeTreePoints(int32 TeamId, int32 Count);
 
-    /** Freie Punkte des Teams. 0, wenn das Team noch keinen Eintrag hat. */
+    /** Free points of the team. 0 if the team has no entry yet. */
     UFUNCTION(BlueprintPure, Category = "Attribute Tree")
     int32 GetTeamAttributeTreePoints(int32 TeamId) const;
 
-    /** Bereits ausgegebene Punkte des Teams. */
+    /** Points of the team already spent. */
     UFUNCTION(BlueprintPure, Category = "Attribute Tree")
     int32 GetTeamUsedAttributeTreePoints(int32 TeamId) const;
 
-    /** In diesen Knoten investierte Stufen des Teams (0, wenn nie investiert). */
+    /** Levels the team invested in this node (0 if never invested). */
     UFUNCTION(BlueprintPure, Category = "Attribute Tree")
     int32 GetTeamAttributeTreeNodePoints(int32 TeamId, FName NodeId) const;
 
-    /** Alle investierten Knoten des Teams - Grundlage der Nachvergabe an neu gespawnte Einheiten. */
+    /** All invested nodes of the team - basis for applying them to newly spawned units. */
     UFUNCTION(BlueprintPure, Category = "Attribute Tree")
     TArray<FAttributeTreeNodeState> GetTeamAttributeTreeNodes(int32 TeamId) const;
 
     /**
-     * Bucht EINEN Punkt auf den Knoten und zieht ihn vom Vorrat ab. Nur Server.
-     *
-     * Prueft NUR die Buchhaltung (Vorrat vorhanden, MaxPoints nicht ueberschritten). Ob der
-     * Knoten freigeschaltet ist, entscheidet der Aufrufer - nur er kennt die DataTable.
-     *
-     * @return true, wenn tatsaechlich gebucht wurde.
-     */
+      * Books ONE point onto the node and deducts it from the stock. Server only.
+      *
+      * Checks ONLY the bookkeeping (stock available, MaxPoints not exceeded). Whether the
+      * node is unlocked is decided by the caller - only it knows the DataTable.
+      *
+      * @return true if it was actually booked.
+      */
     UFUNCTION(BlueprintCallable, Category = "Attribute Tree")
     bool InvestTeamAttributeTreeNode(int32 TeamId, FName NodeId, int32 MaxPoints);
 
-    /** Erstattet alle ausgegebenen Punkte und leert die Knoten des Teams. Nur Server. */
+    /** Refunds all spent points and empties the team's nodes. Server only. */
     UFUNCTION(BlueprintCallable, Category = "Attribute Tree")
     void ResetTeamAttributeTree(int32 TeamId);
 
     /**
-     * Die Baumtabelle des Teams - die erste Einheit des Teams, die eine traegt.
-     *
-     * Der Baum ist fuer alle Einheiten eines Teams dieselbe Tabelle; welche Einheit sie liefert,
-     * ist deshalb gleichgueltig.
-     */
+      * The team's tree table - the first unit of the team that carries one.
+      *
+      * The tree is the same table for all units of a team; which unit provides it
+      * therefore does not matter.
+      */
     UFUNCTION(BlueprintPure, Category = "Attribute Tree")
     const UDataTable* FindTeamAttributeTreeTable(int32 TeamId) const;
 
     /**
-     * Ist der Knoten im Baum DES TEAMS freigeschaltet?
-     *
-     * Bewusst am Teamstand geprueft und nicht an einer Einheit: seit der Umstellung auf den
-     * gemeinsamen Topf gehoert die Vorbedingung dem Team. Eine Einheit, die spaeter dazukommt,
-     * hat einen leeren eigenen Baum und wuerde jede Pruefung an sich selbst nicht bestehen.
-     */
+      * Is the node unlocked in THE TEAM's tree?
+      *
+      * Deliberately checked against the team state and not a unit: since the switch to the
+      * shared pot the precondition belongs to the team. A unit that joins later
+      * has an empty tree of its own and would fail every check against itself.
+      */
     UFUNCTION(BlueprintPure, Category = "Attribute Tree")
     bool IsTeamAttributeTreeNodeUnlocked(int32 TeamId, FName NodeId) const;
 
     // ----------------------------------------------------------------------
-    //  Talentpause (01.11.2026): bekommt ein Team einen neuen Punkt, haelt das Spiel an, bis
-    //  jedes wartende Team gewaehlt hat oder die Zeit abgelaufen ist. Nur Server. Die Clients
-    //  erfahren es ueber ACameraControllerBase::Client_BeginTalentPause / Client_EndTalentPause -
-    //  RPCs statt Replikation, weil in der Pause die Weltzeit steht und Properties darum nicht
-    //  zuverlaessig nachkommen.
+    //  Talent pause (01.11.2026): when a team gets a new point, the game halts until
+    //  every waiting team has chosen or the time has run out. Server only. The clients
+    //  learn of it via ACameraControllerBase::Client_BeginTalentPause / Client_EndTalentPause -
+    //  RPCs instead of replication, because world time stands still during the pause and properties
+    //  therefore do not reliably arrive.
     // ----------------------------------------------------------------------
 
     /**
-     * Haelt das Spiel an (oder verlaengert die Liste der wartenden Teams einer laufenden Pause)
-     * und laesst beim Team des Anfragenden den Attributbaum aufgehen. Eine Pause, die schon aus
-     * dem Menue kommt, bleibt unberuehrt - dann passiert nichts.
-     */
+      * Pauses the game (or extends the list of waiting teams of a running pause)
+      * and opens the attribute tree for the requester's team. A pause that already came from
+      * the menu stays untouched - then nothing happens.
+      */
     void RequestTalentPause(class ACameraControllerBase* Requester, float Seconds);
 
     /**
-     * Das Team hat einen Punkt investiert. Fertig ist es erst, wenn es keine Punkte mehr hat (oder
-     * nichts mehr investierbar ist) - ist es dann das letzte wartende, geht es weiter.
-     */
+      * The team has invested a point. It is only done when it has no points left (or
+      * nothing is investable anymore) - if it is then the last waiting one, the game continues.
+      */
     void NotifyTalentPauseChoice(int32 TeamId);
 
-    /** Beendet die Talentpause sofort (Zeit abgelaufen oder alle haben gewaehlt). */
+    /** Ends the talent pause immediately (time up or all have chosen). */
     void EndTalentPause(const TCHAR* Reason);
 
     bool IsTalentPauseActive() const { return bTalentPauseActive; }
@@ -291,11 +291,11 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
     /**
-     * So lange (Echtzeit) laeuft das Spiel nach der Ankuendigung noch weiter, bevor es steht.
-     * Die Clients stellen die Musik in der Zeit auf UI-Sound um: haelt die Engine zuerst an,
-     * pausiert sie die Musik fest bis zum Ende der Pause - und deren Spielzeit laeuft als UI-Sound
-     * trotzdem weiter, so dass am Liedende das naechste Lied kam (gemeldet 02.11.2026).
-     */
+      * The game keeps running this long (real time) after the announcement before it halts.
+      * The clients switch the music to UI sound during this time: if the engine pauses first,
+      * it pauses the music firmly until the pause ends - and its play time still keeps running
+      * as UI sound, so that at the end of the song the next one came (reported 02.11.2026).
+      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Attribute Tree")
     float TalentPauseAudioLeadSeconds = 0.3f;
 
@@ -312,13 +312,13 @@ private:
     /** The running talent pause has no time limit (single player, bTalentPauseTimeLimitOnlyInMultiplayer). */
     bool bTalentPauseUnlimited = false;
 
-    /** Steht das Spiel schon (SetPause erfolgt)? Davor laeuft nur die Vorlaufzeit. */
+    /** Is the game already halted (SetPause done)? Before that only the lead time runs. */
     bool bTalentPauseFrozen = false;
 
-    /** Echtzeit, zu der das Spiel angehalten wird. */
+    /** Real time at which the game is paused. */
     double TalentPauseFreezeTime = 0.0;
 
-    /** Wer die Pause angestossen hat (fuer SetPause). */
+    /** Who triggered the pause (for SetPause). */
     TWeakObjectPtr<class ACameraControllerBase> TalentPauseRequester;
 
     /** Teams whose tree auto abilities were drawn. */
@@ -326,26 +326,26 @@ private:
 
     void AutoAbilitiesChanged();
 
-    /** Hat das Team noch Punkte und etwas, worin es sie stecken kann? */
+    /** Does the team still have points and something to put them into? */
     bool TeamCanStillInvest(int32 TeamId) const;
 
-    /** Ende der Pause in Echtzeit (FPlatformTime) - die Weltzeit steht ja. */
+    /** End of the pause in real time (FPlatformTime) - world time stands still. */
     double TalentPauseEndTime = 0.0;
 
-    /** Teams, die noch waehlen sollen. */
+    /** Teams that still have to choose. */
     TSet<int32> TalentPauseWaitingTeams;
 
-    /** Laeuft auch in der Pause (anders als der TimerManager der Welt). */
+    /** Also runs during the pause (unlike the world's TimerManager). */
     FTSTicker::FDelegateHandle TalentPauseTicker;
 
     bool TickTalentPause(float DeltaTime);
 
-    /** CanUnpause der Pause: so hebt das Pausemenue die Talentpause nicht vorzeitig auf. */
+    /** CanUnpause of the pause: so the pause menu does not lift the talent pause early. */
     bool CanUnpauseTalentPause();
 
-    /** Sorgt dafuer, dass es den Eintrag gibt, und gibt ihn zurueck. Nur Server. */
+    /** Makes sure the entry exists and returns it. Server only. */
     FTeamAttributeTree* FindOrAddTeamAttributeTree(int32 TeamId);
 
-    /** Nur-Lese-Zugriff ohne Anlegen; nullptr, wenn das Team keinen Eintrag hat. */
+    /** Read-only access without creating; nullptr if the team has no entry. */
     const FTeamAttributeTree* FindTeamAttributeTree(int32 TeamId) const;
 };

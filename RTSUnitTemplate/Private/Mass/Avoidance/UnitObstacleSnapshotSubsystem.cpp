@@ -27,8 +27,8 @@ void UUnitObstacleSnapshotSubsystem::Rebuild(const FNavigationObstacleHashGrid2D
 void UUnitObstacleSnapshotSubsystem::ResetAgents()
 {
 	check(IsInGameThread());
-	// Nur die Belegtmarke loeschen statt das Feld zu verkleinern: die Groesse pendelt sich nach
-	// wenigen Bildern auf den Hoechststand ein, danach faellt keine Speicheranforderung mehr an.
+	// Only clear the occupied mark instead of shrinking the array: after a few frames the size
+	// settles at the peak, after that no more memory allocations occur.
 	for (FUnitObstacleAgentSnapshot& Entry : Agents)
 	{
 		Entry.bOccupied = false;
@@ -77,10 +77,10 @@ void UUnitObstacleSnapshotProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 	ProcessorRequirements.AddSubsystemRequirement<UMassNavigationSubsystem>(EMassFragmentAccess::ReadOnly);
 	ProcessorRequirements.AddSubsystemRequirement<UUnitObstacleSnapshotSubsystem>(EMassFragmentAccess::ReadWrite);
 
-	// Nachbardaten einsammeln. Lage und Radius sind Pflicht - der Ausweichcode las beide frueher
-	// ohne Absicherung (GetFragmentDataChecked / GetFragmentData), setzte ihr Vorhandensein also
-	// ohnehin voraus. Die uebrigen drei sind optional, weil der alte Code sie ueber
-	// GetFragmentDataPtr holte und auf nullptr geprueft hat.
+	// Collect neighbour data. Position and radius are mandatory - the avoidance code used to read both
+	// without safeguard (GetFragmentDataChecked / GetFragmentData), so it already assumed their presence
+	// anyway. The other three are optional, because the old code fetched them via
+	// GetFragmentDataPtr and checked for nullptr.
 	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FAgentRadiusFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
@@ -93,7 +93,7 @@ void UUnitObstacleSnapshotProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 
 void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitObstacleSnapshotProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UUnitObstacleSnapshotProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitObstacleSnapshotProcessor);
 
 	const UMassNavigationSubsystem* NavSubsystem = Context.GetSubsystem<UMassNavigationSubsystem>();
@@ -105,9 +105,9 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 
 	Snapshot->Rebuild(NavSubsystem->GetObstacleGrid());
 
-	// Zweiter Teil: die Fragmentdaten der Nachbarn. Siehe FUnitObstacleAgentSnapshot - ohne sie
-	// muesste UUnitMovingAvoidanceProcessor weiterhin lebende EntityViews ueber FREMDE Entitaeten
-	// bauen und koennte deshalb nicht parallel laufen.
+	// Second part: the neighbours' fragment data. See FUnitObstacleAgentSnapshot - without it
+	// UUnitMovingAvoidanceProcessor would still have to build live EntityViews over FOREIGN entities
+	// and therefore could not run in parallel.
 	Snapshot->ResetAgents();
 	// RTS.Avoid.UseBoxRadius (UnitMovingAvoidanceProcessor.cpp): vehicles are a pill of their box for the others.
 	static IConsoleVariable* UseBoxRadiusVar = IConsoleManager::Get().FindConsoleVariable(TEXT("RTS.Avoid.UseBoxRadius"));
@@ -122,7 +122,7 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 		const TConstArrayView<FMassAvoidanceColliderFragment> ColliderList = ChunkContext.GetFragmentView<FMassAvoidanceColliderFragment>();
 		const TConstArrayView<FMassAgentCharacteristicsFragment> CharList = ChunkContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
 
-		// Optionale Fragmente liefern eine LEERE Sicht, wenn der Archetyp sie nicht hat.
+		// Optional fragments deliver an EMPTY view if the archetype does not have them.
 		const bool bHasVelocity = VelocityList.Num() > 0;
 		const bool bHasMoveTarget = MoveTargetList.Num() > 0;
 		const bool bHasColliderFragment = ColliderList.Num() > 0;
@@ -141,8 +141,8 @@ void UUnitObstacleSnapshotProcessor::Execute(FMassEntityManager& EntityManager, 
 			Data.bIsVehicle = Data.PushWeight >= RTSPushWeight::HeavyRatio;
 			Data.bIdleState = bIdleChunk;
 
-			// Genau die Bedeutung aus dem alten Code: bCanAvoid == "hat ueberhaupt ein
-			// Bewegungsziel", und ohne Bewegungsziel gilt der Nachbar als beweglich.
+			// Exactly the meaning from the old code: bCanAvoid == "has a move target at
+			// all", and without a move target the neighbour counts as movable.
 			Data.bCanAvoid = bHasMoveTarget;
 			Data.bIsMoving = bHasMoveTarget
 				? (MoveTargetList[i].GetCurrentAction() == EMassMovementAction::Move)

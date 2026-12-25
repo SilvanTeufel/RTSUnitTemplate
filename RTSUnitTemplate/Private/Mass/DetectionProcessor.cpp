@@ -1,9 +1,10 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/DetectionProcessor.h" // Passe Pfad an
+#include "Mass/DetectionProcessor.h" // Adjust the path
+#include "Core/RTSLog.h"
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
 #include "MassCommonFragments.h"
-#include "MassEntityUtils.h" // Für Schleifen über alle Entitäten (ineffizient!)
+#include "MassEntityUtils.h" // For loops over all entities (inefficient!)
 #include "MassSignalSubsystem.h"
 #include "Mass/UnitMassTag.h"
 #include "Mass/Signals/MySignals.h"
@@ -14,6 +15,7 @@
 #include "Mass/Signals/UnitSignalingProcessor.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "HAL/IConsoleManager.h"
+#include "AI/BehaviorTree/RTSAITeamRegistry.h"
 
 // DIAGNOSE 20.12.2026 (boss cocoons with Health > 0 were never attacked): every 2 s, for each effect area in the
 // target list, the nearest enemy detector and every check of the target scan. 0 = off.
@@ -23,11 +25,30 @@ static TAutoConsoleVariable<int32> CVarRTS_DiagEffectAreaTarget(
 	TEXT("1 = log why effect areas (e.g. boss cocoons) are or are not picked as targets ([EATarget])."),
 	ECVF_Default);
 
+// Focus-fire micro for AI teams (21.12.2026). Among enemies inside attack range an AI unit takes the one with
+// the least health instead of the nearest, so the team kills one target after another instead of spreading
+// damage. Only teams registered in FRTSAITeamRegistry (marked by the AI decision task, never a human's team)
+// are affected; player units keep the nearest-target rule. 0 = off.
+static TAutoConsoleVariable<int32> CVarRTS_AIMicroFocus(
+	TEXT("rts.ai.micro.focus"),
+	1,
+	TEXT("1 = AI-team units focus the weakest enemy in attack range (player teams unaffected). 0 = nearest target like the player."),
+	ECVF_Default);
 
+// Measurement aid: bit mask of teams that may use the focus micro (default -1 = every AI team). The AI registry
+// still applies on top, so a human team is never affected whatever the mask says.
+static TAutoConsoleVariable<int32> CVarRTS_AIMicroFocusTeamMask(
+	TEXT("rts.ai.micro.focus.teammask"),
+	-1,
+	TEXT("Bit mask of AI teams using focus-fire micro (bit i = team i). -1 = all AI teams."),
+	ECVF_Default);
+
+// An AI unit keeps its current in-range target unless a candidate has less than this share of its health.
+static constexpr float AIMicroFocusSwitchRatio = 0.6f;
 
 UDetectionProcessor::UDetectionProcessor(): EntityQuery()
 {
-    // Sollte vor der State Machine laufen
+    // Should run before the state machine
     ProcessingPhase = EMassProcessingPhase::PostPhysics;
     bAutoRegisterWithProcessingPhases = true;
     ExecutionFlags = static_cast<int32>(EProcessorExecutionFlags::All);
@@ -96,7 +117,7 @@ void UDetectionProcessor::InjectCurrentTargetIfMissing(const FDetectorUnitInfo& 
             {
                 const FMassCombatStatsFragment* TgtStats = EntityManager.GetFragmentDataPtr<FMassCombatStatsFragment>(CurrentTargetEntity);
                 
-                // NEW: Allianz-Prüfung hier! Wenn das aktuelle Ziel alliiert ist, fügen wir es gar nicht erst zu TargetUnits hinzu.
+                // NEW: alliance check here! If the current target is allied, we do not add it to TargetUnits at all.
                 if (TgtStats && DetectorInfo.Alliance && (DetectorInfo.Alliance->AlliedTeamsMask & (1LL << TgtStats->TeamId)) && !DetectorInfo.TargetFrag->IsFocusedOnTarget)
                 {
                     return;
@@ -131,13 +152,13 @@ void UDetectionProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>&
 {
     // Tell the base class which signal we care about:
     EntityQuery.Initialize(EntityManager);
-    // Dieser Prozessor läuft für alle Einheiten, die Ziele erfassen sollen
+    // This processor runs for all units that should acquire targets
     EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
-    EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadWrite); // Ziel schreiben
-    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Eigene Stats lesen
+    EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadWrite); // Write target
+    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Read own stats
     EntityQuery.AddRequirement<FMassSightFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FMassAllianceFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::All);
-    EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly); // Eigene Fähigkeiten lesen
+    EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly); // Read own abilities
     EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddTagRequirement<FMassStateDetectTag>(EMassFragmentPresence::All);
     EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
@@ -151,7 +172,7 @@ void UDetectionProcessor::Execute(
     FMassEntityManager&   EntityManager,
     FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UDetectionProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UDetectionProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UDetectionProcessor);
 
 
@@ -287,24 +308,7 @@ void UDetectionProcessor::Execute(
                         if (D < NearestDistSq) { NearestDistSq = D; Nearest = &Det; }
                     }
                 }
-                UE_LOG(LogTemp, Warning,
-                    TEXT("[EATarget] area %d team %d hp %.0f age %.1f sinceDeath %.1f flying %d invisible %d radius %.0f | nearest enemy detector %d at %.0f: sight %.0f canAttack %d onlyGround %d onlyFlying %d focused %d target %d valid %d allied %d"),
-                    Tgt.Entity.Index, Tgt.Stats->TeamId, Tgt.Stats->Health,
-                    DiagNow - Tgt.State->BirthTime, DiagNow - Tgt.State->DeathTime,
-                    Tgt.Char ? (Tgt.Char->bIsFlying ? 1 : 0) : -1, Tgt.Char ? (Tgt.Char->bIsInvisible ? 1 : 0) : -1,
-                    Tgt.Char ? Tgt.Char->CapsuleRadius : -1.f,
-                    Nearest ? Nearest->Entity.Index : -1, Nearest ? FMath::Sqrt(NearestDistSq) : -1.f,
-                    Nearest ? Nearest->Stats->SightRadius : -1.f,
-                    Nearest ? (Nearest->State->CanAttack ? 1 : 0) : -1,
-                    Nearest && Nearest->Char ? (Nearest->Char->bCanOnlyAttackGround ? 1 : 0) : -1,
-                    Nearest && Nearest->Char ? (Nearest->Char->bCanOnlyAttackFlying ? 1 : 0) : -1,
-                    Nearest ? (Nearest->TargetFrag->IsFocusedOnTarget ? 1 : 0) : -1,
-                    Nearest ? Nearest->TargetFrag->TargetEntity.Index : -1,
-                    Nearest ? (Nearest->TargetFrag->bHasValidTarget ? 1 : 0) : -1,
-                    Nearest && Nearest->Alliance ? ((Nearest->Alliance->AlliedTeamsMask & (1LL << Tgt.Stats->TeamId)) ? 1 : 0) : -1);
             }
-            UE_LOG(LogTemp, Warning, TEXT("[EATarget] potential areas %d, areas in target list %d, detectors %d"),
-                DiagPotentialAreas, TargetAreas, DetectorUnits.Num());
         }
     }
 
@@ -312,6 +316,12 @@ void UDetectionProcessor::Execute(
     TArray<FMassEntityHandle> AlertNeighbours; // detectors that found a new enemy this pass (AllyAlertRadius)
     TArray<FMassSignalPayload> PendingSignals;
     PendingSignals.Reserve(DetectorUnits.Num());
+
+    // AI teams that use focus-fire micro this pass. Server / standalone only - the client follows the server's targets.
+    const int32 FocusTeamFilter = CVarRTS_AIMicroFocusTeamMask.GetValueOnGameThread();
+    const uint64 AIFocusTeamMask = (CVarRTS_AIMicroFocus.GetValueOnGameThread() != 0 && World->GetNetMode() != NM_Client)
+        ? (FRTSAITeamRegistry::GetAITeamMask(World) & (FocusTeamFilter == -1 ? ~0ull : static_cast<uint64>(static_cast<uint32>(FocusTeamFilter))))
+        : 0;
 
     for (auto& Det : DetectorUnits)
     {
@@ -330,6 +340,14 @@ void UDetectionProcessor::Execute(
         float BestCandidateDistSq = 0.f;
         const int32 DetectorTeamId = Det.Stats->TeamId;
 
+        // Focus-fire micro (AI teams only, see CVarRTS_AIMicroFocus).
+        const bool bFocusMicro = DetectorTeamId >= 0 && DetectorTeamId < 64
+            && (AIFocusTeamMask & (1ull << DetectorTeamId)) != 0;
+        bool bBestInAttackRange = false;
+        float BestCandidateHealth = TNumericLimits<float>::Max();
+        bool bCurrentInAttackRange = false;
+        float CurrentTargetHealth = -1.f;
+
         if (!Det.State->CanAttack)
         {
             Det.TargetFrag->TargetEntity.Reset();
@@ -339,7 +357,7 @@ void UDetectionProcessor::Execute(
         
         InjectCurrentTargetIfMissing(Det, TargetUnits, EntityManager);
 
-        // Schutz vor Client-Flapping:
+        // Protection against client flapping:
         if (World->GetNetMode() == NM_Client && Det.TargetFrag->bHasValidTarget && Det.TargetFrag->TargetEntity.IsSet())
         {
             if (EntityManager.IsEntityActive(Det.TargetFrag->TargetEntity))
@@ -349,7 +367,7 @@ void UDetectionProcessor::Execute(
                     const FVector TgtLoc = TgtXf->GetTransform().GetLocation();
                     Det.TargetFrag->LastKnownLocation = TgtLoc;
 
-                    // Prüfe, ob das Ziel noch grob in Sichtweite ist (mit Puffer für Replikations-Differenzen)
+                    // Check whether the target is still roughly in sight range (with a buffer for replication differences)
                     const float DistSq = FVector::DistSquared2D(Det.Location, TgtLoc);
                     const float LoseSightSq = FMath::Square(Det.Stats->LoseSightRadius * 1.5f);
 
@@ -362,7 +380,7 @@ void UDetectionProcessor::Execute(
 
                     if (DistSq < LoseSightSq && !bIsAllied)
                     {
-                        continue; // Bleibe beim vom Server vorgegebenen Ziel
+                        continue; // Stick to the target given by the server
                     }
                 }
             }
@@ -506,10 +524,19 @@ void UDetectionProcessor::Execute(
 
                 const bool bNewTargetCanAttack = Tgt.State->CanAttack;
 
+                // Focus micro: is this enemy inside the detector's attack range (capsules included)?
+                const bool bInAttackRange = bFocusMicro
+                    && DistSq <= FMath::Square(Det.Stats->AttackRange + DetCapsule + TgtCapsule);
+                if (bFocusMicro && Tgt.Entity == Det.TargetFrag->TargetEntity && Tgt.Stats->Health > 0)
+                {
+                    bCurrentInAttackRange = bInAttackRange;
+                    CurrentTargetHealth = Tgt.Stats->Health;
+                }
+
                 // “new” target if within effective sight radius and closer than previous best, and alive
                 if (DistSq < EffectiveSightSq && DistSq >= EffectiveMinRangeSq && Tgt.Stats->Health > 0)
                 {
-                    // NEU: Verhindere sofortiges Wiederfinden von vom Server verworfenen Zielen (Hysterese am Sichtrand)
+                    // NEW: prevent immediately re-finding targets discarded by the server (hysteresis at the sight edge)
                     if (World->GetNetMode() == NM_Client && !Det.TargetFrag->bHasValidTarget && Det.TargetFrag->TargetEntity == Tgt.Entity)
                     {
                         continue;
@@ -531,7 +558,24 @@ void UDetectionProcessor::Execute(
                         // If both have same attack priority, pick closer
                         else if (bCurrentTargetCanAttack == bNewTargetCanAttack)
                         {
-                            if (DistSq < BestCandidateDistSq)
+                            if (bFocusMicro)
+                            {
+                                // AI focus fire: in range beats out of range; in range the weakest wins,
+                                // out of range the nearest (unchanged).
+                                if (bInAttackRange != bBestInAttackRange)
+                                {
+                                    bBetterPriority = bInAttackRange;
+                                }
+                                else if (bInAttackRange)
+                                {
+                                    bBetterPriority = Tgt.Stats->Health < BestCandidateHealth;
+                                }
+                                else
+                                {
+                                    bBetterPriority = DistSq < BestCandidateDistSq;
+                                }
+                            }
+                            else if (DistSq < BestCandidateDistSq)
                             {
                                 bBetterPriority = true;
                             }
@@ -546,6 +590,8 @@ void UDetectionProcessor::Execute(
                         bHasBestCandidate    = true;
                         BestCandidateDistSq  = DistSq;
                         bCurrentTargetCanAttack = bNewTargetCanAttack;
+                        bBestInAttackRange   = bInAttackRange;
+                        BestCandidateHealth  = Tgt.Stats->Health;
                     }
                 }
 
@@ -557,14 +603,14 @@ void UDetectionProcessor::Execute(
     
                     if (Tgt.Entity == Det.TargetFrag->TargetEntity && DistSq < EffectiveLoseSightSq && DistSq >= EffectiveMinRangeSq && Tgt.Stats->Health > 0 && !bIsAllied)
                     {
-                        // NEU: Auf dem Client respektieren wir den Server-Verlust. 
-                        // Wenn der Server das Ziel verworfen hat (bHasValidTarget == false), beleben wir es hier nicht lokal wieder.
+                        // NEW: on the client we respect the server's loss.
+                        // If the server discarded the target (bHasValidTarget == false), we do not revive it locally here.
                         if (World->GetNetMode() == NM_Client && !Det.TargetFrag->bHasValidTarget)
                         {
                             continue;
                         }
 
-                        CurrentLocation      = Tgt.Location; // KRITISCH: Muss gesetzt werden!
+                        CurrentLocation      = Tgt.Location; // CRITICAL: must be set!
                         bCurrentStillViable  = true;
                     }
                 }
@@ -594,6 +640,15 @@ void UDetectionProcessor::Execute(
             }
         }
 
+        // Focus micro hysteresis: a unit already shooting at an enemy in range only switches for a clearly weaker
+        // one. Without it every damage tick could reshuffle "the weakest" and each switch restarts the attack.
+        if (bFocusMicro && bFoundNew && bCurrentStillViable && bCurrentInAttackRange && CurrentTargetHealth > 0.f
+            && BestEntity != Det.TargetFrag->TargetEntity
+            && !(bBestInAttackRange && BestCandidateHealth < CurrentTargetHealth * AIMicroFocusSwitchRatio))
+        {
+            bFoundNew = false;
+        }
+
         // 4) Update target fragment
         if (bFoundNew && (BestEntity != Det.TargetFrag->TargetEntity || !Det.TargetFrag->bHasValidTarget))
         {
@@ -618,7 +673,7 @@ void UDetectionProcessor::Execute(
         }
         else
         {
-            // Auf dem Client behalten wir das TargetEntity als Gedächtnis für die Hysterese am Sichtrand
+            // On the client we keep the TargetEntity as memory for the hysteresis at the sight edge
             if (World->GetNetMode() != NM_Client)
             {
                 Det.TargetFrag->TargetEntity.Reset();

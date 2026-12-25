@@ -2,6 +2,7 @@
 
 
 #include "Characters/Unit/TransportUnit.h"
+#include "Core/RTSLog.h"
 
 #include "Controller/PlayerController/ExtendedControllerBase.h"
 #include "Controller/PlayerController/ControllerBase.h"
@@ -14,7 +15,7 @@
 #include "MassEntityManager.h"
 #include "Mass/MassUnitVisualFragments.h"
 #include "Mass/MassActorBindingComponent.h"
-#include "Subsystems/UnitVisualManager.h"
+#include "System/UnitVisualManager.h"
 #include "Actors/Waypoint.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Engine/DataTable.h"
@@ -43,10 +44,10 @@ void ATransportUnit::KillLoadedUnits()
 	// KillLoadedUnitsIfDestroyed
 	if (IsATransporter && KillLoadedUnitsIfDestroyed)
 	{
-		// Ueber eine KOPIE laufen: SetHealth(0) kann den Todesablauf ausloesen, und der
-		// nimmt die Einheit ihrerseits aus LoadedUnits. Dieselbe Falle wie unten.
-		const TArray<ATransportUnit*> Geladene = LoadedUnits;
-		for (ATransportUnit* LoadedUnit : Geladene)
+		// Iterate over a COPY: SetHealth(0) can trigger the death sequence, which
+		// in turn removes the unit from LoadedUnits. Same trap as below.
+		const TArray<ATransportUnit*> Loaded = LoadedUnits;
+		for (ATransportUnit* LoadedUnit : Loaded)
 		{
 			if (LoadedUnit)
 			{
@@ -56,17 +57,17 @@ void ATransportUnit::KillLoadedUnits()
 		}
 	}else if (IsATransporter)
 	{
-		// UnloadNextUnit() ruft LoadedUnits.RemoveAt(0) - die frueher hier stehende
-		// ranged-for-Schleife lief also ueber ein Array, das sie selbst verkuerzte:
+		// UnloadNextUnit() calls LoadedUnits.RemoveAt(0) - the ranged-for loop that used to be here
+		// thus iterated over an array it shortened itself:
 		//   Ensure condition failed: Array has changed during ranged-for iteration!
-		//   (Array.h:375, ausgeloest aus TransportUnit.cpp:46, gemessen 15.08.2026)
-		// Absicht war "alles sofort ausladen" - der Transporter stirbt gerade, und
-		// UnloadNextUnit setzt sich zwar selbst einen Folgetimer, der aber mit dem
-		// Actor stirbt und die restlichen Einheiten eingeschlossen zuruecklassen wuerde.
-		// Deshalb hier weiter entladen, solange etwas geladen ist. Die Zaehlgrenze
-		// schuetzt gegen eine Endlosschleife, falls ein Eintrag nicht entfernt wird.
-		int32 Sicherung = LoadedUnits.Num();
-		while (LoadedUnits.Num() > 0 && Sicherung-- > 0)
+		//   (Array.h:375, triggered from TransportUnit.cpp:46, measured 15.08.2026)
+		// The intent was "unload everything immediately" - the transporter is dying, and
+		// UnloadNextUnit does set itself a follow-up timer, but it dies with the
+		// actor and would leave the remaining units trapped.
+		// So keep unloading here as long as something is loaded. The count limit
+		// guards against an endless loop if an entry is not removed.
+		int32 Backup = LoadedUnits.Num();
+		while (LoadedUnits.Num() > 0 && Backup-- > 0)
 		{
 			UnloadNextUnit();
 		}
@@ -157,6 +158,7 @@ void ATransportUnit::UnloadAllUnits()
 	if (LandsToLoad() && HasAuthority() && LoadedUnits.Num() > 0 && !bLandedForLoad)
 	{
 		bUnloadWhenLanded = true;
+		bUnloadOnlyOneWhenLanded = false;
 		StartLandingForLoad();
 		return;
 	}
@@ -172,73 +174,111 @@ void ATransportUnit::UnloadAllUnits()
 
 void ATransportUnit::UnloadNextUnit()
 {
-	if (LoadedUnits.Num() > 0)
+	if (UnloadFrontUnit())
 	{
-		AUnitBase* LoadedUnit = Cast<AUnitBase>(LoadedUnits[0]);
-		
-		if (LoadedUnit)
-		{
-			CurrentUnitsLoaded = CurrentUnitsLoaded - LoadedUnit->UnitSpaceNeeded;
-			FVector BaseLocation  = GetMassActorLocation();
-			
-			float XOffset = FMath::RandRange(UnloadVariationMin, UnloadVariatioMax) * (FMath::RandBool() ? 1 : -1);
-			float YOffset = FMath::RandRange(UnloadVariationMin, UnloadVariatioMax) * (FMath::RandBool() ? 1 : -1);
-            
-			FVector UnloadLocation = BaseLocation  + FVector(XOffset, YOffset, 0.f);
-
-			// With a waypoint (rally point) the units come out on that side: same distance as the random
-			// offset above, along the direction to the waypoint, spread sideways. Without one, as before.
-			const AUnitBase* AsUnit = Cast<AUnitBase>(this);
-			const AWaypoint* Rally = AsUnit ? AsUnit->NextWaypoint : nullptr;
-			if (IsValid(Rally))
-			{
-				const FVector ToWaypoint = (Rally->GetActorLocation() - BaseLocation).GetSafeNormal2D();
-				if (!ToWaypoint.IsNearlyZero())
-				{
-					const FVector Side(-ToWaypoint.Y, ToWaypoint.X, 0.f);
-					const float Distance = FVector2D(XOffset, YOffset).Size();
-					const float Spread = FMath::RandRange(-UnloadVariationMin, UnloadVariationMin);
-					UnloadLocation = BaseLocation + ToWaypoint * Distance + Side * Spread;
-				}
-			}
-			
-			FVector TraceStart = UnloadLocation + FVector(0.f, 0.f, 1000.f);
-			FVector TraceEnd = UnloadLocation - FVector(0.f, 0.f, 2000.f);
-			FHitResult HitResult;
-			FCollisionQueryParams QueryParams;
-			QueryParams.AddIgnoredActor(this);
-			QueryParams.AddIgnoredActor(LoadedUnit);
-
-			if (GetWorld()->LineTraceSingleByChannel(HitResult, TraceStart, TraceEnd, ECC_Visibility, QueryParams))
-			{
-				float CapsuleHalfHeight = 0.f;
-				if (UCapsuleComponent* CapsuleComp = LoadedUnit->FindComponentByClass<UCapsuleComponent>())
-				{
-					CapsuleHalfHeight = CapsuleComp->GetScaledCapsuleHalfHeight();
-				}
-				UnloadLocation.Z = HitResult.Location.Z + CapsuleHalfHeight + 10.f;
-			}
-			else
-			{
-				UnloadLocation.Z += 100.f;
-			}
-			const FVector FinalUnloadLocation = UnloadLocation + UnloadOffset;
-			
-			
-			// Apply replicated unload effects so all clients update the unit consistently
-			MulticastApplyUnloadEffects(LoadedUnit, FinalUnloadLocation);
-			LoadedUnit->UpdateEntityStateOnUnload(FinalUnloadLocation);
-		}
-		
-		LoadedUnits.RemoveAt(0);
-		UnloadedUnit(LoadedUnits.Num());
-		OnLoadedUnitsChanged();
-		
 		GetWorld()->GetTimerManager().SetTimer(UnloadTimerHandle, this, &ATransportUnit::UnloadNextUnit, UnloadInterval, false);
 	}
 	else
 	{
 		GetWorld()->GetTimerManager().ClearTimer(UnloadTimerHandle);
+	}
+}
+
+bool ATransportUnit::UnloadFrontUnit()
+{
+	if (LoadedUnits.Num() == 0)
+	{
+		return false;
+	}
+	AUnitBase* LoadedUnit = Cast<AUnitBase>(LoadedUnits[0]);
+	
+	if (LoadedUnit)
+	{
+		CurrentUnitsLoaded = CurrentUnitsLoaded - LoadedUnit->UnitSpaceNeeded;
+		FVector BaseLocation  = GetMassActorLocation();
+		
+		float XOffset = FMath::RandRange(UnloadVariationMin, UnloadVariatioMax) * (FMath::RandBool() ? 1 : -1);
+		float YOffset = FMath::RandRange(UnloadVariationMin, UnloadVariatioMax) * (FMath::RandBool() ? 1 : -1);
+            
+		FVector UnloadLocation = BaseLocation  + FVector(XOffset, YOffset, 0.f);
+
+		// With a waypoint (rally point) the units come out on that side: same distance as the random
+		// offset above, along the direction to the waypoint, spread sideways. Without one, as before.
+		const AUnitBase* AsUnit = Cast<AUnitBase>(this);
+		const AWaypoint* Rally = AsUnit ? AsUnit->NextWaypoint : nullptr;
+		if (IsValid(Rally))
+		{
+			const FVector ToWaypoint = (Rally->GetActorLocation() - BaseLocation).GetSafeNormal2D();
+			if (!ToWaypoint.IsNearlyZero())
+			{
+				const FVector Side(-ToWaypoint.Y, ToWaypoint.X, 0.f);
+				const float Distance = FVector2D(XOffset, YOffset).Size();
+				const float Spread = FMath::RandRange(-UnloadVariationMin, UnloadVariationMin);
+				UnloadLocation = BaseLocation + ToWaypoint * Distance + Side * Spread;
+			}
+		}
+		
+		FVector TraceStart = UnloadLocation + FVector(0.f, 0.f, 1000.f);
+		FVector TraceEnd = UnloadLocation - FVector(0.f, 0.f, 2000.f);
+		FHitResult HitResult;
+		FCollisionQueryParams QueryParams;
+		QueryParams.AddIgnoredActor(this);
+		QueryParams.AddIgnoredActor(LoadedUnit);
+
+		if (GetWorld()->LineTraceSingleByChannel(HitResult, TraceStart, TraceEnd, ECC_Visibility, QueryParams))
+		{
+			float CapsuleHalfHeight = 0.f;
+			if (UCapsuleComponent* CapsuleComp = LoadedUnit->FindComponentByClass<UCapsuleComponent>())
+			{
+				CapsuleHalfHeight = CapsuleComp->GetScaledCapsuleHalfHeight();
+			}
+			UnloadLocation.Z = HitResult.Location.Z + CapsuleHalfHeight + 10.f;
+		}
+		else
+		{
+			UnloadLocation.Z += 100.f;
+		}
+		const FVector FinalUnloadLocation = UnloadLocation + UnloadOffset;
+		
+		
+		// Apply replicated unload effects so all clients update the unit consistently
+		MulticastApplyUnloadEffects(LoadedUnit, FinalUnloadLocation);
+		LoadedUnit->UpdateEntityStateOnUnload(FinalUnloadLocation);
+	}
+	
+	LoadedUnits.RemoveAt(0);
+	UnloadedUnit(LoadedUnits.Num());
+	OnLoadedUnitsChanged();
+	return true;
+}
+
+void ATransportUnit::UnloadSingleUnit()
+{
+	if (!IsATransporter || !HasAuthority() || LoadedUnits.Num() == 0) return;
+
+	// Already unloading everything one after another: nothing to add.
+	if (GetWorld()->GetTimerManager().IsTimerActive(UnloadTimerHandle)) return;
+
+	// A flying dropship lands first, then lets one unit out (TickLandForLoad).
+	if (LandsToLoad() && !bLandedForLoad)
+	{
+		if (!bUnloadWhenLanded)
+		{
+			bUnloadWhenLanded = true;
+			bUnloadOnlyOneWhenLanded = true;
+		}
+		StartLandingForLoad();
+		return;
+	}
+
+	UnloadFrontUnit();
+
+	if (LoadedUnits.Num() == 0 && TimerWidgetComp)
+	{
+		if (UUnitTimerWidget* TimerWidget = Cast<UUnitTimerWidget>(TimerWidgetComp->GetUserWidgetObject()))
+		{
+			TimerWidget->MyWidgetIsVisible = false;
+		}
 	}
 }
 
@@ -378,19 +418,19 @@ void ATransportUnit::MulticastApplyLoadEffects_Implementation(AUnitBase* UnitToL
 	UnitToLoad->UpdatePredictionFragment(TransporterLocation, 0.f);
 	UnitToLoad->StopMassMovement();
 
-	// Platzhalter ebenfalls auf Idle - NICHT den alten weiterreichen. Der Platzhalter ist die
-	// Antwort auf "was macht die Einheit, wenn sie hier fertig ist", und ein eingeladener Arbeiter
-	// trug darin noch seinen Ressourcenauftrag. Genau daraus hat ihn der Idle-Zweig wieder
-	// herausgeholt: unsichtbar, aber wieder bei der Arbeit.
+	// Set the placeholder to Idle too - do NOT pass on the old one. The placeholder is the
+	// answer to "what does the unit do when it is done here", and a loaded worker
+	// still carried its resource order in it. That is exactly from where the Idle branch
+	// pulled it back out: invisible, but back at work.
 	UnitToLoad->SwitchEntityTagByState(UnitData::Idle, UnitData::Idle);
 	UnitToLoad->UnitStatePlaceholder = UnitData::Idle;
 
 	UnitToLoad->EnableDynamicObstacle(false);
 	UnitToLoad->EditUnitDetectable(false);
 
-	// GANZ zum Schluss: ab hier ist die Einheit Fracht und nimmt keinen Auftrag mehr an - auch die
-	// Zeilen oben nicht, wenn sie andersherum stuenden (IsOrderLocked sperrt SetUnitState und
-	// SwitchEntityTagByState). Deshalb wird das Kennzeichen erst gesetzt, wenn alles gewirkt hat.
+	// At the VERY end: from here on the unit is cargo and accepts no more orders - not even the
+	// lines above if they were the other way round (IsOrderLocked blocks SetUnitState and
+	// SwitchEntityTagByState). That is why the flag is only set once everything has taken effect.
 	UnitToLoad->IsInsideTransport = true;
 }
 
@@ -485,7 +525,6 @@ void ATransportUnit::MulticastSetEnginesActive_Implementation(bool bActive)
 			++Switched;
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Dropship] %s: engines %s (%d)."), *GetName(), bActive ? TEXT("on") : TEXT("off"), Switched);
 }
 
 float ATransportUnit::GetHeightAboveGround() const
@@ -611,7 +650,15 @@ void ATransportUnit::TickLandForLoad()
 	if (bUnloadWhenLanded)
 	{
 		bUnloadWhenLanded = false;
-		UnloadAllUnits();
+		if (bUnloadOnlyOneWhenLanded)
+		{
+			bUnloadOnlyOneWhenLanded = false;
+			UnloadSingleUnit();
+		}
+		else
+		{
+			UnloadAllUnits();
+		}
 	}
 
 	// Who is still on the way? Units that got another order, died or boarded drop out.

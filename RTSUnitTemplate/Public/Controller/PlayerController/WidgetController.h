@@ -23,9 +23,9 @@ class RTSUNITTEMPLATE_API AWidgetController : public AControllerBase
 public:
 
 	// ------------------------------------------------------------------------------------------
-	// Entwickler-Hilfe. Wird vom UCheatWidget benutzt, um die aktuelle Siegbedingung zu erfuellen.
-	// Muss ueber den Server laufen: die Siegabwicklung sitzt im GameMode, und den gibt es auf
-	// einem Client gar nicht - ein Direktaufruf waere im Netzspiel wirkungslos.
+	// Developer help. Used by the UCheatWidget to fulfil the current victory condition.
+	// Must go via the server: victory handling sits in the GameMode, which does not exist
+	// on a client - a direct call would have no effect in a network game.
 	// ------------------------------------------------------------------------------------------
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "RTSUnitTemplate|Cheat")
 	void Server_CheatWinCurrentLevel();
@@ -36,14 +36,28 @@ public:
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 		void LoadLevel(const FString& SlotName);
 	
-	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
+	/**
+	 * Level up / reset talents / invest a point for the SELECTED units. Called on the owning client: it sends its own
+	 * selection to the server, because a remote client's selection does not exist there (these used to be server RPCs
+	 * reading the server-side SelectedUnits, so they only ever worked for the listen-server host).
+	 */
+	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 		void LevelUp();
 	
-	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
+	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 		void ResetTalents();
 
-	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
+	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 		void HandleInvestment(int32 InvestmentState);
+
+	UFUNCTION(Server, Reliable)
+		void Server_LevelUpUnits(const TArray<AUnitBase*>& Units);
+
+	UFUNCTION(Server, Reliable)
+		void Server_ResetTalentsUnits(const TArray<AUnitBase*>& Units);
+
+	UFUNCTION(Server, Reliable)
+		void Server_HandleInvestmentUnits(const TArray<AUnitBase*>& Units, int32 InvestmentState);
 
 
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
@@ -83,11 +97,11 @@ public:
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void SpendAbilityPointsByTag(EGASAbilityInputID AbilityID, int Ability, const int32 UnitIndex);
 
-	/** Die im AbilityChooser gewaehlte Tierklasse (Units.Tier.1-4), vom Widget gesetzt.
+	/** The unit class chosen in the AbilityChooser (Units.Tier.1-4), set by the widget.
 	 *
-	 *  Ist sie gueltig, schreibt SpendAbilityPointsByTag in die Vorlage DIESER Klasse statt
-	 *  in den TalentTag der angeklickten Einheit. Ohne das zeigten und setzten alle vier
-	 *  Reiter dasselbe, weil die Einheit beim Umschalten dieselbe bleibt. */
+	 *  If valid, SpendAbilityPointsByTag writes into the template of THIS class instead of
+	 *  into the TalentTag of the clicked unit. Without this all four tabs showed and set
+	 *  the same, because the unit stays the same when switching. */
 	UPROPERTY(BlueprintReadWrite, Category = RTSUnitTemplate)
 	FGameplayTag ChooserTierTag;
 
@@ -121,5 +135,15 @@ public:
 	/** Range limit for the automatic resource choice of this player's workers (uu, <= 0 = unlimited). Uses the server's team id. */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void Server_SetMaxResourceDistance(float Distance);
+protected:
+	/** Runs Action on every unit of the same team and TalentTag as the unit with UnitIndex (shared body of the *ByTag functions).
+	 *  Does nothing when this controller may not command that unit (see CanCommandUnit). */
+	void ForEachUnitSharingTalentTag(const int32 UnitIndex, TFunctionRef<void(AUnitBase*)> Action);
+
+	/**
+	 * Server-side guard of the unit RPCs: the local controller (listen-server host) and AI controllers may command any
+	 * unit, exactly as before; a remote client only units of its own team (SelectableTeamId).
+	 */
+	bool CanCommandUnit(const AUnitBase* Unit) const;
 };
 

@@ -1,9 +1,10 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Mass/Replication/ClientReplicationProcessor.h"
+#include "Core/RTSLog.h"
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CsvProfiler.h"
-#include "Mass/Traits/UnitReplicationFragments.h" // FUnitReplicatedTransformFragment::GetServerStillTime (unten definiert)
+#include "Mass/Traits/UnitReplicationFragments.h" // FUnitReplicatedTransformFragment::GetServerStillTime (defined below)
 
 // CVARs for ClientReplicationProcessor (client)
 static TAutoConsoleVariable<FString> CVarRTS_ClientRunIdleDiag(
@@ -80,9 +81,9 @@ static TAutoConsoleVariable<int32> CVarRTS_ClientSnapClearsPrediction(
 // as "stopped/blocked" and kills+damps the prediction -> units FREEZE. With the guard on, a stop/blocked conclusion
 // is only drawn on ticks where FRESH authoritative data actually arrived (ActualAuthMove > FreshEps).
 /**
- * Ab wie vielen Sekunden ohne jede gemeldete Serverbewegung der Server als STEHEND gilt (Client).
- * Ersetzt fuer Bremse und Reconciler die Zaehlung "Reconcile-Takte ohne Bewegung", die ein 5-Hz-
- * Datenloch nicht von einem stehenden Server unterscheiden konnte.
+ * Number of seconds without any reported server movement after which the server counts as STANDING (client).
+ * Replaces, for brake and reconciler, the counting of "reconcile ticks without movement", which could not
+ * distinguish a 5 Hz data gap from a standing server.
  */
 static TAutoConsoleVariable<float> CVarRTS_ClientServerStillTime(
     TEXT("RTS.ClientServerStillTime"),
@@ -117,7 +118,7 @@ static TAutoConsoleVariable<float> CVarRTS_ClientReplFreshEps(
 #include "Mass/Replication/UnitClientBubbleInfo.h"
 #include "Mass/UnitMassTag.h"
 #include "Mass/MassUnitVisualFragments.h"
-#include "Animations/UnitAnimationProcessor.h"   // RTSDiagIstAusgewaehlt
+#include "Animations/UnitAnimationProcessor.h"   // RTSDiagIsSelected
 #include "Characters/Unit/UnitBase.h"
 #include "Characters/Unit/SpawnerUnit.h"
 #include "Controller/PlayerController/ExtendedControllerBase.h"
@@ -182,7 +183,7 @@ void UClientReplicationProcessor::ConfigureQueries(const TSharedRef<FMassEntityM
 void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UClientReplicationProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UClientReplicationProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UClientReplicationProcessor);
 
 	if (bSkipReplication) return;
@@ -240,7 +241,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 	int32 Actions = 0;
 	int32 MaxActionsPerTick = CVarRTS_ClientReplication_BudgetPerTick.GetValueOnGameThread();
 
-	// 3) Hauptschleife: Replikation anwenden
+	// 3) Main loop: apply replication
 	EntityQuery.ForEachEntityChunk(Context, [this, AuthoritativeByUnitIndex, AuthoritativeByOwnerName, &EntityManager, &GlobalNetToEntity, LocalPC, World, AccumulatedDelta, &Context](FMassExecutionContext& ChunkCtx)
 	{
 		static TMap<TWeakObjectPtr<AActor>, int32> ZeroIdStreak;
@@ -283,7 +284,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 					FoundID = AuthoritativeByUnitIndex.Find(AsArea->AreaIndex);
 				}
 
-				if (!FoundID) // Fallback for Aktoren ohne Index
+				if (!FoundID) // Fallback for actors without an index
 				{
 					FoundID = AuthoritativeByOwnerName.Find(OwnerActor->GetFName());
 				}
@@ -296,10 +297,10 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 				}
 			}
 
-			// b) Replikations-Daten aus der Bubble holen
+			// b) Fetch replication data from the bubble
 			FTransform FinalXf = TransformList[EntityIdx].GetTransform();
 			bool bFromBubble = false;
-			double ItemArrivalTime = -1.0; // wann diese Serverlage WIRKLICH ankam (siehe StampClientArrival)
+			double ItemArrivalTime = -1.0; // when this server state ACTUALLY arrived (see StampClientArrival)
 
 			if (URTSWorldCacheSubsystem* CacheSub = World->GetSubsystem<URTSWorldCacheSubsystem>())
 			{
@@ -338,12 +339,6 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 								Last = DiagNow;
 								const FMassEntityHandle DiagEntity = ChunkCtx.GetEntity(EntityIdx);
 								const FMassClientPredictionFragment* DiagPred = EntityManager.GetFragmentDataPtr<FMassClientPredictionFragment>(DiagEntity);
-								UE_LOG(LogTemp, Log, TEXT("[RunIdleDiag] %.2f %s srvIdle=%d moveSlot=%d speed=%.0f run=%d idle=%d pred=%d predAge=%.2f"),
-									DiagNow, *DiagName, (UseItem->TagBits & UnitTagBits::Idle) ? 1 : 0,
-									(UseItem->TagBits & UnitReplicationBits::Slot_TargetIsMove) ? 1 : 0, ReplDesiredSpeed,
-									DoesEntityHaveTag(EntityManager, DiagEntity, FMassStateRunTag::StaticStruct()) ? 1 : 0,
-									DoesEntityHaveTag(EntityManager, DiagEntity, FMassStateIdleTag::StaticStruct()) ? 1 : 0,
-									DiagPred && DiagPred->bHasData ? 1 : 0, DiagPred ? DiagNow - DiagPred->CommandPredictTime : -1.0);
 							}
 						}
 
@@ -362,7 +357,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 									AIT.TargetEntity = *FoundTarget;
 									AIT.bHasValidTarget = true;
 
-									// Sofort-Initialisierung der Location aus dem Entity-Transform
+									// Immediate initialization of the location from the entity transform
 									if (const FTransformFragment* TgtXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(*FoundTarget))
 									{
 										AIT.LastKnownLocation = TgtXf->GetTransform().GetLocation();
@@ -471,12 +466,12 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 							}
 							else
 							{
-								// NEU: Wenn der Server keine Bewegung mehr signalisiert, muss der Client lokal stoppen.
-								// Dies verhindert, dass der lokale MovementProcessor die Einheit gegen die Replikation schiebt.
-								// Zusaetzlich: MoveTarget.Center auf die AUTORITATIVE Position re-ankern. Sonst bleibt Center
-								// auf dem letzten Bewegungsziel "stale" stehen, der Konvergenz-Clear im UnitMovementProcessor
-								// (Dist2D(MoveTarget.Center, Pred.Location) <= r^2) feuert nie, Pred.bHasData bleibt ewig true
-								// und der lokale Mover kaempft gegen den Reconciler -> End-Position-Jitter.
+								// NEW: When the server no longer signals movement, the client has to stop locally.
+								// This prevents the local MovementProcessor from pushing the unit against the replication.
+								// Additionally: re-anchor MoveTarget.Center to the AUTHORITATIVE position. Otherwise Center stays
+								// "stale" on the last move target, the convergence clear in UnitMovementProcessor
+								// (Dist2D(MoveTarget.Center, Pred.Location) <= r^2) never fires, Pred.bHasData stays true forever
+								// and the local mover fights the reconciler -> end position jitter.
 								MT.Center = FVector(UseItem->Location);
 								if (MT.DesiredSpeed.Get() > 0.f)
 								{
@@ -489,7 +484,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 				}
 			}
 
-			// c) Transform anwenden (Snap oder Reconciliation)
+			// c) Apply transform (snap or reconciliation)
 			if (bFromBubble)
 			{
 				FTransform& ClientXf = TransformList[EntityIdx].GetMutableTransform();
@@ -497,24 +492,24 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 				const FVector TargetLocation = FinalXf.GetLocation();
 				const float DistanceSq = FVector::DistSquared2D(CurrentLocation, TargetLocation);
 
-				// --- Server-Bewegungs-Tracking (Fix E) ---
-				// Vorherige autoritative Position merken, um zu erkennen, ob die SERVER-Einheit sich tatsaechlich
-				// bewegt. Im Klumpen/an Ecken blockiert die Avoidance die Einheit KURZ VOR ihrem kommandierten Slot:
-				// der Server meldet weiterhin nominell Bewegung (DesiredSpeed>0, Slot_TargetIsMove), also feuert der
-				// Server-Stop-Pfad (Fix B/C) nie - aber die autoritative Position kommt nicht voran. Der Client steuert
-				// lokal weiter zum unerreichbaren Slot, waehrend der Reconciler ihn am Ruhepunkt haelt -> starkes
-				// Ecken-/Klumpen-Jitter. ActualAuthMove (echte Bewegung) vs. erwartete (speed*dt) klassifiziert "blockiert".
+				// --- Server movement tracking (Fix E) ---
+				// Remember the previous authoritative position to detect whether the SERVER unit actually
+				// moves. In clumps/at corners the avoidance blocks the unit SHORTLY BEFORE its commanded slot:
+				// the server keeps reporting movement nominally (DesiredSpeed>0, Slot_TargetIsMove), so the
+				// server stop path (Fix B/C) never fires - but the authoritative position does not advance. The client keeps
+				// steering locally towards the unreachable slot while the reconciler holds it at the resting point -> heavy
+				// corner/clump jitter. ActualAuthMove (real movement) vs. expected (speed*dt) classifies "blocked".
 				const FVector PrevAuthLocation = ReplicatedTransformList[EntityIdx].Transform.GetLocation();
 				const float ActualAuthMove = PrevAuthLocation.IsNearlyZero() ? 1.0e9f : FVector::Dist2D(TargetLocation, PrevAuthLocation);
-				ReplicatedTransformList[EntityIdx].Transform = FinalXf; // fuer den naechsten Reconcile-Tick merken
+				ReplicatedTransformList[EntityIdx].Transform = FinalXf; // remember for the next reconcile tick
 
-				// Servertempo aus zwei FRISCHEN Updates schaetzen (Bubble nur 5 Hz). Die Abstandsbremse im
-				// UnitMovementProcessor rechnet damit die Serverlage auf JETZT hoch, statt gegen eine bis zu
-				// 200 ms alte Lage zu bremsen (gemessen 07.10.2026: Stop-and-go-Ruckeln auf dem Client).
+				// Estimate server speed from two FRESH updates (bubble only 5 Hz). The distance brake in
+				// UnitMovementProcessor uses it to extrapolate the server state to NOW instead of braking against a
+				// state up to 200 ms old (measured 07.10.2026: stop-and-go stutter on the client).
 				{
 					FUnitReplicatedTransformFragment& Repl = ReplicatedTransformList[EntityIdx];
-					// Ankunftszeit des Pakets statt Zeitpunkt dieses Reconcile-Takts: der laeuft nur mit 10 Hz
-					// und machte die Lage im Mittel ~50 ms (bis 100 ms) aelter, als die Hochrechnung annahm.
+					// Arrival time of the packet instead of the time of this reconcile tick: that one only runs at 10 Hz
+					// and made the state on average ~50 ms (up to 100 ms) older than the extrapolation assumed.
 					const double Now = (ItemArrivalTime >= 0.0 && ItemArrivalTime <= World->GetTimeSeconds())
 						? ItemArrivalTime : World->GetTimeSeconds();
 					if (!PrevAuthLocation.IsNearlyZero() && ActualAuthMove > CVarRTS_ClientReplFreshEps.GetValueOnAnyThread()
@@ -532,8 +527,8 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 					}
 					else if (Repl.LastFreshTime < 0.0 || Now - Repl.LastFreshTime > 0.5)
 					{
-						// Lange keine Bewegung mehr gemeldet: der Server steht (oder es kommt nichts) -
-						// nicht weiter hochrechnen.
+						// No movement reported for a long time: the server is standing (or nothing is arriving) -
+						// do not keep extrapolating.
 						Repl.EstimatedVelocity = FVector::ZeroVector;
 						if (Repl.LastFreshTime < 0.0) { Repl.LastFreshTime = Now; }
 					}
@@ -550,12 +545,12 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 					const float FreshAuthEps = CVarRTS_ClientReplFreshEps.GetValueOnAnyThread();
 					const bool bFreshAuthData = !bStaleGuard || (ActualAuthMove > FreshAuthEps);
 					const bool bIsPredicting = PredList.IsValidIndex(EntityIdx) && PredList[EntityIdx].bHasData;
-					// Steht der Server erkennbar (laenger als RTS.ClientServerStillTime keine Bewegung), ist
-					// "keine neue Bewegung" KEIN Datenloch mehr. Ohne diese Ausnahme blockierten sich Reconciler
-					// und Client-Halt gegenseitig: gemessen 07.10.2026 standen 16 Einheiten 6,6 m vor dem Ziel,
-					// der Server war laengst angekommen.
-					// Nur wenn der Server auch KEIN Tempo meldet - Positionsluecken allein (Dedicated Server:
-					// bis mehrere Sekunden) heissen nicht, dass er steht.
+					// If the server is recognizably standing (no movement for longer than RTS.ClientServerStillTime),
+					// "no new movement" is NO data gap anymore. Without this exception, reconciler and
+					// client halt blocked each other: measured 07.10.2026, 16 units stood 6.6 m short of the target
+					// while the server had long arrived.
+					// Only if the server also reports NO speed - position gaps alone (dedicated server:
+					// up to several seconds) do not mean it is standing.
 					const bool bServerKnownStill = ReplicatedTransformList[EntityIdx].IsServerStill(
 						World->GetTimeSeconds(), FUnitReplicatedTransformFragment::GetServerStillTime())
 						&& !(MoveTargetList.IsValidIndex(EntityIdx) && MoveTargetList[EntityIdx].DesiredSpeed.Get() > 10.f);
@@ -584,14 +579,14 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 				{
 					ClientXf = FinalXf;
 
-					// Nach einem Hard-Snap/Teleport ist der lokale Nav-Pfad VERALTET: seine Waypoints sind relativ
-					// zur ALTEN Position vor dem Sprung. Das Pfad-Following im UnitMovementProcessor wuerde dann zu
-					// (jetzt hinter der Einheit liegenden) Waypoints zuruecksteuern -> kaempft gegen den Reconciler.
-					// LOESUNG: nicht den ganzen Pfad verwerfen (das erzwang ein asynchrones Re-Pathfinding, waehrenddessen
-					// die Steering-Velocity auf 0 gesetzt wird -> kurzer Stall an scharfen Ecken!), sondern den vorhandenen
-					// Pfad behalten und nur den CurrentPathPointIndex auf den der gesnappten Position naechsten Wegpunkt
-					// re-syncen (und auf den naechsten VORWAERTS steuern). Kein Rueckwaertssteuern UND kein Re-Pathfind-Stall.
-					// Nur bei echtem Sprung (JustLinked / Distanz-Snap), nicht im Full-Replication-Modus.
+					// After a hard snap/teleport the local nav path is STALE: its waypoints are relative
+					// to the OLD position before the jump. Path following in UnitMovementProcessor would then steer back to
+					// waypoints (now behind the unit) -> fights the reconciler.
+					// SOLUTION: do not discard the whole path (that forced asynchronous re-pathfinding, during which
+					// the steering velocity is set to 0 -> short stall at sharp corners!), but keep the existing
+					// path and only re-sync CurrentPathPointIndex to the waypoint closest to the snapped position
+					// (and steer to the next one FORWARD). No steering backwards AND no re-pathfind stall.
+					// Only on a real jump (JustLinked / distance snap), not in full replication mode.
 					if (JustLinked[EntityIdx] || DistanceSq > FMath::Square(CurrentSnapRange))
 					{
 						if (FUnitNavigationPathFragment* NavPathFrag = EntityManager.GetFragmentDataPtr<FUnitNavigationPathFragment>(ChunkCtx.GetEntity(EntityIdx)))
@@ -611,7 +606,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 							}
 							else
 							{
-								// Kein gueltiger Pfad -> frisch planen (faellt auf das urspruengliche Verhalten zurueck).
+								// No valid path -> plan anew (falls back to the original behaviour).
 								NavPathFrag->ResetPath();
 								NavPathFrag->bIsPathfindingInProgress = false;
 							}
@@ -622,7 +617,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 				{
 					// --- Location Reconciliation ---
 					
-					// 1. PrÃƒÂ¼fen, ob die Einheit logisch stationÃƒÂ¤r sein MUSS (Angriff/Pause ohne Bewegung)
+					// 1. Check whether the unit logically MUST be stationary (attack/pause without movement)
 					const bool bHasAttackTag = DoesEntityHaveTag(EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassStateAttackTag::StaticStruct());
 					const bool bHasPauseTag = DoesEntityHaveTag(EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassStatePauseTag::StaticStruct());
 					const bool bIsIdle = DoesEntityHaveTag(EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassStateIdleTag::StaticStruct());
@@ -632,13 +627,13 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 					const bool bIsStationaryAttack = (bHasAttackTag || bHasPauseTag || bIsIdle || bIsHoldPosition || bIsMouseRotating) && CombatList.IsValidIndex(EntityIdx) && !CombatList[EntityIdx].bCanMoveWhileAttacking;
 
 					float CurrentKp = bIsStationaryAttack ? 1.0f : Kp;
-					float CurrentMinErrorSq = bIsStationaryAttack ? 1.0f : MinErrorForCorrectionSq; // Nur 1cm Toleranz im Stand
+					float CurrentMinErrorSq = bIsStationaryAttack ? 1.0f : MinErrorForCorrectionSq; // Only 1cm tolerance while standing
 
-					// #2b: kontextabhaengiges Weichmachen fuer BEWEGTE Einheiten an dichten/engen Stellen
-					// (FMassSoftAvoidanceTag). Kp runter + Toleranz hoch -> der Reconciler zieht eine Einheit, die
-					// gerade von der Crowd-Avoidance gestossen wird, weniger hart zurueck -> weniger Kurven-Mikro-Jitter.
-					// Gefadet (CornerSoftenWeight, FInterpTo) gegen Kp-Flicker durch das Pro-Tick-Togglen des Tags;
-					// im Command-Grace-Fenster uebersprungen (frische Prediction bleibt knackig). Server bleibt autoritativ.
+					// #2b: context-dependent softening for MOVING units in dense/narrow places
+					// (FMassSoftAvoidanceTag). Kp down + tolerance up -> the reconciler pulls a unit that is
+					// currently being pushed by crowd avoidance back less hard -> less micro jitter in curves.
+					// Faded (CornerSoftenWeight, FInterpTo) against Kp flicker from the tag toggling every tick;
+					// skipped in the command grace window (fresh prediction stays crisp). Server stays authoritative.
 					if (PredList.IsValidIndex(EntityIdx))
 					{
 						const bool bTightSpot = DoesEntityHaveTag(EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassSoftAvoidanceTag::StaticStruct());
@@ -665,7 +660,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 					//if (bIsMoving)
 					{
 						// Increase tolerance and decrease correction speed while moving to prevent stuttering
-						CurrentMinErrorSq *= 2.0f; // Toleranz wÃƒÂ¤hrend der Fahrt: 200 (ca. 14 cm) statt bisher 100 (10 cm)
+						CurrentMinErrorSq *= 2.0f; // Tolerance while moving: 200 (approx. 14 cm) instead of 100 (10 cm) so far
 						CurrentKp *= 0.4f;
 
 						if (bIsFollowing)
@@ -680,8 +675,8 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 						{
 							CurrentKp *= 0.5f;
 
-							// NEU: Wenn die Replikation uns entgegen der Laufrichtung zieht, 
-							// drosseln wir die lokale Geschwindigkeit leicht (um ca. 20%).
+							// NEW: When the replication pulls us against the direction of travel, 
+							// we throttle the local velocity slightly (by approx. 20%).
 							if (VelocityList.IsValidIndex(EntityIdx))
 							{
 								VelocityList[EntityIdx].Value *= 0.8f;
@@ -690,18 +685,18 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 					}
 					//else
 					//{
-						// NEU: Auch im Stillstand eine leichte DÃƒÂ¤mpfung beibehalten, um Jitter zu vermeiden.
+						// NEW: Keep a slight damping even when standing still, to avoid jitter.
 						//CurrentMinErrorSq *= 1.25f;
 						//CurrentKp *= 0.75f;
 					//}
 
-					// Wie weit der Reconciler die Einheit in DIESEM Tick gezogen hat. Genau das ist
-					// der sichtbare Ruck; ohne diese Zahl bleibt das Wackeln eine Vermutung.
-					float DiagKorrekturStrecke = 0.f;
+					// How far the reconciler pulled the unit in THIS tick. That is exactly
+					// the visible jerk; without this number the wobble remains a guess.
+					float DiagCorrectionDistance = 0.f;
 					const float ErrorRatio = DistanceSq / CurrentMinErrorSq;
 					if (!bLetPredictionRun && ErrorRatio > 1.0f)
 					{
-						// NEU: Soft-Threshold Gewichtung (Fade-in von 0.0 auf 1.0)
+						// NEW: Soft-threshold weighting (fade-in from 0.0 to 1.0)
 						const float SoftWeight = FMath::Clamp(ErrorRatio - 1.0f, 0.0f, 1.0f);
 						const float FinalKp = CurrentKp * SoftWeight;
 
@@ -710,7 +705,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 
 						if (CharList.IsValidIndex(EntityIdx) && !CharList[EntityIdx].bIsFlying)
 						{
-							// Z-Korrektur deaktivieren, da der lokale ActorTransformSyncProcessor (Ground-Trace) Vorrang hat
+							// Disable Z correction since the local ActorTransformSyncProcessor (ground trace) takes precedence
 							NewLocation.Z = CurrentLocation.Z; 
 						}
 
@@ -723,28 +718,28 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 						}
 
 						ClientXf.SetLocation(NewLocation);
-						DiagKorrekturStrecke = FVector::Dist2D(NewLocation, CurrentLocation);
+						DiagCorrectionDistance = FVector::Dist2D(NewLocation, CurrentLocation);
 
-						// NEU: Verhindert, dass die lokale Physik die Korrektur sofort wieder aushebelt
-						// KORREKTUR: Nur dÃƒÂ¤mpfen, wenn die Einheit laut Replikation NICHT in Bewegung ist oder stationÃƒÂ¤r angreift.
+						// NEW: Prevents the local physics from immediately undoing the correction
+						// FIX: Only damp if, according to replication, the unit is NOT moving or is attacking while stationary.
 						if (!bIsMoving || bIsStationaryAttack)
 						{
-							if (VelocityList.IsValidIndex(EntityIdx)) VelocityList[EntityIdx].Value *= 0.05f; // HÃƒÂ¤rtere Bremse
+							if (VelocityList.IsValidIndex(EntityIdx)) VelocityList[EntityIdx].Value *= 0.05f; // Harder brake
 							if (ForceList.IsValidIndex(EntityIdx)) ForceList[EntityIdx].Value = FVector::ZeroVector;
 							
-							// NEU: Auch die Lenkung (Avoidance/Movement) sofort unterbinden
+							// NEW: Also stop steering (avoidance/movement) immediately
 							if (SteeringList.IsValidIndex(EntityIdx)) SteeringList[EntityIdx].DesiredVelocity = FVector::ZeroVector;
 						}
 					}
 
-					// --- Server-Stop Residual-Damping ---
-					// Wenn der Server autoritativ steht (kein Move-Slot -> DesiredSpeed 0), aber eine veraltete /
-					// haengende Client-Prediction (Pred.bHasData) bIsMoving=true haelt, daempft die obige Logik
-					// (nur bei !bIsMoving) die lokale Velocity NICHT -> der Per-Frame-Mover schiebt die Einheit
-					// zwischen den 10Hz-Reconcile-Ticks weiter -> Jitter im Stand / an NavMesh-Kanten. Hier wird die
-					// Rest-Bewegung gekillt und die haengende Prediction losgelassen. GESCHUETZT durch das
-					// Command-Grace-Fenster, damit ein frisch client-kommandierter Move nicht zerstoert wird, bevor
-					// der Server ihn zurueck-repliziert (sonst bricht die Instant-Move-Prediction wieder).
+					// --- Server stop residual damping ---
+					// When the server is authoritatively standing (no move slot -> DesiredSpeed 0) but a stale /
+					// stuck client prediction (Pred.bHasData) keeps bIsMoving=true, the logic above
+					// (only on !bIsMoving) does NOT damp the local velocity -> the per-frame mover keeps pushing the unit
+					// between the 10Hz reconcile ticks -> jitter while standing / at NavMesh edges. Here the
+					// residual movement is killed and the stuck prediction released. PROTECTED by the
+					// command grace window, so that a freshly client-commanded move is not destroyed before
+					// the server replicates it back (otherwise the instant move prediction breaks again).
 					{
 						const float SrvDesiredSpeed = MoveTargetList.IsValidIndex(EntityIdx) ? MoveTargetList[EntityIdx].DesiredSpeed.Get() : 0.f;
 						const float ExpectedAuthMove = SrvDesiredSpeed * AccumulatedDelta;
@@ -755,19 +750,19 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 						// Stale-move-bit guard: if fresh data shows the unit clearly STILL moving, a replicated
 						// DesiredSpeed<=10 read is stale -> do NOT treat as stopped (e.g. log NetID=116 ActualMove=78, SrvSpd=0).
 						const bool bServerStopped = (SrvDesiredSpeed <= 10.f) && !(bStaleGuard && bAuthMovingFast);
-						// Blocked/settled: der Server WILL fahren (DesiredSpeed>0), aber die autoritative Position kommt
-						// kaum voran (Klumpen/Ecken-Avoidance) UND wir sind schon nah dran. ACHTUNG: eine Einzeltick-Messung
-						// kann "kurz langsam beim Kurvenfahren an scharfen Ecken" nicht von "im Klumpen blockiert"
-						// unterscheiden. Daher Persistenz: erst nach mehreren aufeinanderfolgenden Ticks (~0.5s) als
-						// blockiert werten. So loest ein kurzes Abbremsen in der Kurve KEIN faelschliches Re-Anker+Damp
-						// (= Ecken-Stall) aus, ein echter Klumpen-Block (haelt sekundenlang an) dagegen schon.
+						// Blocked/settled: the server WANTS to move (DesiredSpeed>0), but the authoritative position barely
+						// advances (clump/corner avoidance) AND we are already close. CAUTION: a single-tick measurement
+						// cannot tell "briefly slow while cornering sharply" from "blocked in a clump".
+						// Hence persistence: only count as blocked after several consecutive ticks (~0.5s).
+						// That way a short slowdown in a curve does NOT trigger a false re-anchor+damp
+						// (= corner stall), whereas a real clump block (lasting for seconds) does.
 						// Only count a tick toward the blocked streak when FRESH data arrived (bFreshAuthData). A no-data
 						// tick (ActualAuthMove==0 under load) resets the streak instead of falsely building it.
 						const bool bBlockedThisTick = !bServerStopped && bFreshAuthData && DistanceSq < FMath::Square(75.f) &&
 							ActualAuthMove < (ExpectedAuthMove * 0.25f);
-						// UNGEFILTERT mitzaehlen, wie lange die autoritative Position steht. Siehe
-						// FMassClientPredictionFragment::AuthStillStreak: der Frischedaten-Schutz
-						// darunter schliesst genau den Fall aus, um den es hier geht.
+						// Count UNFILTERED how long the authoritative position has been standing. See
+						// FMassClientPredictionFragment::AuthStillStreak: the fresh data protection
+						// below excludes exactly the case that matters here.
 						if (PredList.IsValidIndex(EntityIdx))
 						{
 							PredList[EntityIdx].AuthStillStreak = (ActualAuthMove <= FreshAuthEps)
@@ -780,48 +775,48 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 								? FMath::Min(PredList[EntityIdx].ServerBlockedStreak + 1, 1000)
 								: 0;
 						}
-						const bool bServerBlocked = PredList.IsValidIndex(EntityIdx) && PredList[EntityIdx].ServerBlockedStreak >= 5; // ~0.5s anhaltend
+						const bool bServerBlocked = PredList.IsValidIndex(EntityIdx) && PredList[EntityIdx].ServerBlockedStreak >= 5; // sustained for ~0.5s
 						const bool bRecentlyCommanded = PredList.IsValidIndex(EntityIdx) && PredList[EntityIdx].CommandPredictTime >= 0.f &&
 							(World->GetTimeSeconds() - PredList[EntityIdx].CommandPredictTime) < 0.6f;
 						if ((bServerStopped || bServerBlocked) && !bRecentlyCommanded && !bIsStationaryAttack && !bLetPredictionRun)
 						{
-							// Ziel-/Ankunftsreferenz auf die AUTORITATIVE Position re-ankern, damit der client-eigene
-							// Ankunftscheck (UnitMovementProcessor / RunStateProcessor) "angekommen" erkennt und
-							// Run->Idle wechselt (wo IdleStateProcessor die Prediction loslaesst), statt den
-							// unerreichbaren kommandierten Slot ewig zu jagen. Sobald der Server wieder wirklich
-							// vorankommt (ActualAuthMove steigt), fliesst das replizierte Move-Ziel automatisch zurueck.
+							// Re-anchor the target/arrival reference to the AUTHORITATIVE position so that the client's own
+							// arrival check (UnitMovementProcessor / RunStateProcessor) recognizes "arrived" and switches
+							// Run->Idle (where IdleStateProcessor releases the prediction), instead of chasing the
+							// unreachable commanded slot forever. As soon as the server really makes progress again
+							// (ActualAuthMove rises), the replicated move target flows back automatically.
 							if (MoveTargetList.IsValidIndex(EntityIdx)) MoveTargetList[EntityIdx].Center = TargetLocation;
 							if (VelocityList.IsValidIndex(EntityIdx)) VelocityList[EntityIdx].Value *= 0.05f;
 							if (ForceList.IsValidIndex(EntityIdx)) ForceList[EntityIdx].Value = FVector::ZeroVector;
 							if (SteeringList.IsValidIndex(EntityIdx)) SteeringList[EntityIdx].DesiredVelocity = FVector::ZeroVector;
 					}
 
-						// [WackelDiag] - warum die Daempfung oben nicht greift.
+						// [WackelDiag] - why the damping above does not apply.
 						//
-						// Der Reconciler laeuft mit 10 Hz (net.RTS.ClientReplication.ReconcileInterval)
-						// gegen einen Mover, der jedes Bild rechnet. Zwischen zwei Ticks schiebt der
-						// Mover die Einheit rund DesiredSpeed*0.1 = 29 uu vor, dann zieht der
-						// Reconciler sie in EINEM Bild zurueck. Genau dieser Takt ist das Wackeln
-						// (gemessen 16.09.2026: sieben Bilder mit 290 uu/s, dann eines mit 1500).
+						// The reconciler runs at 10 Hz (net.RTS.ClientReplication.ReconcileInterval)
+						// against a mover that computes every frame. Between two ticks the
+						// mover pushes the unit ahead by about DesiredSpeed*0.1 = 29 uu, then the
+						// reconciler pulls it back in ONE frame. Exactly this beat is the wobble
+						// (measured 16.09.2026: seven frames at 290 uu/s, then one at 1500).
 						//
-						// Gegen genau diesen Fall gibt es die Daempfung oben - sie greift aber nicht.
-						// Zwei Verdaechtige, und die Zeile hier trennt sie:
+						// The damping above exists for exactly this case - but it does not apply.
+						// Two suspects, and the line here separates them:
 						//
-						//  1. bFrisch: ActualAuthMove muss ueber RTS.ClientReplFreshEps (1 cm) liegen,
-						//     damit ein Tick ueberhaupt als blockiert GEZAEHLT wird. Eine blockierte
-						//     Einheit bewegt sich aber per Definition kaum - der gemessene Kriechgang
-						//     lag bei rund 1,6 cm je Tick, also GENAU auf der Schwelle. Jeder Tick
-						//     darunter setzt die Strecke wieder auf 0, und sie erreicht die
-						//     geforderten 5 nie. Dann ist die Freigabe der Daempfung unerreichbar.
+						//  1. bFrisch: ActualAuthMove must be above RTS.ClientReplFreshEps (1 cm)
+						//     for a tick to be COUNTED as blocked at all. But a blocked
+						//     unit by definition barely moves - the measured creep
+						//     was about 1.6 cm per tick, i.e. EXACTLY on the threshold. Every tick
+						//     below it resets the streak to 0, and it never reaches the
+						//     required 5. Then the release of the damping is unreachable.
 						//
-						//  2. Die Daempfung greift, verpufft aber: sie setzt MoveTarget.Center auf die
-						//     autoritative Position - der Mover steuert bei Pred.bHasData jedoch nach
-						//     Pred.Location und ignoriert Center. Die gedaempfte Geschwindigkeit baut
-						//     er im naechsten Bild wieder auf.
+						//  2. The damping applies but fizzles out: it sets MoveTarget.Center to the
+						//     authoritative position - but with Pred.bHasData the mover steers towards
+						//     Pred.Location and ignores Center. It rebuilds the damped velocity
+						//     in the next frame.
 						//
-						// Steht Strecke dauerhaft bei 0 bis 4, ist es der erste Fall. Erreicht sie 5
-						// und die Korrektur bleibt trotzdem gross, ist es der zweite.
-						if (RTSDiagIstAusgewaehlt(ActorList.IsValidIndex(EntityIdx) ? ActorList[EntityIdx].Get() : nullptr))
+						// If the streak stays at 0 to 4, it is the first case. If it reaches 5
+						// and the correction still stays large, it is the second.
+						if (RTSDiagIsSelected(ActorList.IsValidIndex(EntityIdx) ? ActorList[EntityIdx].Get() : nullptr))
 						{
 						}
 					}
@@ -829,158 +824,158 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 						// --- Rotation Reconciliation ---
 					float FinalKpRot = KpRot;
 
-					// Wenn die Einheit stationÃƒÂ¤r ist (Idle, HoldPosition, stationÃƒÂ¤rer Angriff), 
-					// schalten wir die Korrektur aus (0.0f), um Wackeln durch Netzwerk-Jitter zu verhindern.
+					// If the unit is stationary (Idle, HoldPosition, stationary attack), 
+					// we switch the correction off (0.0f) to prevent wobbling from network jitter.
 					if (bIsStationaryAttack || DoesEntityHaveTag(EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassStateIdleTag::StaticStruct()))
 					{
 						FinalKpRot = 0.0f;
 					}
 					
-					// NEU: Wenn die Einheit lokal zum Ziel rotiert, dÃƒÂ¤mpfen wir die Korrektur durch die Replikation stark ab.
-					// Dies verhindert das "Gegensteuern" der Replikation gegen die flÃƒÂ¼ssige lokale Vorhersage.
+					// NEW: When the unit rotates locally towards the target, we damp the correction from replication strongly.
+					// This prevents the replication from "counter-steering" against the smooth local prediction.
 					const bool bIsFollowTarget = FollowList.IsValidIndex(EntityIdx);
 					const bool bHasAITarget = AITargetList.IsValidIndex(EntityIdx) && AITargetList[EntityIdx].bHasValidTarget;
 
 					// ====================================================================================
-					// LUX-ANPASSUNG (17.08.2026) - Zittern beim Casting/Zielen auf dem Client.
+					// LUX-ANPASSUNG (17.08.2026) - jitter while casting/aiming on the client.
 					//
-					// Dieselbe Begruendung wie eine Zeile darueber, nur fuer den Maus-Zielen-Fall:
-					// die Einheit dreht sich lokal fluessig zur Maus (UMassRotateToMouseProcessor,
-					// Slerp mit 2,5 Grad Totzone), waehrend der Server seine eigene Rotation nur
-					// alle 0,05 s nachfuehrt und sie zurueckrepliziert. Ohne Daempfung zieht die
-					// Replikation in jedem Takt gegen die lokale Drehung - genau das starke Zittern.
+					// Same reasoning as one line above, only for the mouse aiming case:
+					// the unit rotates smoothly towards the mouse locally (UMassRotateToMouseProcessor,
+					// slerp with a 2.5 degree dead zone), while the server only updates its own rotation
+					// every 0.05 s and replicates it back. Without damping the
+					// replication pulls against the local rotation every tick - exactly the heavy jitter.
 					//
-					// Der vorhandene Schutz greift hier NICHT: er haengt an bIsStationaryAttack, und
-					// das ist per Definition falsch fuer eine Einheit, die im Laufen feuern darf
-					// (die Bedingung endet auf "&& !bCanMoveWhileAttacking"). Fuer genau unsere
-					// direkt gesteuerte CameraUnit war die Rotationskorrektur damit voll aktiv.
+					// The existing protection does NOT apply here: it depends on bIsStationaryAttack, and
+					// that is by definition false for a unit that may fire while running
+					// (the condition ends with "&& !bCanMoveWhileAttacking"). So for exactly our
+					// directly controlled CameraUnit the rotation correction was fully active.
 					//
-					// Bewusst daempfen statt abschalten: der Server bleibt autoritativ, die
-					// Korrektur wirkt weiterhin - nur langsam genug, um nicht gegen die Eingabe zu
-					// arbeiten. Beide zielen ohnehin auf denselben Punkt, seit die Mausposition
-					// zuverlaessig beim Server ankommt (CameraControllerBase, LUX-ANPASSUNG 7/7).
+					// Deliberately damp instead of switching off: the server stays authoritative, the
+					// correction still works - just slowly enough not to work against the input.
+					// Both aim at the same point anyway, since the mouse position
+					// reliably reaches the server (CameraControllerBase, LUX-ANPASSUNG 7/7).
 					// ====================================================================================
-					const bool bZieltMitMaus = DoesEntityHaveTag(
+					const bool bAimsWithMouse = DoesEntityHaveTag(
 						EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassRotateToMouseTag::StaticStruct());
 
-					// Casting mitgenommen: waehrend eines Casts dreht ausserdem
-					// ActorTransformSyncProcessor::RotateTowardsAbility die Einheit auf das
-					// Ziel der Faehigkeit. Client und Server tun das unabhaengig voneinander und
-					// nicht taktgleich - eine harte Korrektur obendrauf ergibt dasselbe Zittern.
-					const bool bCastet = DoesEntityHaveTag(
+					// Casting included: during a cast
+					// ActorTransformSyncProcessor::RotateTowardsAbility also turns the unit towards the
+					// target of the ability. Client and server do this independently of each other and
+					// not in step - a hard correction on top gives the same jitter.
+					const bool bCasts = DoesEntityHaveTag(
 						EntityManager, ChunkCtx.GetEntity(EntityIdx), FMassStateCastingTag::StaticStruct());
 
-					if (bIsFollowTarget || bHasAITarget || bIsFollowing || bZieltMitMaus || bCastet)
+					if (bIsFollowTarget || bHasAITarget || bIsFollowing || bAimsWithMouse || bCasts)
 					{
-						FinalKpRot *= 0.1f; // Replikations-Einfluss stark reduzieren
+						FinalKpRot *= 0.1f; // Strongly reduce replication influence
 					}
 
 					// ====================================================================================
-					// LUX-ANPASSUNG (17.08.2026) - Dreht der LOKALE Spieler diese Einheit, korrigiert die
-					// Replikation ihre Rotation GAR NICHT mehr.
+					// LUX-ANPASSUNG (17.08.2026) - if the LOCAL player rotates this unit, the
+					// replication no longer corrects its rotation AT ALL.
 					//
-					// Zwei Messreihen haben gezeigt, dass Daempfen hier grundsaetzlich nicht reicht:
-					// der Server kann die lokale Drehung nicht einholen. Er fuehrt nur mit 20 Hz nach
-					// (UMassRotateToMouseProcessor), rastet den Winkel beim Senden auf 15 Grad
-					// (net.RTS.ServerRep.AngleThresholdDeg) und dreht selbst per Slerp - gemessene
-					// Rueckstaende bis 74 Grad. Jede Korrektur zieht den Client also auf einen
-					// prinzipiell veralteten Winkel; seine Eingabe zieht zurueck. Das ist das Zittern,
-					// und es verschwindet nicht dadurch, dass man langsamer daran zieht.
+					// Two measurement series showed that damping fundamentally is not enough here:
+					// the server cannot catch up with the local rotation. It only follows at 20 Hz
+					// (UMassRotateToMouseProcessor), snaps the angle to 15 degrees when sending
+					// (net.RTS.ServerRep.AngleThresholdDeg) and rotates itself via slerp - measured
+					// lags of up to 74 degrees. So every correction pulls the client to an
+					// inherently outdated angle; its input pulls back. That is the jitter,
+					// and it does not go away by pulling more slowly.
 					//
-					// Zustaendig ist genau eine Seite: wer die Maus fuehrt, bestimmt die Blickrichtung.
-					// ActiveRotationPlayerId ist dafuer der richtige Schluessel - der Server setzt ihn
-					// bei der Aktivierung, er ist REPLIZIERT, und er benennt den Spieler, dem die
-					// Drehung gehoert. Fremde Einheiten (auch die anderer Spieler) werden weiter
-					// korrigiert, dort ist die Replikation die einzige Quelle.
+					// Exactly one side is in charge: whoever moves the mouse determines the view direction.
+					// ActiveRotationPlayerId is the right key for this - the server sets it
+					// on activation, it is REPLICATED, and it names the player who owns the
+					// rotation. Other units (including those of other players) keep being
+					// corrected, there replication is the only source.
 					//
-					// Die Position bleibt unberuehrt autoritativ - nur der Blickwinkel folgt lokal.
+					// The position remains authoritative - only the view angle follows locally.
 					// ====================================================================================
-					bool bLokaleDrehhoheit = false;
+					bool bLocalTurnAuthority = false;
 					{
-						const AActor* DrehActor = ActorList[EntityIdx].Get();
-						const APlayerController* LokalerPC = World ? World->GetFirstPlayerController() : nullptr;
+						const AActor* TurnActor = ActorList[EntityIdx].Get();
+						const APlayerController* LocalPlayerController = World ? World->GetFirstPlayerController() : nullptr;
 
-						// 1. Die vom lokalen Spieler direkt gesteuerte Einheit: ihre Blickrichtung
-						//    gehoert IMMER dem Spieler - egal ob er zielt, laeuft oder castet.
-						//    GEMESSEN: das erste Kriterium (ActiveRotationPlayerId) allein reichte
-						//    nicht, weil es beim Cast-Start auf -1 zurueckgesetzt wird; genau dort
-						//    lief die Korrektur weiter (KpRot=0.50 bei CastTag=1) und genau dort
-						//    blieb das Zittern uebrig.
-						if (const AControllerBase* SteuerPC = Cast<AControllerBase>(LokalerPC))
+						// 1. The unit directly controlled by the local player: its view direction
+						//    ALWAYS belongs to the player - no matter whether aiming, running or casting.
+						//    MEASURED: the first criterion (ActiveRotationPlayerId) alone was not enough,
+						//    because it is reset to -1 on cast start; exactly there the
+						//    correction kept running (KpRot=0.50 at CastTag=1) and exactly there
+						//    the jitter remained.
+						if (const AControllerBase* ControlPC = Cast<AControllerBase>(LocalPlayerController))
 						{
-							if (DrehActor && SteuerPC->CameraUnitWithTag == DrehActor)
+							if (TurnActor && ControlPC->CameraUnitWithTag == TurnActor)
 							{
-								bLokaleDrehhoheit = true;
+								bLocalTurnAuthority = true;
 							}
 						}
 
-						// 2. Sonst: jede Einheit, deren Drehung der lokale Spieler gerade fuehrt
-						//    (Zielen mit der Maus ueber mehrere ausgewaehlte Einheiten).
-						if (!bLokaleDrehhoheit)
+						// 2. Otherwise: every unit whose rotation the local player is currently driving
+						//    (mouse aiming across several selected units).
+						if (!bLocalTurnAuthority)
 						{
-							if (const ASpawnerUnit* DrehEinheit = Cast<ASpawnerUnit>(DrehActor))
+							if (const ASpawnerUnit* TurnUnit = Cast<ASpawnerUnit>(TurnActor))
 							{
-								if (DrehEinheit->ActiveRotationPlayerId >= 0)
+								if (TurnUnit->ActiveRotationPlayerId >= 0)
 								{
-									const int32 LokaleId = (LokalerPC && LokalerPC->PlayerState)
-										? LokalerPC->PlayerState->GetPlayerId() : -2;
-									bLokaleDrehhoheit = (DrehEinheit->ActiveRotationPlayerId == LokaleId);
+									const int32 LocalId = (LocalPlayerController && LocalPlayerController->PlayerState)
+										? LocalPlayerController->PlayerState->GetPlayerId() : -2;
+									bLocalTurnAuthority = (TurnUnit->ActiveRotationPlayerId == LocalId);
 								}
 							}
 						}
 					}
-					if (bLokaleDrehhoheit)
+					if (bLocalTurnAuthority)
 					{
 						FinalKpRot = 0.f;
 					}
 
 					// ====================================================================================
-					// LUX-ANPASSUNG (17.08.2026) - Toleranz darf nicht feiner sein als die Uebertragung.
+					// LUX-ANPASSUNG (17.08.2026) - tolerance must not be finer than the transmission.
 					//
-					// GEMESSEN: der replizierte Yaw kommt ausschliesslich in 15-Grad-Stufen an
-					// (120.0 / 60.0 / 15.0 / -60.0 / -135.0 ...), weil der Server ihn vor dem Senden
-					// rastet - net.RTS.ServerRep.AngleThresholdDeg, Vorgabe 15.
-					// Die Korrektur hier setzte aber schon ab MinYawErrorForCorrectionDeg = 2 Grad an.
-					// Damit jagt der Client eine Zahl, die gar nicht genauer uebertragen WIRD: bis zu
-					// +-7,5 Grad Restfehler sind bauartbedingt immer vorhanden, die Korrektur zieht
-					// dauerhaft dagegen, die lokale Drehung zieht zurueck - das ist das Zittern.
+					// MEASURED: the replicated yaw arrives exclusively in 15 degree steps
+					// (120.0 / 60.0 / 15.0 / -60.0 / -135.0 ...), because the server snaps it before sending
+					// - net.RTS.ServerRep.AngleThresholdDeg, default 15.
+					// But the correction here already kicked in from MinYawErrorForCorrectionDeg = 2 degrees.
+					// So the client chases a number that is NOT transmitted more precisely at all: up to
+					// +-7.5 degrees of residual error are always present by design, the correction pulls
+					// permanently against it, the local rotation pulls back - that is the jitter.
 					//
-					// Deshalb: unterhalb der halben Rasterweite wird nicht korrigiert. Das ist keine
-					// Toleranz "auf Verdacht", sondern exakt die Aufloesung, die ankommt.
-					// Wer feiner korrigieren will, muss zuerst feiner senden (CVar kleiner stellen) -
-					// die Regel passt sich dann automatisch an.
+					// Therefore: no correction below half the grid width. This is not a
+					// tolerance "on suspicion" but exactly the resolution that arrives.
+					// Whoever wants to correct more finely must first send more finely (lower the CVar) -
+					// the rule then adapts automatically.
 					// ====================================================================================
-					static IConsoleVariable* CVarWinkelRaster =
+					static IConsoleVariable* CVarAngleGrid =
 						IConsoleManager::Get().FindConsoleVariable(TEXT("net.RTS.ServerRep.AngleThresholdDeg"));
-					const float Rasterweite = CVarWinkelRaster ? CVarWinkelRaster->GetFloat() : 15.f;
-					const float WirksameToleranz =
-						FMath::Max(MinYawErrorForCorrectionDeg, Rasterweite * 0.5f + 1.f);
+					const float GridSpacing = CVarAngleGrid ? CVarAngleGrid->GetFloat() : 15.f;
+					const float EffectiveTolerance =
+						FMath::Max(MinYawErrorForCorrectionDeg, GridSpacing * 0.5f + 1.f);
 
 					// ====================================================================================
-					// DIAGNOSE [RotDiag] (17.08.2026) - die Daempfung hat das Zittern NICHT behoben.
-					// Also messen statt weiter am Regler drehen. Die Zeile beantwortet drei Fragen:
-					//   1. Traegt die Entity auf dem CLIENT ueberhaupt die Tags, an denen alle
-					//      Schutzregeln haengen? (MausTag/CastTag = 0 hiesse: keine Regel greift.)
-					//   2. Zielen Client und Server auf denselben Punkt? (Fehler klein = ja; dann ist
-					//      es ein Timing-, kein Zielproblem.)
-					//   3. Wie stark korrigiert die Replikation noch? (KpRot, Schritt)
-					// Nur zielende/castende Einheiten, hoechstens vier Zeilen je Sekunde.
+					// DIAGNOSTICS [RotDiag] (17.08.2026) - the damping did NOT fix the jitter.
+					// So measure instead of turning the knob further. The line answers three questions:
+					//   1. Does the entity on the CLIENT even carry the tags on which all
+					//      protection rules depend? (MausTag/CastTag = 0 would mean: no rule applies.)
+					//   2. Do client and server aim at the same point? (small error = yes; then it is
+					//      a timing problem, not an aiming problem.)
+					//   3. How strongly does replication still correct? (KpRot, step)
+					// Only aiming/casting units, at most four lines per second.
 					// ====================================================================================
-					if ((bZieltMitMaus || bCastet) && World
-						&& World->GetTimeSeconds() - LetzteRotDiagZeit > 0.25f)
+					if ((bAimsWithMouse || bCasts) && World
+						&& World->GetTimeSeconds() - LastRotDiagTime > 0.25f)
 					{
-						LetzteRotDiagZeit = World->GetTimeSeconds();
+						LastRotDiagTime = World->GetTimeSeconds();
 						const float ClientYaw = ClientXf.GetRotation().Rotator().Yaw;
 						const float ServerYaw = FinalXf.GetRotation().Rotator().Yaw;
-						// FaehZiel/DrehtZuFaeh beantworten den zweiten Befund: waehrend des Casts dreht
-						// der Server auf AbilityTargetLocation, der Client leitet dieselbe Drehung aus
-						// dem REPLIZIERTEN Wert ab (CastingStateProcessor:
+						// AbilityTarget/DrehtZuFaeh answer the second finding: during the cast the server
+						// rotates towards AbilityTargetLocation, the client derives the same rotation from
+						// the REPLICATED value (CastingStateProcessor:
 						// bRotateTowardsAbility = !AbilityTargetLocation.IsNearlyZero()).
-						// Steht dort auf dem Client eine Null, dreht er gar nicht mit - das waere die
-						// Erklaerung fuer die gemessenen konstanten 66 Grad Unterschied.
-						const FVector FaehZiel = AITargetList.IsValidIndex(EntityIdx)
+						// If the client has a zero there, it does not rotate at all - that would be the
+						// explanation for the measured constant 66 degree difference.
+						const FVector AbilityTarget = AITargetList.IsValidIndex(EntityIdx)
 							? AITargetList[EntityIdx].AbilityTargetLocation : FVector::ZeroVector;
-						const bool bDrehtZuFaeh = AITargetList.IsValidIndex(EntityIdx)
+						const bool bTurningToAbility = AITargetList.IsValidIndex(EntityIdx)
 							&& AITargetList[EntityIdx].bRotateTowardsAbility;
 
 					}
@@ -993,10 +988,10 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 						float YawError = FRotator::NormalizeAxis(TargetRotator.Yaw - CurrentRotator.Yaw);
 
  					const float AbsYawError = FMath::Abs(YawError);
- 					if (AbsYawError > ((bIsStationaryAttack && !bIsFollowing) ? 0.1f : WirksameToleranz))
+ 					if (AbsYawError > ((bIsStationaryAttack && !bIsFollowing) ? 0.1f : EffectiveTolerance))
  					{
- 						// NEU: Auch hier fadet die KorrekturstÃƒÂ¤rke sanft ein (auÃƒÅ¸er bei stationÃƒÂ¤rem Angriff fÃƒÂ¼r sofortiges Snapping)
- 						const float RotSoftWeight = (bIsStationaryAttack && !bIsFollowing) ? 1.0f : FMath::Clamp((AbsYawError - WirksameToleranz) / WirksameToleranz, 0.0f, 1.0f);
+ 						// NEW: Here too the correction strength fades in smoothly (except for stationary attacks, for immediate snapping)
+ 						const float RotSoftWeight = (bIsStationaryAttack && !bIsFollowing) ? 1.0f : FMath::Clamp((AbsYawError - EffectiveTolerance) / EffectiveTolerance, 0.0f, 1.0f);
  						const float FinalKpRotSoft = FinalKpRot * RotSoftWeight;
 
 							// Apply proportional correction limited by MaxRotationCorrectionDegPerSec
@@ -1016,7 +1011,7 @@ void UClientReplicationProcessor::Execute(FMassEntityManager& EntityManager, FMa
 						
 						// Angle distance for threshold check
 						const float AngleRad = CurrentRot.AngularDistance(TargetRot);
-						if (FMath::RadiansToDegrees(AngleRad) > WirksameToleranz) // siehe Rasterweite oben
+						if (FMath::RadiansToDegrees(AngleRad) > EffectiveTolerance) // see grid width above
 						{
 							// We use FinalKpRot * 10.0f to keep it in a similar range as the original logic 
 							// where InterpRate was around 5-10.

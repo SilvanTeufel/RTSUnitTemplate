@@ -11,14 +11,14 @@ class UUserWidget;
 class UDataTable;
 
 /**
- * Kleine Helfer fuer Widget-Blueprints, die sich aus dem Blueprint heraus nicht sauber
- * schreiben lassen.
+ * Small helpers for widget Blueprints that cannot be written cleanly from within
+ * a Blueprint.
  *
- * Hintergrund zu SetComboBoxOptions: UComboBoxString und UComboBoxKey haben beide
- * ClearOptions/AddOption, und die Blueprint-Knoten teilen sich denselben Bezeichner.
- * Beim programmatischen Erzeugen eines Graphen laesst sich deshalb nicht bestimmen,
- * welche der beiden gemeint ist - der Aufloeser greift zur Key-Variante und die
- * Verbindung schlaegt fehl. Ein eindeutig benannter Aufruf umgeht das.
+ * Background on SetComboBoxOptions: UComboBoxString and UComboBoxKey both have
+ * ClearOptions/AddOption, and the Blueprint nodes share the same identifier.
+ * When generating a graph programmatically it therefore cannot be determined
+ * which of the two is meant - the resolver picks the Key variant and the
+ * connection fails. A uniquely named call works around this.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API URTSWidgetHelpers : public UBlueprintFunctionLibrary
@@ -27,29 +27,29 @@ class RTSUNITTEMPLATE_API URTSWidgetHelpers : public UBlueprintFunctionLibrary
 
 public:
 	/**
-	 * Ersetzt die Eintraege einer ComboBox (String) in einem Zug.
+	 * Replaces the entries of a ComboBox (String) in one go.
 	 *
-	 * @param Box       Die Auswahlliste. Nullptr wird still ignoriert.
-	 * @param Options   Die neuen Eintraege, in dieser Reihenfolge.
-	 * @param bSelectFirst  Waehlt danach den ersten Eintrag aus, damit die Liste nie
-	 *                      ohne Auswahl dasteht.
-	 * @return Die Zahl der gesetzten Eintraege.
+	 * @param Box       The selection list. Nullptr is silently ignored.
+	 * @param Options   The new entries, in this order.
+	 * @param bSelectFirst  Then selects the first entry so the list never stands
+	 *                      there without a selection.
+	 * @return The number of entries set.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Widgets")
 	static int32 SetComboBoxOptions(UComboBoxString* Box, const TArray<FString>& Options,
 	                                bool bSelectFirst = true);
 
 	/**
-	 * Hebt den aktiven Reiter einer Knopfleiste hervor und daempft die uebrigen.
+	 * Highlights the active tab of a button bar and dims the others.
 	 *
-	 * Sucht im Widgetbaum von Owner alle Widgets, deren Name mit Prefix beginnt, und
-	 * faerbt genau das mit dem Namen Prefix+ActiveSuffix hell ein. Damit braucht der
-	 * Blueprint einen einzigen Knoten statt einer if-Kette pro Reiter.
+	 * Searches Owner's widget tree for all widgets whose name starts with Prefix and
+	 * tints exactly the one named Prefix+ActiveSuffix brightly. This way the
+	 * Blueprint needs a single node instead of an if chain per tab.
 	 *
-	 * @param Owner   Das Widget mit der Leiste (per Vorgabe self).
-	 * @param Prefix  Namensvorsilbe der Reiter, z. B. "Tab".
-	 * @param ActiveSuffix  Der Rest des Namens des aktiven Reiters, z. B. "Campaign".
-	 * @return Die Zahl der gefundenen Reiter.
+	 * @param Owner   The widget with the bar (by default self).
+	 * @param Prefix  Name prefix of the tabs, e.g. "Tab".
+	 * @param ActiveSuffix  The rest of the name of the active tab, e.g. "Campaign".
+	 * @return The number of tabs found.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Widgets",
 	          meta = (DefaultToSelf = "Owner", AdvancedDisplay = "Active,Inactive"))
@@ -59,43 +59,43 @@ public:
 	                           FLinearColor Inactive = FLinearColor(0.30f, 0.40f, 0.45f, 0.75f));
 
 	/**
-	 * Klartextname eines Teams fuer die Anzeige, z. B. 1 -> "Xeno (Team 1)".
+	 * Plain text name of a team for display, e.g. 1 -> "Xeno (Team 1)".
 	 *
-	 * Die Lobby zeigte bisher nur die nackte Zahl. Der Name muss zurueckuebersetzbar
-	 * bleiben, deshalb steht die Id immer in Klammern am Ende - TeamIdFromLabel liest
-	 * genau die wieder aus.
+	 * The lobby so far only showed the bare number. The name must remain
+	 * translatable back, so the id is always in parentheses at the end - TeamIdFromLabel reads
+	 * exactly that again.
 	 */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Widgets")
 	static FString TeamLabel(int32 TeamId);
 
-	/** Liest die Id aus einem mit TeamLabel erzeugten Namen. -1, wenn keine drin steht. */
+	/** Reads the id from a name created with TeamLabel. -1 if there is none. */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Widgets")
 	static int32 TeamIdFromLabel(const FString& Label);
 
 	/**
-	 * Fuellt eine Auswahlliste mit den Klartextnamen der uebergebenen Teams.
+	 * Fills a selection list with the plain text names of the given teams.
 	 *
-	 * @param Box       Die Auswahlliste.
-	 * @param TeamIds   Die erlaubten Teams, in dieser Reihenfolge. Leer = 1 bis 4.
-	 * @param bSelectFirst  Waehlt danach den ersten Eintrag - so ist bei Kampagnen- und
-	 *                  Koop-Karten mit nur einem erlaubten Team dieses gleich gesetzt.
-	 * @return Die Zahl der Eintraege.
+	 * @param Box       The selection list.
+	 * @param TeamIds   The allowed teams, in this order. Empty = 1 to 4.
+	 * @param bSelectFirst  Then selects the first entry - so on campaign and
+	 *                  co-op maps with only one allowed team it is set right away.
+	 * @return The number of entries.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Widgets")
 	static int32 SetTeamComboOptions(UComboBoxString* Box, const TArray<int32>& TeamIds,
 	                                 bool bSelectFirst = true);
 
 	/**
-	 * Fuellt die Teamauswahl mit den Teams, die die gewaehlte Karte zulaesst.
+	 * Fills the team selection with the teams the chosen map allows.
 	 *
-	 * Sucht in MapTable die Zeile, deren MapsDataAsset denselben mapName traegt wie
-	 * SelectedMapName, liest dessen allowedTeamIds und setzt die Auswahlliste darauf.
-	 * Ist nichts hinterlegt, bleiben alle vier Teams zur Wahl.
+	 * Searches MapTable for the row whose MapsDataAsset carries the same mapName as
+	 * SelectedMapName, reads its allowedTeamIds and sets the selection list to them.
+	 * If nothing is stored, all four teams remain selectable.
 	 *
-	 * Die Felder liegen an einem Blueprint-DataAsset und werden deshalb ueber Reflection
-	 * gelesen - so bleibt der Aufruf im Widget ein einziger Knoten.
+	 * The fields are on a Blueprint DataAsset and are therefore read via
+	 * reflection - so the call in the widget stays a single node.
 	 *
-	 * @return Die Zahl der Eintraege, 0 wenn die Karte nicht gefunden wurde.
+	 * @return The number of entries, 0 if the map was not found.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Widgets")
 	static int32 ApplyAllowedTeamsFromTable(UComboBoxString* TeamBox, UDataTable* MapTable,

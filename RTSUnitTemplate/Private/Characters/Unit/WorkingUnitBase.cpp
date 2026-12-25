@@ -1,6 +1,7 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 // WorkingUnitBase.h (Corresponding Header)
 #include "Characters/Unit/WorkingUnitBase.h"
+#include "Core/RTSLog.h"
 
 // Engine Headers
 #include "AbilitySystemComponent.h"
@@ -22,7 +23,7 @@
 #include "Engine/StaticMesh.h"
 #include "GameModes/ResourceGameMode.h"
 #include "Net/UnrealNetwork.h"
-#include "Subsystems/ResourceVisualManager.h"
+#include "System/ResourceVisualManager.h"
 #include "MassEntityTypes.h"
 #include "MassActorSubsystem.h"
 
@@ -229,7 +230,7 @@ void AWorkingUnitBase::SpawnWorkArea_Implementation(TSubclassOf<AWorkArea> WorkA
 {
 		if (!OwningPlayerController)
 		{
-			UE_LOG(LogTemp, Error, TEXT("No OwningPlayerController"));
+			UE_LOG(LogRTSUnit, Error, TEXT("No OwningPlayerController"));
 			return;
 		}
 	
@@ -237,7 +238,7 @@ void AWorkingUnitBase::SpawnWorkArea_Implementation(TSubclassOf<AWorkArea> WorkA
 	
 		if (!ExtendedControllerBase)
 		{
-			UE_LOG(LogTemp, Error, TEXT("Failed to get owning player controller."));
+			UE_LOG(LogRTSUnit, Error, TEXT("Failed to get owning player controller."));
 			return;
 		}
 
@@ -318,11 +319,11 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 	
  // && !CurrentDraggedWorkArea
 	if (CurrentDraggedWorkArea){
-		// [Bauwahl] Hier stirbt die vorige Baustelle DIESES Arbeiters, damit die neue an ihre Stelle
-		// tritt. Wenn die KI oefter Bauauftraege erteilt, als ein Arbeiter laufen und bauen kann,
-		// loescht jeder neue Auftrag die Baustelle, zu der der Arbeiter gerade unterwegs ist - und
-		// zwar quer ueber alle Gebaeudeklassen. Diese Zeile zeigt, WER wen verdraengt.
-		UE_LOG(LogTemp, Warning,
+		// [Bauwahl] Here the previous construction site of THIS worker dies so the new one can take its
+		// place. If the AI issues build orders more often than a worker can walk and build,
+		// every new order deletes the site the worker is currently on the way to - and
+		// that across all building classes. This line shows WHO displaces whom.
+		UE_LOG(LogRTSUnit, Warning,
 			TEXT("[Bauwahl] Team=%d VERDRAENGT: %s wird geloescht fuer %s"),
 			TeamId, *GetNameSafe(CurrentDraggedWorkArea->GetClass()), *GetNameSafe(WorkAreaClass));
 
@@ -362,25 +363,19 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 				float AbsX = Unit->ExtensionOffset.X + UnitExtentBounds.X;
 				float AbsY = Unit->ExtensionOffset.Y + UnitExtentBounds.Y;
 
-				// Der Kapselradius ist ein schlechtes Mass fuer die sichtbare Grundflaeche: beim
-				// BioIntegrator sind es 102 gegen 248 echte Halbbreite, weshalb seine Extension bisher
-				// IM Gebaeude stand. Und ein fester Offset je Wirt kann ohnehin nicht stimmen, wenn
-				// dasselbe Gebaeude zwei verschieden grosse Extensions baut - die CybernaticFactory
-				// setzt eine 177 und eine 623 Einheiten breite an dieselbe Kante.
+				// The capsule radius is a bad measure for the visible footprint: for the
+				// BioIntegrator it is 102 against 248 real half width, which is why its extension so far
+				// stood INSIDE the building. And a fixed offset per host cannot be right anyway if
+				// the same building builds two extensions of different size - the CybernaticFactory
+				// puts one 177 and one 623 units wide on the same edge.
 				//
-				// Aus den echten Meshmassen gerechnet passt jede Paarung von selbst. Gegenprobe an der
-				// MatterForge, deren Extensions der Nutzer als richtig sitzend bezeichnet:
-				// 177,5 (Wirt) + 88,9 (Extension) + 20 = 286,4 gegen die dort von Hand gepflegten 285,8.
+				// Computed from the real mesh dimensions every pairing fits by itself. Cross-check on the
+				// MatterForge, whose extensions the user describes as sitting correctly:
+				// 177.5 (host) + 88.9 (extension) + 20 = 286.4 against the hand-maintained 285.8 there.
 				// bExtensionAutoDistance: per side from the real meshes, with their offset and yaw
 				// (ABuildingBase::GetExtensionSideDistances - same as the player's placement preview).
 				float SideDist[4];
 				const bool bSides = Unit->bExtensionAutoDistance && Unit->GetExtensionSideDistances(WorkAreaClass, SideDist);
-				if (Unit->bExtensionAutoDistance)
-				{
-					UE_LOG(LogTemp, Log, TEXT("[Extension] %s -> %s: %s +X %.0f -X %.0f +Y %.0f -Y %.0f"),
-						*GetName(), *GetNameSafe(WorkAreaClass), bSides ? TEXT("per side") : TEXT("footprint unknown, ExtensionOffset applies"),
-						bSides ? SideDist[0] : AbsX, bSides ? SideDist[1] : AbsX, bSides ? SideDist[2] : AbsY, bSides ? SideDist[3] : AbsY);
-				}
 				auto DistX = [&](float Sign) { return bSides ? (Sign >= 0.f ? SideDist[0] : SideDist[1]) : AbsX; };
 				auto DistY = [&](float Sign) { return bSides ? (Sign >= 0.f ? SideDist[2] : SideDist[3]) : AbsY; };
 				const FVector2D Delta2D(SpawnLocation.X - UnitLoc.X, SpawnLocation.Y - UnitLoc.Y);
@@ -451,10 +446,10 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 				}
 				TargetLocation += Offset;
 
-				// Dreht nur die Ausrichtung, nicht die Position: die Extension bleibt an der Seite, die
-				// der Snap gewaehlt hat, und wird dort quergestellt. Weil die Baustelle ihre Drehung
-				// unten als ServerMeshRotationBuilding weiterreicht, dreht sich das fertige Gebaeude
-				// mit - ein Wert fuer Vorschau und Ergebnis.
+				// Only rotates the orientation, not the position: the extension stays on the side that
+				// the snap chose and is turned crosswise there. Because the construction site passes its rotation
+				// on below as ServerMeshRotationBuilding, the finished building rotates
+				// along - one value for preview and result.
 				DesiredYaw += Unit->ExtensionRotationOffset;
 				TargetRotation = FRotator(0.f, DesiredYaw, 0.f);
 
@@ -537,10 +532,10 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 				SpawnedWorkArea->AllowAddingWorkers = false;
 				SpawnedWorkArea->ServerMeshRotationBuilding = TargetRotation;
 
-				// Den Wirt HIER festhalten und nicht erst weiter unten: dort haengt es an einer
-				// gesetzten ConstructionUnitClass, und ohne die kannte weder die Flaeche noch die
-				// spaetere Extension ihr Ursprungsgebaeude. Die Abstandspruefung beim Droppen braucht
-				// das aber, um Geschwister-Extensions desselben Gebaeudes durchzulassen.
+				// Keep the host HERE and not only further below: there it depends on a
+				// set ConstructionUnitClass, and without that neither the area nor the
+				// later extension knew its origin building. The distance check on drop needs
+				// that, though, to let sibling extensions of the same building through.
 				SpawnedWorkArea->Origin = this;
 			}
 			
@@ -568,12 +563,12 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 				}
 			}
 			
-			// [Bauweg] Stufe 2 von 3: die Flaeche steht. Ohne diese Zeile ist nicht zu unterscheiden,
-			// ob ein Bauauftrag schon an der Platzierung scheitert oder erst am Bauabschluss.
-			// Der Abstand ist der Kern der Frage: die Flaeche wird von DIESEM Arbeiter gesetzt, also
-			// ist das genau der Weg, den er danach zuruecklegen muss. Platzierungen, die immer
-			// weiter nach aussen wandern, werden hier sichtbar - und zwar je Gebaeudeklasse.
-			UE_LOG(LogTemp, Warning,
+			// [Bauweg] step 2 of 3: the area is placed. Without this line one cannot tell
+			// whether a build order already fails at placement or only at completion.
+			// The distance is the core of the question: the area is placed by THIS worker, so
+			// that is exactly the path he has to cover afterwards. Placements that keep
+			// drifting further out become visible here - per building class.
+			UE_LOG(LogRTSUnit, Warning,
 				TEXT("[Bauweg] Team=%d WorkArea GESETZT: %s bei (%.0f, %.0f) Abstand=%.0f IsPaid=%d Ext=%d"),
 				TeamId, *GetNameSafe(WorkAreaClass), TargetLocation.X, TargetLocation.Y,
 				FVector::Dist2D(GetActorLocation(), TargetLocation),
@@ -582,13 +577,13 @@ AWorkArea* AWorkingUnitBase::SpawnWorkAreaReplicated(TSubclassOf<AWorkArea> Work
 			return CurrentDraggedWorkArea;
 		}
 
-		UE_LOG(LogTemp, Warning,
+		UE_LOG(LogRTSUnit, Warning,
 			TEXT("[Bauweg] Team=%d WorkArea SPAWN FEHLGESCHLAGEN: %s bei (%.0f, %.0f)"),
 			TeamId, *GetNameSafe(WorkAreaClass), TargetLocation.X, TargetLocation.Y);
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Bauweg] Team=%d WorkArea OHNE KLASSE angefordert."), TeamId);
+		UE_LOG(LogRTSUnit, Warning, TEXT("[Bauweg] Team=%d WorkArea OHNE KLASSE angefordert."), TeamId);
 	}
 
 	return nullptr;
@@ -599,15 +594,12 @@ void AWorkingUnitBase::ClientReceiveWorkArea_Implementation(AWorkArea* ClientAre
 {
 	if (!ClientArea)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("ClientReceiveWorkArea: ClientArea is NULL!"));
 		return;
 	}
 
-	UE_LOG(LogTemp, Verbose, TEXT("ClientReceiveWorkArea: Successfully received replicated WorkArea: %s"), *ClientArea->GetName());
 	
 	if (!OwningPlayerController)
 	{
-		UE_LOG(LogTemp, Verbose, TEXT("No OwningPlayerController"));
 		return;
 	}
 
@@ -615,7 +607,7 @@ void AWorkingUnitBase::ClientReceiveWorkArea_Implementation(AWorkArea* ClientAre
 	
 	if (!ExtendedControllerBase)
 	{
-		UE_LOG(LogTemp, Error, TEXT("Failed to get owning player controller."));
+		UE_LOG(LogRTSUnit, Error, TEXT("Failed to get owning player controller."));
 		return;
 	}
 

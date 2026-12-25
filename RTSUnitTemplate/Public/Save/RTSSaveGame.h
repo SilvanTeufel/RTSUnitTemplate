@@ -83,26 +83,26 @@ struct FUnitSaveData
 {
     GENERATED_BODY()
 
-    // Optionaler identifizierender Index (falls vorhanden)
+    // Optional identifying index (if present)
     UPROPERTY()
     int32 UnitIndex = INDEX_NONE;
 
-    // Name des Actors als Fallback
+    // Actor name as fallback
     UPROPERTY()
     FString ActorName;
 
-    // Soft-Klassenpfad der Einheit, um sie exakt wieder zu spawnen
+    // Soft class path of the unit, to spawn it again exactly
     UPROPERTY()
     FSoftClassPath UnitClassPath;
 
-    // Team-ID und Selektierbarkeit der Einheit
+    // Team ID and selectability of the unit
     UPROPERTY()
     uint8 TeamId = 0;
 
     UPROPERTY()
     bool bIsSelectable = true;
 
-    // Gespeicherter Zustand und Placeholder-Zustand der Einheit
+    // Saved state and placeholder state of the unit
     UPROPERTY()
     TEnumAsByte<UnitData::EState> UnitState = UnitData::Idle;
 
@@ -115,7 +115,7 @@ struct FUnitSaveData
     UPROPERTY()
     FRotator Rotation = FRotator::ZeroRotator;
 
-    // Direkt gespeicherte Level- und Attribut-Daten (statt separater Savegames)
+    // Directly saved level and attribute data (instead of separate save games)
     UPROPERTY()
     FLevelData LevelData;
 
@@ -131,8 +131,8 @@ struct FUnitSaveData
     UPROPERTY()
     TArray<FAttributeTreeNodeSaveData> AttributeTreeNodes;
 
-    // ENTFERNT am 20.09.2026: AttributeTreePoints und UsedAttributeTreePoints je Einheit.
-    // Der Vorrat gehoert jetzt dem Team und steht in URTSSaveGame::TeamAttributeTrees.
+    // REMOVED on 20.09.2026: AttributeTreePoints and UsedAttributeTreePoints per unit.
+    // The pool now belongs to the team and lives in URTSSaveGame::TeamAttributeTrees.
 
     // Saved abilities states for this unit
     UPROPERTY()
@@ -169,9 +169,9 @@ struct FUnitSaveData
 };
 
 /**
- * Laufzeitstand einer Siegbedingung (02.09.2026 ergaenzt).
- * Ohne das setzt ein Spielstand den Fortschritt zum Ziel zurueck: welcher Abschnitt gerade
- * laeuft und wieviel davon geschafft ist, stand bisher in keinem Slot.
+ * Runtime state of a win condition (added 02.09.2026).
+ * Without it a save game resets progress towards the goal: which section is currently
+ * running and how much of it is done was not in any slot so far.
  */
 USTRUCT()
 struct FWinLoseSaveData
@@ -181,7 +181,7 @@ struct FWinLoseSaveData
     UPROPERTY()
     int32 TeamId = 0;
 
-    /** Name des Actors, um bei mehreren Konfigurationen die richtige wiederzufinden. */
+    /** Name of the actor, to find the right one again with several configurations. */
     UPROPERTY()
     FString ActorName;
 
@@ -197,11 +197,11 @@ struct FMapSwitchTagsForMap
 {
     GENERATED_BODY()
 
-    // Normalisierter Map-Key (Asset-Name, z. B. "LevelFive")
+    // Normalised map key (asset name, e.g. "LevelFive")
     UPROPERTY()
     FString MapKey;
 
-    // Aktivierte Tags für diese Map
+    // Enabled tags for this map
     UPROPERTY()
     TArray<FName> Tags;
 };
@@ -215,7 +215,7 @@ struct FWorkAreaSaveData
     UPROPERTY()
     FString Tag;
 
-    // Klasse und Transform
+    // Class and transform
     UPROPERTY()
     FSoftClassPath WorkAreaClass;
 
@@ -288,11 +288,11 @@ struct FWorkAreaSaveData
 };
 
 /**
- * Der Attributbaum EINES Teams im Spielstand.
+ * The attribute tree of ONE team in the save game.
  *
- * Bewusst zwei parallele Listen statt einer Liste von Paaren: so braucht dieser Header die
- * Knotenstruktur aus LevelUnit.h nicht, die sonst ueber jeden Nutzer des Spielstands mitwandern
- * wuerde.
+ * Deliberately two parallel lists instead of a list of pairs: that way this header does not need the
+ * node structure from LevelUnit.h, which would otherwise travel along with every user of the save
+ * game.
  */
 USTRUCT()
 struct FTeamAttributeTreeSaveData
@@ -321,27 +321,27 @@ class RTSUNITTEMPLATE_API URTSSaveGame : public USaveGame
     GENERATED_BODY()
 
 public:
-    // Long Package Name der Map (z.B. "/Game/Maps/MyMap")
+    // Long package name of the map (e.g. "/Game/Maps/MyMap")
     UPROPERTY()
     FString SavedMapLongPackageName;
 
-    // Zeitpunkt der Speicherung (UTC, Unix-Sekunden)
+    // Time of saving (UTC, Unix seconds)
     UPROPERTY()
     int64 SavedUnixTimeSeconds = 0;
 
-    // Kamera-Daten (Spieler 0)
+    // Camera data (player 0)
     UPROPERTY()
     FCameraSaveData CameraData;
 
-    // Einheiten-Daten
+    // Unit data
     UPROPERTY()
     TArray<FUnitSaveData> Units;
 
-    // WorkAreas auf dem Feld
+    // WorkAreas on the field
     UPROPERTY()
     TArray<FWorkAreaSaveData> WorkAreas;
 
-    // Aktivierte MapSwitch-Tags pro Map (MapKey normalisiert: Assetname)
+    // Enabled MapSwitch tags per map (MapKey normalised: asset name)
     UPROPERTY()
     TArray<FMapSwitchTagsForMap> MapEnabledSwitchTags;
 
@@ -351,25 +351,25 @@ public:
     UPROPERTY()
     TArray<FResourceArray> TeamResources;
 
-    // Fortschritt der Siegbedingungen je Team.
+    // Progress of the win conditions per team.
     UPROPERTY()
     TArray<FWinLoseSaveData> WinLoseStates;
 
     /**
-     * Verstrichene Spielzeit. World->GetTimeSeconds() faengt beim Laden wieder bei 0 an -
-     * eine Bedingung "ueberlebe N Sekunden" und der 60-s-Takt der Talentpunkte wuerden sonst
-     * von vorn beginnen.
+     * Elapsed play time. World->GetTimeSeconds() starts at 0 again on loading -
+     * a condition "survive N seconds" and the 60 s interval of talent points would otherwise
+     * start over.
      */
     UPROPERTY()
     float SavedGameTimeSeconds = 0.f;
 
     /**
-     * Attributbaum je Team - Vorrat, Ausgegebenes und die investierten Knoten.
+     * Attribute tree per team - pool, spent points and the invested nodes.
      *
-     * Leer bei Spielstaenden von vor dem 20.09.2026; der Lader ueberspringt die
-     * Wiederherstellung dann. Umgekehrt gilt: die Punkte, die bis dahin JE EINHEIT gespeichert
-     * waren, sind in solchen Staenden verloren - das ist die bewusst in Kauf genommene Folge
-     * der Umstellung auf einen gemeinsamen Topf.
+     * Empty for save games from before 20.09.2026; the loader then skips the
+     * restore. Conversely: the points that had been stored PER UNIT until then
+     * are lost in such saves - that is the knowingly accepted consequence
+     * of switching to a shared pool.
      */
     UPROPERTY()
     TArray<FTeamAttributeTreeSaveData> TeamAttributeTrees;

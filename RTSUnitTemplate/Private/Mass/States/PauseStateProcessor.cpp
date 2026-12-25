@@ -1,13 +1,13 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/States/PauseStateProcessor.h" // Passe Pfad an
+#include "Mass/States/PauseStateProcessor.h" // Adjust path
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
 
-// Fragmente und Tags
+// Fragments and tags
 #include "MassActorSubsystem.h"
 #include "MassMovementFragments.h"
 #include "Mass/UnitMassTag.h"
-#include "MassCommonFragments.h" // Für Transform
+#include "MassCommonFragments.h" // For transform
 #include "MassSignalSubsystem.h"
 #include "MassEntitySubsystem.h"
 #include "Characters/Unit/UnitBase.h"
@@ -40,13 +40,13 @@ void UPauseStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>
 {
     EntityQuery.Initialize(EntityManager);
     
-    EntityQuery.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::All); // Nur Pause-Entitäten
+    EntityQuery.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::All); // Only pause entities
 
-    EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Timer lesen/schreiben, Zustand ändern
-    EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadWrite); // Ziel lesen
-    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Stats lesen (AttackPauseDuration)
+    EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Read/write timer, change state
+    EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadWrite); // Read target
+    EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Read stats (AttackPauseDuration)
     EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
-    EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite); // Eigene Position für Distanzcheck
+    EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite); // Own position for distance check
     EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
     EntityQuery.AddRequirement<FMassForceFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
@@ -82,7 +82,7 @@ void UPauseStateProcessor::InitializeInternal(UObject& Owner, const TSharedRef<F
 
     if (SignalSubsystem)
     {
-        // Bindung der Funktion an das Signal "RangedAttack"
+        // Bind the function to the "RangedAttack" signal
         ProjectileSignalDelegateHandle = SignalSubsystem->GetSignalDelegateByName(UnitSignals::RangedAttack)
             .AddUFunction(this, GET_FUNCTION_NAME_CHECKED(UPauseStateProcessor, OnProjectileSignalReceived));
     }
@@ -91,7 +91,7 @@ void UPauseStateProcessor::InitializeInternal(UObject& Owner, const TSharedRef<F
 void UPauseStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UPauseStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UPauseStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UPauseStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -141,8 +141,8 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
     UWorld* World = EntityManager.GetWorld();
     if (!World) return;
 
-    // Haengengebliebenes SwitchingState wieder loesen, bevor die Ausgaenge geprueft
-    // werden - sonst bleibt die Einheit dauerhaft in Pause stehen. Siehe
+    // Release a stuck SwitchingState again before the exits are checked
+    // - otherwise the unit stays in Pause permanently. See
     // RTSUnitUtils::TickSwitchingStateWatchdog.
     RTSUnitUtils::TickSwitchingStateWatchdog(StateFrag, ExecutionInterval);
 
@@ -156,15 +156,15 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
 
     bool bIsTargetActive = RTSUnitUtils::IsEntityUsable(EntityManager, MutableTargetFrag.TargetEntity);
 
-    // Guard und Fremdzugriff stehen bewusst DIREKT beieinander. Vorher lagen die vier Zeilen
-    // fuer Friendly-Pruefung, Transform- und Charakteristik-Sicht dazwischen; ein Absturz am
-    // 15.08.2026 traf genau diesen Zugriff:
+    // Guard and foreign access are deliberately DIRECTLY next to each other. Previously the four
+    // lines for the friendly check, transform and characteristics view were in between; a crash on
+    // 15.08.2026 hit exactly this access:
     //   Assertion failed: CurrentArchetype [MassEntityManager.cpp:2367]
-    // Das ist der ungepruefte Pfad (InternalGetFragmentDataPtr) - er prueft NICHT, ob die
-    // Entitaet noch aktiv ist, sondern assertet direkt auf dem Archetyp. Der Guard eine
-    // Handvoll Zeilen vorher genuegt dafuer nicht; dieselbe Lehre steht weiter unten vor
-    // TargetCharFrag. Der Absturz lag auf dem GameThread, nicht in einem Worker - die
-    // GameThread-Bindung im Konstruktor schuetzt hier also nichts.
+    // This is the unchecked path (InternalGetFragmentDataPtr) - it does NOT check whether the
+    // entity is still active but asserts directly on the archetype. A guard a handful of lines
+    // earlier is not enough for that; the same lesson is further down before
+    // TargetCharFrag. The crash was on the GameThread, not in a worker - so the
+    // GameThread binding in the constructor protects nothing here.
     FMassCombatStatsFragment* TgtStatsPtr = bIsTargetActive
         ? EntityManager.GetFragmentDataPtr<FMassCombatStatsFragment>(MutableTargetFrag.TargetEntity)
         : nullptr;
@@ -179,11 +179,11 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
     auto MoveTargetList = Context.GetMutableFragmentView<FMassMoveTargetFragment>();
     FMassMoveTargetFragment& MoveTarget = MoveTargetList[EntityIdx];
     
-    // Eine bereits angefangene Pause wird zu Ende gebracht, auch wenn das Ziel dazwischen
-    // stirbt. Hier faellt der Schuss der Projektil-Einheiten (RangedAttack am Ende der
-    // Pause); brach der Zustand vorher ab, ging StateTimer auf 0 und eine Einheit mit langer
-    // PauseDuration - Siege-Kanone: 3 s - fing beim naechsten Ziel wieder von vorn an und
-    // kam nie zum Schuss.
+    // A pause already started is finished even if the target dies in the meantime.
+    // This is where the projectile units fire their shot (RangedAttack at the end of the
+    // pause); if the state was aborted before, StateTimer went to 0 and a unit with a long
+    // PauseDuration - siege cannon: 3 s - started over at the next target and
+    // never got to shoot.
     const bool bPauseInProgress = bFinishPauseOnTargetLoss
         && Stats.bUseProjectile
         && StateFrag.StateTimer > 0.f
@@ -218,14 +218,14 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
 
     StateFrag.StateTimer += ExecutionInterval;
 
-    // bIsTargetActive stammt aus dem Anfang dieser Funktion. Zwischen dort und hier liegen
-    // ueber fuenfzig Zeilen mit Deferred Commands und einem SignalEntityDeferred. Stirbt das
-    // Ziel in diesem Fenster oder wechselt es seinen Archetyp, behauptet das alte Flag
-    // weiterhin "aktiv" und der Zugriff unten assertet:
+    // bIsTargetActive comes from the start of this function. Between there and here lie
+    // more than fifty lines with deferred commands and a SignalEntityDeferred. If the
+    // target dies in this window or changes its archetype, the old flag still claims
+    // "active" and the access below asserts:
     //   Assertion failed: CurrentArchetype [MassEntityManager.cpp:2367]
-    // Die GameThread-Bindung (bRequiresGameThreadExecution im Konstruktor) verhindert das
-    // NICHT - sie schuetzt gegen fremde Threads, nicht gegen einen veralteten eigenen Guard.
-    // Deshalb unmittelbar vor dem Zugriff neu pruefen.
+    // The GameThread binding (bRequiresGameThreadExecution in the constructor) does NOT
+    // prevent this - it protects against foreign threads, not against a stale own guard.
+    // Therefore check again immediately before the access.
     bIsTargetActive = bIsTargetActive && RTSUnitUtils::IsEntityUsable(EntityManager, MutableTargetFrag.TargetEntity);
 
     FMassAgentCharacteristicsFragment* TargetCharFrag = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(MutableTargetFrag.TargetEntity) : nullptr;
@@ -233,12 +233,12 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
     FTransformFragment* TargetTransformFrag = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FTransformFragment>(MutableTargetFrag.TargetEntity) : nullptr;
     const FTransform* TargetTransform = TargetTransformFrag ? &TargetTransformFrag->GetTransform() : nullptr;
 
-    // Solange das Ziel lebt und greifbar ist, IST seine jetzige Position die letzte
-    // bekannte. Ohne diese Auffrischung fror LastKnownLocation ein, sobald das Ziel aus
-    // der Sicht lief. Die Einheit mass dann gegen einen Geisterpunkt direkt neben sich,
-    // hielt sich fuer in Reichweite und blieb dauerhaft in Pause -> Attack -> Pause
-    // stehen, waehrend der echte Gegner ueber 1000 Einheiten entfernt war. Gemessen:
-    // sechs Einheiten 12 s bewegungslos, naechster Gegner 947 bis 2357 Einheiten weg.
+    // As long as the target is alive and reachable, its current position IS the last
+    // known one. Without this refresh LastKnownLocation froze as soon as the target left
+    // sight. The unit then measured against a ghost point right next to itself,
+    // considered itself in range and stayed stuck in Pause -> Attack -> Pause permanently,
+    // while the real enemy was more than 1000 units away. Measured:
+    // six units motionless for 12 s, nearest enemy 947 to 2357 units away.
     if (bIsTargetActive && TargetTransform)
     {
         MutableTargetFrag.LastKnownLocation = TargetTransform->GetLocation();
@@ -249,9 +249,9 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
     const float CombinedRadii = RTSUnitUtils::GetCombinedRadii(CharFrag, Transform, TargetCharFrag, TargetTransform, MutableTargetFrag.LastKnownLocation);
     const float AttackRange = Stats.AttackRange + CombinedRadii;
 
-    // Gleiches Totband wie im AttackStateProcessor: Eintritt bei AttackRange, Austritt erst
-    // bei AttackRange * Hysterese. Ohne das verlor eine Einheit an der Reichweitengrenze bei
-    // jedem Flackern ihren angefangenen Angriffszyklus.
+    // Same dead band as in AttackStateProcessor: entry at AttackRange, exit only
+    // at AttackRange * hysteresis. Without it a unit at the range boundary lost its
+    // started attack cycle on every flicker.
     const float BreakOffRange = AttackRange * FMath::Max(1.f, AttackRangeHysteresis);
 
     auto GoAfterTarget = [this, &Context, &Stats, Entity]()
@@ -265,40 +265,40 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
 
     if (StateFrag.StateTimer >= Stats.PauseDuration && !StateFrag.SwitchingState)
     {
-        // Abklingzeit vorbei - jetzt wird neu entschieden, und dafuer zaehlt die ECHTE
-        // Reichweite, nicht das Hysteresefenster.
+        // Cooldown over - now a new decision is made, and for that the REAL
+        // range counts, not the hysteresis window.
         //
-        // Mit BreakOffRange an dieser Stelle entstand eine Endlosschleife: im Ring zwischen
-        // AttackRange und AttackRange * Hysterese schickte Pause die Einheit wieder in den
-        // Angriff, AttackStateProcessor liess sie im selben erweiterten Fenster gewaehren
-        // und schickte sie zurueck in die Pause. Die Einheit stand damit dauerhaft auf
-        // Abstand zum Gegner, statt das letzte Stueck heranzugehen - am deutlichsten bei
-        // kurzen Reichweiten wie dem Skitterling, wo dieser Abstand ins Auge faellt.
+        // With BreakOffRange at this spot an endless loop arose: in the ring between
+        // AttackRange and AttackRange * hysteresis, Pause sent the unit back into the
+        // attack, AttackStateProcessor let it pass in the same extended window
+        // and sent it back into pause. The unit thus stayed permanently at
+        // a distance from the enemy instead of closing the last bit - most obvious with
+        // short ranges like the Skitterling, where this distance is noticeable.
         //
-        // Das gilt ausdruecklich AUCH fuer Fernkaempfer. Ein Ausnahmezweig, der hier
-        // BreakOffRange verwendete, hat den Skitterling weiter haengen lassen: der
-        // Entschluss rechnet mit AttackRange + CombinedRadii - also inklusive Radius des
-        // ZIELS -, die Abschlusspruefung in UnitRangedAttack dagegen mit RangeWithCapsule.
-        // Eine kleine Einheit vor einem grossen Gegner durfte damit schiessen wollen, ohne
-        // dass der Schuss die Pruefung bestand: Pause, kein Schuss, Pause. Der Entschluss
-        // muss enger sein als die Abschusspruefung, nie weiter.
+        // This explicitly ALSO applies to ranged units. An exception branch that used
+        // BreakOffRange here kept the Skitterling stuck: the
+        // decision computes with AttackRange + CombinedRadii - i.e. including the radius of the
+        // TARGET -, while the final check in UnitRangedAttack uses RangeWithCapsule.
+        // A small unit in front of a large enemy was thus allowed to want to shoot without
+        // the shot passing the check: pause, no shot, pause. The decision
+        // must be tighter than the firing check, never wider.
         StateFrag.SwitchingState = true;
 
-        // Kleiner ABSOLUTER Zuschlag als Totband gegen das Hin- und Herkippen:
-        // Chase meldet "angekommen" bei Dist <= AttackRange, hier wird ab Dist > AttackRange
-        // wieder losgeschickt. Ohne Zuschlag sind das komplementaere Schwellen - eine Einheit
-        // genau auf der Kante wechselt bei jeder Distanzschwankung, und weil sich beide Gegner
-        // bewegen, schwankt die Distanz staendig.
+        // Small ABSOLUTE margin as a dead band against flip-flopping:
+        // Chase reports "arrived" at Dist <= AttackRange, here it is sent off again from
+        // Dist > AttackRange. Without the margin these are complementary thresholds - a unit
+        // exactly on the edge switches on every distance fluctuation, and since both opponents
+        // move, the distance fluctuates constantly.
         //
-        // Bewusst ABSOLUT und klein, nicht multiplikativ: ein Faktor auf der Chase-Seite
-        // (ChaseArrivalRangeFactor < 1) verlangt physisches Naeherkommen, das Kollision und
-        // Separation verhindern koennen - dann jagt die Einheit ewig und laeuft auf der Stelle.
-        // Ein Faktor HIER (BreakOffRange) war der frueher dokumentierte Fehler in die andere
-        // Richtung: bei Reichweite 900 sind 15 % ganze 135 Einheiten, und die Einheiten parkten
-        // sichtbar auf Abstand. 25 Einheiten sind kleiner als jede Angriffsreichweite im Spiel
-        // und faellt optisch nicht auf.
-        // Auch in 2D-Reichweite weiter verfolgen, wenn Gelaende dazwischen steht (RTSUnitUtils::IsTargetBehindTerrain) oder -
-        // bei direkt schiessenden Fernkaempfern - Landschaft/Gebaeude die Sicht nehmen (URTSLineOfSightSubsystem). Einmal je Angriffszyklus.
+        // Deliberately ABSOLUTE and small, not multiplicative: a factor on the Chase side
+        // (ChaseArrivalRangeFactor < 1) requires physically getting closer, which collision and
+        // separation can prevent - then the unit chases forever and runs on the spot.
+        // A factor HERE (BreakOffRange) was the previously documented bug in the other
+        // direction: at range 900, 15 % is a full 135 units, and the units visibly parked
+        // at a distance. 25 units are smaller than any attack range in the game
+        // and are not noticeable visually.
+        // Also keep following within 2D range if terrain is in between (RTSUnitUtils::IsTargetBehindTerrain) or -
+        // for direct-fire ranged units - landscape/buildings block sight (URTSLineOfSightSubsystem). Once per attack cycle.
         if (Dist > AttackRange + PauseRechaseEpsilon
             || URTSLineOfSightSubsystem::IsTargetHidden(World, Entity, CharFrag, Stats, Transform.GetLocation(), MutableTargetFrag.LastKnownLocation, TargetCharFrag))
         {
@@ -309,10 +309,10 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
             if (SignalSubsystem)
             {
                 StateFrag.StateTimer = 0.f;
-                // Bei SpawnProjectileAtPercentage > 0 wechselt die Einheit hier nur in den
-                // Angriff (dasselbe Signal wie im Nahkampf) - geschossen wird erst im Verlauf
-                // der Angriffsanimation, siehe UAttackStateProcessor. Bei 0 faellt der Schuss
-                // wie bisher schon beim Eintritt in den Angriff.
+                // With SpawnProjectileAtPercentage > 0 the unit only switches to
+                // attack here (same signal as in melee) - the shot is fired during the
+                // attack animation, see UAttackStateProcessor. With 0 the shot is fired,
+                // as before, already on entering the attack.
                 SignalSubsystem->SignalEntityDeferred(
                     Context,
                     Stats.SpawnProjectileAtPercentage > 0.f ? UnitSignals::Attack : UnitSignals::RangedAttack,
@@ -329,8 +329,8 @@ void UPauseStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
     }
     else if (Dist > BreakOffRange && !StateFrag.SwitchingState)
     {
-        // Waehrend der laufenden Abklingzeit erst jenseits des Totbands abbrechen - das ist
-        // der Fall, fuer den die Hysterese gedacht war.
+        // While the cooldown is running, only abort beyond the dead band - that is
+        // the case the hysteresis was meant for.
         StateFrag.SwitchingState = true;
         GoAfterTarget();
     }
@@ -347,9 +347,6 @@ void UPauseStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMas
 
 
     // Pause tag, the move command did not strip Pause and ApplyAttackStopLogic will freeze it. ===
-    if (!Stats.bCanMoveWhileAttacking)
-    {
-    }
 
     ApplyAttackStopLogic(Context, Stats, TargetFrag, Entity, EntityIdx);
 
@@ -385,10 +382,10 @@ void UPauseStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMas
         return;
     }
 
-    // Server-Paritaet (siehe ServerExecute): ein Ziel mit Health <= 0 gilt als verloren. Auf dem Client
-    // bleibt die Leichen-Entity aktiv (TargetEntity wird auf dem Client bewusst nie zurueckgesetzt), also
-    // reicht IsEntityActive() hier nicht - sonst steht die Einheit eine volle PauseDuration vor der Leiche.
-    // Gleiches Muster wie UAttackStateProcessor::ClientExecute.
+    // Server parity (see ServerExecute): a target with Health <= 0 counts as lost. On the client
+    // the corpse entity stays active (TargetEntity is deliberately never reset on the client), so
+    // IsEntityActive() is not enough here - otherwise the unit stands a full PauseDuration in front of the corpse.
+    // Same pattern as UAttackStateProcessor::ClientExecute.
     FMassCombatStatsFragment* TgtStatsPtr = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FMassCombatStatsFragment>(TargetFrag.TargetEntity) : nullptr;
     const bool bIsTargetDead = TgtStatsPtr && TgtStatsPtr->Health <= 0.f;
 
@@ -412,9 +409,9 @@ void UPauseStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMas
         return;
     }
 
-    // Gleiche Falle wie im Server-Pfad: der Guard ist am Funktionsanfang berechnet, dazwischen
-    // liegen Deferred Commands. Vor dem Fremdzugriff neu pruefen, sonst assertet
-    // CurrentArchetype (MassEntityManager.cpp:2367).
+    // Same trap as in the server path: the guard is computed at the start of the function, deferred
+    // commands lie in between. Check again before the foreign access, otherwise
+    // CurrentArchetype asserts (MassEntityManager.cpp:2367).
     bIsTargetActive = bIsTargetActive && RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.TargetEntity);
 
     FMassAgentCharacteristicsFragment* TargetCharFrag = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetFrag.TargetEntity) : nullptr;
@@ -431,7 +428,8 @@ void UPauseStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMas
 
     if (bIsTargetActive)
     {
-        if (Dist <= AttackRange && !bBehindTerrain)
+        // While the server still holds the unit in combat, the client does not re-chase on its own distance check.
+        if ((Dist <= AttackRange && !bBehindTerrain) || RTSUnitUtils::ClientServerHoldsCombat(EntityManager, Entity, Actor))
         {
             if (StateFrag.StateTimerClient >= Stats.PauseDuration)
             {
@@ -567,9 +565,9 @@ void UPauseStateProcessor::OnProjectileSignalReceived(FName SignalName, const TA
 	if (!EntitySubsystem) return;
 	
 	UWorld* World = EntitySubsystem->GetWorld();
-	if (!World || World->GetNetMode() != NM_Client) return; // FIX: Nur auf dem Client spawnen (Server spawnt via UnitBase)
+	if (!World || World->GetNetMode() != NM_Client) return; // FIX: spawn on the client only (server spawns via UnitBase)
 
-	// Schutz gegen Mehrfach-Instanzen: Nur ein Spawn pro Entity pro Frame
+	// Protection against multiple instances: only one spawn per entity per frame
 	static TMap<FMassEntityHandle, uint64> LastSpawnFramePerEntity;
 	const uint64 CurrentFrame = GFrameCounter;
 
@@ -580,7 +578,7 @@ void UPauseStateProcessor::OnProjectileSignalReceived(FName SignalName, const TA
 		{
 			if (uint64* LastFrame = LastSpawnFramePerEntity.Find(Entity))
 			{
-				if (*LastFrame == CurrentFrame) continue; // Bereits in diesem Frame gespawnt
+				if (*LastFrame == CurrentFrame) continue; // Already spawned in this frame
 			}
 			LastSpawnFramePerEntity.Add(Entity, CurrentFrame);
 
@@ -588,7 +586,7 @@ void UPauseStateProcessor::OnProjectileSignalReceived(FName SignalName, const TA
 		}
 	}
 
-	// Aufräumen alter Einträge
+	// Clean up old entries
 	if (LastSpawnFramePerEntity.Num() > 2000)
 	{
 		for (auto It = LastSpawnFramePerEntity.CreateIterator(); It; ++It)
@@ -600,7 +598,7 @@ void UPauseStateProcessor::OnProjectileSignalReceived(FName SignalName, const TA
 
 void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityManager, const FMassEntityHandle Entity)
 {
-    // 1. Daten aus Fragmenten abrufen
+    // 1. Fetch data from fragments
     const FTransformFragment* TF = EntityManager.GetFragmentDataPtr<FTransformFragment>(Entity);
     const FMassAgentCharacteristicsFragment* AC = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(Entity);
     FMassActorFragment* AF = EntityManager.GetFragmentDataPtr<FMassActorFragment>(Entity);
@@ -610,25 +608,29 @@ void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityMana
     if (!TF || !AC || !AF || !TargetF || !StatsF) return;
 
     AUnitBase* UnitActor = Cast<AUnitBase>(AF->GetMutable());
-    if (!UnitActor || !UnitActor->ProjectileBaseClass) return;
+    if (!UnitActor) return;
+    // AirGroundAttackMode can pick another class / spawn point per target - same choice as the server.
+    FVector ShotSpawnOffset = FVector::ZeroVector;
+    const TSubclassOf<AProjectile> ShotClass = UnitActor->GetProjectileClassForCurrentTarget(ShotSpawnOffset);
+    if (!ShotClass) return;
 
     UWorld* World = UnitActor->GetWorld();
     if (!World) return;
     UProjectileVisualManager* VisualManager = World->GetSubsystem<UProjectileVisualManager>();
     if (!VisualManager) return;
 
-    const AProjectile* ProjCDO = VisualManager->GetProjectileCDO(UnitActor->ProjectileBaseClass);
+    const AProjectile* ProjCDO = VisualManager->GetProjectileCDO(ShotClass);
     if (!ProjCDO) return;
 
-    // 2. Positionsbestimmung: Nutze direkt die Actor-Logik für den Mündungs-Punkt
-    FVector SpawnLocation = UnitActor->GetProjectileSpawnLocation();
+    // 2. Position: use the actor logic directly for the muzzle point
+    FVector SpawnLocation = UnitActor->GetProjectileSpawnLocation(ShotSpawnOffset);
     
     FTransform BaseSpawnXf = TF->GetTransform();
     BaseSpawnXf.SetLocation(SpawnLocation);
 
     const FVector BaseSpawnPos = SpawnLocation;
     
-    // 3. Multi-Shot Logik aus CDO (Twin Projectiles / Homing Salven)
+    // 3. Multi-shot logic from CDO (twin projectiles / homing salvos)
     int32 HomingCount = ProjCDO->HomingMissleCount;
     int32 BaseCount = (HomingCount > 0) ? HomingCount : 1;
     TArray<FVector> SpawnPositions;
@@ -646,7 +648,7 @@ void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityMana
         SpawnPositions.Add(BaseSpawnPos);
     }
 
-    // 4. Finaler Spawn über VisualManager
+    // 4. Final spawn via VisualManager
     float ProjectileSpeed = (UnitActor->Attributes && UnitActor->Attributes->GetProjectileSpeed() > 0.f) ? UnitActor->Attributes->GetProjectileSpeed() : ProjCDO->MovementSpeed;
 
     for (const FVector& Pos : SpawnPositions)
@@ -665,7 +667,7 @@ void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityMana
 
             if (HomingCount > 0)
             {
-                // Richtungs-Jitter für fächerförmigen Start (Identisch zum Server)
+                // Direction jitter for a fan-shaped start (identical to the server)
                 if (BaseCount > 1)
                 {
                     float JitterAngle = (360.0f / BaseCount) * i;
@@ -687,10 +689,10 @@ void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityMana
             if (!Direction.IsNearlyZero()) FinalSpawnXf.SetRotation(FQuat(Direction.Rotation()));
 
             bool bFinalFollowTarget = ProjCDO->FollowTarget;
-            if (HomingCount > 0) bFinalFollowTarget = true; // FIX: Konsistenz mit Server erzwingen
+            if (HomingCount > 0) bFinalFollowTarget = true; // FIX: enforce consistency with the server
 
             VisualManager->SpawnMassProjectile(
-                UnitActor->ProjectileBaseClass,
+                ShotClass,
                 FinalSpawnXf,
                 UnitActor, nullptr,
                 TargetLoc,
@@ -698,15 +700,15 @@ void UPauseStateProcessor::ExecuteProjectileSpawn(FMassEntityManager& EntityMana
                 TargetF->TargetEntity,
                 FinalSpeed,
                 StatsF->TeamId,
-                bFinalFollowTarget, // FIX: bIsHoming wird dadurch im Fragment TRUE
+                bFinalFollowTarget, // FIX: this makes bIsHoming TRUE in the fragment
                 InitialAngle,
                 RotSpeed,
                 MaxRadius,
                 ProjCDO->HomingInterpSpeed,
-                nullptr, // Keine Deferral hier nötig, da wir im Signal-Handler sind (Game Thread)
+                nullptr, // No deferral needed here since we are in the signal handler (game thread)
                 UnitActor->ProjectileScale,
-                -1.f, // Nutze CDO-Schaden via Lazy-Init
-                -1,    // Nutze CDO-MaxPiercedTargets via Lazy-Init (FIX!)
+                -1.f, // Use CDO damage via lazy init
+                -1,    // Use CDO MaxPiercedTargets via lazy init (FIX!)
                 true   // bIsPredicted
             );
         }

@@ -15,8 +15,8 @@
 
 
 // ---------------------------------------------------------------------------------------------
-// Die Stellwerte stehen in Project Settings -> Plugins -> RTS Unit Template -> Formation
-// (URTSUnitTemplateSettings). Hier bleibt nur der Laufzeitschalter fuer die Konsole.
+// The tuning values are in Project Settings -> Plugins -> RTS Unit Template -> Formation
+// (URTSUnitTemplateSettings). Only the runtime switch for the console remains here.
 // ---------------------------------------------------------------------------------------------
 static TAutoConsoleVariable<int32> CVarFormationEnable(
 	TEXT("rts.formation.enable"),
@@ -177,7 +177,7 @@ void UUnitFormationSubsystem::ConsumePendingRequests()
 		Groups.Add(Pair.Key, Pair.Value);
 	}
 
-	// In Befehlsreihenfolge abarbeiten: ein spaeterer Befehl ueberschreibt einen frueheren.
+	// Process in command order: a later command overrides an earlier one.
 	for (const FUnitFormationRequest& Request : Requests)
 	{
 		if (Request.Entity.Index < 0)
@@ -219,13 +219,13 @@ UUnitFormationGatherProcessor::UUnitFormationGatherProcessor(): EntityQuery()
 	bAutoRegisterWithProcessingPhases = true;
 	ExecutionOrder.ExecuteBefore.Add(FName("UnitFormationSteerProcessor"));
 
-	// Server UND Client: der Client rechnet dieselbe Regelung in seiner Vorhersage mit (Client Side
-	// Navigation with Server Reconciliation). Nur auf dem Server liess sie den Client mit vollem
-	// Tempo gegen den geregelten Server laufen -> der Reconciler zog staendig zurueck (Ruckeln).
+	// Server AND client: the client runs the same regulation in its prediction (Client Side
+	// Navigation with Server Reconciliation). Server-only, it let the client run at full
+	// speed against the regulated server -> the reconciler constantly pulled back (stutter).
 	ExecutionFlags = static_cast<uint8>(EProcessorExecutionFlags::Standalone | EProcessorExecutionFlags::Server | EProcessorExecutionFlags::Client);
 
-	// GameThread wegen der Navmesh-Abfragen (Seitenlenkung). Der Durchlauf ist ohnehin seriell und
-	// kostet ~0,05-0,09 ms; die teure Parallelarbeit macht der Steer-Prozessor.
+	// GameThread because of the navmesh queries (lateral steering). The pass is serial anyway and
+	// costs ~0.05-0.09 ms; the expensive parallel work is done by the steer processor.
 	bRequiresGameThreadExecution = true;
 }
 
@@ -234,7 +234,7 @@ void UUnitFormationGatherProcessor::ConfigureQueries(const TSharedRef<FMassEntit
 	EntityQuery.Initialize(EntityManager);
 	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadOnly);
-	// Client: Ziel und Tempo der Vorhersage.
+	// Client: target and speed of the prediction.
 	EntityQuery.AddRequirement<FMassClientPredictionFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 	EntityQuery.AddTagRequirement<FUnitFormationMemberTag>(EMassFragmentPresence::All);
 	EntityQuery.AddSubsystemRequirement<UUnitFormationSubsystem>(EMassFragmentAccess::ReadWrite);
@@ -256,8 +256,8 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 
 	Formation->ConsumePendingRequests();
 
-	// Auch ohne Gruppe weiterlaufen: noch markierte Einheiten (Gruppe frisch aufgeloest) verlieren
-	// unten ihr Tag. Ohne markierte Einheiten laeuft die Schleife ueber null Chunks.
+	// Keep running even without a group: still tagged units (group just dissolved) lose
+	// their tag below. Without tagged units the loop runs over zero chunks.
 	TMap<int32, FUnitFormationGroup>& Groups = Formation->GetGroupsMutable();
 
 	struct FAccumulator
@@ -281,9 +281,9 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 	const float TargetToleranceSq = FMath::Square(Params.TargetTolerance);
 	const float MaxCatchUpDistanceSq = FMath::Square(Params.MaxCatchUpDistance);
 
-	// Seitenlenkung darf niemanden vom Navmesh schieben (Klippen hoch, ueber Kanten). Je Einheit ein
-	// Navmesh-Strahl Richtung Platz, verteilt auf NavCheckSpread Durchlaeufe. Ohne Navmesh (Client ohne
-	// Navigationsdaten) bleibt die Lenkung erlaubt - dort korrigiert ohnehin der Server.
+	// Lateral steering must not push anyone off the navmesh (up cliffs, over edges). One
+	// navmesh ray per unit towards its slot, spread over NavCheckSpread passes. Without navmesh (client without
+	// navigation data) the steering stays allowed - the server corrects there anyway.
 	constexpr uint32 NavCheckSpread = 8;
 	const uint32 NavPhase = NavCheckPass++ % NavCheckSpread;
 	UNavigationSystemV1* NavSys = GatherWorld ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(const_cast<UWorld*>(GatherWorld)) : nullptr;
@@ -298,8 +298,8 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 		const TConstArrayView<FMassClientPredictionFragment> PredList = ChunkContext.GetFragmentView<FMassClientPredictionFragment>();
 		const bool bUsePrediction = bClient && PredList.Num() > 0;
 
-		// Marschiert der ganze Chunk noch? Tags gelten je Archetyp, also einmal je Chunk.
-		// Kampf, Verfolgung, Tod oder Direktsteuerung beenden die Mitgliedschaft.
+		// Is the whole chunk still marching? Tags apply per archetype, so once per chunk.
+		// Combat, chase, death or direct control end membership.
 		const bool bChunkMarching =
 			ChunkContext.DoesArchetypeHaveTag<FMassStateRunTag>()
 			&& !ChunkContext.DoesArchetypeHaveTag<FMassStateAttackTag>()
@@ -314,14 +314,14 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 			const FUnitFormationMember* Member = Formation->FindMember(Entity);
 			const FUnitFormationGroup* Group = Member ? Groups.Find(Member->GroupId) : nullptr;
 
-			// Schon beim Befehl geprueft: ist das Formationsziel noch das Ziel der Einheit? Andere
-			// Befehlswege (Einzelbefehl, Wegpunkte, KI) setzen MoveTarget direkt, ohne uns abzumelden.
+			// Already checked at command time: is the formation target still the unit's target? Other
+			// command paths (single order, waypoints, AI) set MoveTarget directly without unregistering us.
 			bool bStillMember = bChunkMarching && Group != nullptr;
 			if (bStillMember)
 			{
 				const FVector2f ExpectedTarget = Group->TargetCentroid + Member->Offset;
-				// Client: solange eine Vorhersage laeuft, ist SIE das Ziel - MoveTarget.Center kommt
-				// erst mit der Replikation nach und kann noch auf den alten Befehl zeigen.
+				// Client: as long as a prediction is running, IT is the target - MoveTarget.Center only
+				// follows with replication and may still point at the old command.
 				const FVector& Center = (bUsePrediction && PredList[i].bHasData) ? PredList[i].Location : MoveTargetList[i].Center;
 				bStillMember = FVector2f::DistSquared(ExpectedTarget, FVector2f(Center.X, Center.Y)) <= TargetToleranceSq;
 			}
@@ -346,8 +346,8 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 				bool bBlocked = false;
 				if (FMath::Abs(LateralError) > Params.DeadZone)
 				{
-					// Strahl seitlich zum Platz plus ein Stueck nach vorn - so weit, wie die Lenkung in
-					// den naechsten Durchlaeufen fuehren kann.
+					// Ray sideways to the slot plus a bit forward - as far as the steering can lead within
+					// the next passes.
 					const FVector2f Probe = Right * FMath::Clamp(LateralError, -LateralProbe, LateralProbe) + Group->Heading * (LateralProbe * 0.5f);
 					const FVector End(Location.X + Probe.X, Location.Y + Probe.Y, Location.Z);
 					FVector Hit;
@@ -362,8 +362,8 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 			FAccumulator& Acc = Accumulators.FindOrAdd(Member->GroupId);
 			++Acc.CountAll;
 
-			// Ausser Reichweite: bleibt Mitglied (holt sie die Gruppe ein, wird sie wieder geregelt),
-			// zaehlt aber weder zum Schwerpunkt noch zum Gruppentempo.
+			// Out of range: stays a member (if it catches up with the group, it is regulated again),
+			// but counts neither towards the centroid nor the group speed.
 			if (Group->bHasCentroid
 				&& FVector2f::DistSquared(Group->Centroid + Member->Offset, Location2D) > MaxCatchUpDistanceSq)
 			{
@@ -376,8 +376,8 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 				? PredList[i].PredDesiredSpeed : MoveTargetList[i].DesiredSpeed.Get();
 			Acc.MinSpeed = FMath::Min(Acc.MinSpeed, OwnSpeed);
 
-			// Abgehaengt wird gegen den Schwerpunkt des VORIGEN Durchlaufs gemessen; im ersten
-			// Durchlauf gibt es keinen, dann zaehlen alle.
+			// Stragglers are measured against the centroid of the PREVIOUS pass; in the first
+			// pass there is none, then all count.
 			bool bDetached = false;
 			if (Group->bHasCentroid)
 			{
@@ -406,10 +406,10 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 		FUnitFormationGroup& Group = It.Value();
 		const FAccumulator* Acc = Accumulators.Find(It.Key());
 
-		// Unter zwei Mitglieder gibt es keine Formation mehr zu halten.
-		// Gemessen 07.10.2026: ohne Karenz loeste sich JEDE Gruppe aus noch nicht markierten Einheiten
-		// im ersten Durchlauf auf, weil das Tag erst verzoegert gesetzt wird. Funktioniert hatte es
-		// vorher nur, solange die Einheiten das Tag noch vom letzten Befehl trugen.
+		// With fewer than two members there is no formation to keep.
+		// Measured 07.10.2026: without a grace period EVERY group of not yet tagged units dissolved
+		// in the first pass, because the tag is only set with a delay. It had only worked
+		// before as long as the units still carried the tag from the last command.
 		if (!Acc || Acc->CountAll < 2)
 		{
 			if (++Group.EmptyPasses >= 30)
@@ -423,7 +423,7 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 			? FMath::Clamp(Acc->SumFactor / static_cast<float>(Acc->FactorCount) - 1.f, -0.3f, 0.3f)
 			: 0.f;
 
-		// Alle ausser Reichweite: den alten Schwerpunkt behalten, nichts regeln.
+		// All out of range: keep the old centroid, regulate nothing.
 		if (Acc->CountInRange == 0)
 		{
 			continue;
@@ -441,8 +441,8 @@ void UUnitFormationGatherProcessor::Execute(FMassEntityManager& EntityManager, F
 		{
 			Group.Heading = ToTarget / Distance;
 		}
-		// Radius gedeckelt: ein einzelnes weit abgelegenes Ziel (gemessen Radius 8370) hielt die Gruppe
-		// sonst schon 125 m vor dem Ziel in der Endphase, also ohne Regelung.
+		// Radius capped: a single far-off target (measured radius 8370) otherwise held the group
+		// in the end phase already 125 m before the target, i.e. without regulation.
 		Group.bFinalPhase = Distance < FMath::Max(FinalDistance, FMath::Min(Group.Radius * 1.5f, 3000.f));
 	}
 }
@@ -456,8 +456,8 @@ UUnitFormationSteerProcessor::UUnitFormationSteerProcessor(): EntityQuery()
 	ProcessingPhase = EMassProcessingPhase::PrePhysics;
 	bAutoRegisterWithProcessingPhases = true;
 
-	// Nach der Pfadverfolgung (setzt DesiredVelocity), vor Ausweichen und Bewegungsanwendung
-	// (lesen DesiredVelocity).
+	// After path following (sets DesiredVelocity), before avoidance and movement application
+	// (they read DesiredVelocity).
 	ExecutionOrder.ExecuteAfter.Add(FName("UnitMovementProcessor"));
 	ExecutionOrder.ExecuteAfter.Add(FName("UnitFormationGatherProcessor"));
 	ExecutionOrder.ExecuteBefore.Add(FName("Avoidance"));
@@ -519,9 +519,9 @@ void UUnitFormationSteerProcessor::Execute(FMassEntityManager& EntityManager, FM
 	const float LateralDistance = Params.LateralDistance;
 	const float MaxCatchUpDistanceSq = FMath::Square(Params.MaxCatchUpDistance);
 
-	// Parallel: jede Chunk-Aufgabe liest nur eigene Fragmente und die in Pass 1 fertige,
-	// unveraenderliche Gruppentabelle. Geschrieben wird nur SmoothedFactor der EIGENEN Entitaeten -
-	// verschiedene Indizes, und das Feld wird waehrenddessen nicht vergroessert.
+	// Parallel: each chunk task reads only its own fragments and the immutable group table
+	// finished in pass 1. Only SmoothedFactor of its OWN entities is written -
+	// different indices, and the array is not enlarged meanwhile.
 	EntityQuery.ParallelForEachEntityChunk(Context, [&](FMassExecutionContext& ChunkContext)
 	{
 		const int32 NumEntities = ChunkContext.GetNumEntities();
@@ -548,7 +548,7 @@ void UUnitFormationSteerProcessor::Execute(FMassEntityManager& EntityManager, FM
 			const FVector& Location = TransformList[i].GetTransform().GetLocation();
 			const FVector2f Slot = Group->Centroid + Member->Offset;
 
-			// Zu weit weg: gar nicht regeln, die Einheit laeuft in ihrem eigenen Tempo (Balance).
+			// Too far away: do not regulate at all, the unit runs at its own speed (balance).
 			if (FVector2f::DistSquared(Slot, FVector2f(Location.X, Location.Y)) > MaxCatchUpDistanceSq)
 			{
 				Member->SmoothedFactor = 1.f;
@@ -557,9 +557,9 @@ void UUnitFormationSteerProcessor::Execute(FMassEntityManager& EntityManager, FM
 
 			const float LongError = FVector2f::DotProduct(Slot - FVector2f(Location.X, Location.Y), Group->Heading);
 
-			// Boost faellt mit dem Abstand exponentiell ab (siehe ComputeLongitudinalFactor). Fuer
-			// Nicht-Abgehaengte wird der Mittelwert der Gruppe herausgerechnet, damit der Block im
-			// Gruppentempo bleibt; Abgehaengte zaehlen nicht zu diesem Mittel.
+			// Boost falls off exponentially with distance (see ComputeLongitudinalFactor). For
+			// non-stragglers the group mean is subtracted so that the block stays at
+			// group speed; stragglers do not count towards this mean.
 			float TargetFactor = UE::RTSFormation::ComputeLongitudinalFactor(LongError, Params);
 			if (LongError <= DetachDistance)
 			{
@@ -568,20 +568,20 @@ void UUnitFormationSteerProcessor::Execute(FMassEntityManager& EntityManager, FM
 			TargetFactor = FMath::Clamp(TargetFactor, MinSlow, MaxBoost);
 			if (Group->bFinalPhase)
 			{
-				// Kurz vor dem Ziel gar nicht mehr regeln: jede Einheit laeuft in ihrem eigenen Tempo auf
-				// ihren Endplatz. Vorher "nur aufholen, nie bremsen" - bei kurzen Befehlen (ganze Strecke
-				// Endphase) lief die Gruppe dadurch im Schnitt 20 % zu schnell (gemessen 970 statt 800 cm/s),
-				// der Client kam nicht hinterher, und es war ein Balanceproblem.
+				// Shortly before the target do not regulate at all: every unit runs at its own speed to
+				// its final slot. Previously "only catch up, never brake" - with short commands (whole distance
+				// end phase) the group thereby ran 20 % too fast on average (measured 970 instead of 800 cm/s),
+				// the client could not keep up, and it was a balance problem.
 				TargetFactor = 1.f;
 			}
 
 			Member->SmoothedFactor += (TargetFactor - Member->SmoothedFactor) * SmoothAlpha;
 
 			FMassSteeringFragment& Steering = SteeringList[i];
-			// Client: das Grundtempo ist das der Vorhersage - genau das hat ExecuteClient benutzt.
+			// Client: the base speed is that of the prediction - exactly what ExecuteClient used.
 			const float OwnSpeed = (bUsePrediction && PredList[i].bHasData && PredList[i].PredDesiredSpeed > KINDA_SMALL_NUMBER)
 				? PredList[i].PredDesiredSpeed : MoveTargetList[i].DesiredSpeed.Get();
-			// DesiredVelocity == 0 heisst: Pfadsuche laeuft, angekommen oder blockiert. Das bleibt so.
+			// DesiredVelocity == 0 means: path search running, arrived or blocked. That stays so.
 			if (OwnSpeed <= KINDA_SMALL_NUMBER || Steering.DesiredVelocity.SizeSquared() < 1.f)
 			{
 				continue;
@@ -592,14 +592,14 @@ void UUnitFormationSteerProcessor::Execute(FMassEntityManager& EntityManager, FM
 				: OwnSpeed;
 			const float Speed = FMath::Min(BaseSpeed * Member->SmoothedFactor, OwnSpeed * MaxBoost);
 
-			// Richtung behalten, Betrag neu setzen. Bewusst nicht multiplizieren: der
-			// UnitMovementProcessor schreibt DesiredVelocity nicht in jedem Bild neu, ein Faktor
-			// wuerde sich sonst aufschaukeln.
+			// Keep the direction, set the magnitude anew. Deliberately not multiplying: the
+			// UnitMovementProcessor does not rewrite DesiredVelocity every frame, a factor
+			// would otherwise compound.
 			FVector Direction = Steering.DesiredVelocity.GetSafeNormal();
 
-			// Seitlich zum Platz lenken. Nur solange der Pfad ungefaehr in Marschrichtung zeigt
-			// (cos > 0,5): um eine Ecke herum folgt die Einheit dem Pfad, sonst lenkt sie in die Wand.
-			// Nicht in der Endphase (dort laeuft sie ohnehin auf ihren Endplatz) und nicht abgehaengt.
+			// Steer sideways to the slot. Only while the path points roughly in the march direction
+			// (cos > 0.5): around a corner the unit follows the path, otherwise it steers into the wall.
+			// Not in the end phase (there it runs to its final slot anyway) and not when straggling.
 			if (LateralStrength > 0.f && !Group->bFinalPhase && LongError <= DetachDistance && !Member->bLateralBlocked)
 			{
 				FVector2f PathDir2D(Direction.X, Direction.Y);
@@ -619,8 +619,8 @@ void UUnitFormationSteerProcessor::Execute(FMassEntityManager& EntityManager, FM
 				}
 			}
 
-			// Server: Betrag fest setzen. Client: RELATIV skalieren - ExecuteClient hat das Tempo schon
-			// durch die Abstandsbremse (RTS.ClientMaxVoraus) gedrueckt, und die muss erhalten bleiben.
+			// Server: set the magnitude firmly. Client: scale RELATIVELY - ExecuteClient has already
+			// lowered the speed via the distance brake (RTS.ClientMaxVoraus), and that must be preserved.
 			const float AppliedSpeed = bClient
 				? Steering.DesiredVelocity.Size() * (Speed / OwnSpeed)
 				: Speed;

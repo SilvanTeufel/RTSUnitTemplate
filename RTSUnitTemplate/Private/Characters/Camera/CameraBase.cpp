@@ -98,16 +98,16 @@ void ACameraBase::Tick(float DeltaTime)
 
 void ACameraBase::BeginCameraAngleAdjust()
 {
-	// Den AKTUELLEN Winkel merken, nicht die Vorgabe aus dem Blueprint: wer seine Kamera vorher
-	// bewusst anders gestellt hat, soll genau dorthin zurueckkommen.
-	// Laeuft noch eine Rueckfahrt, wird sie abgebrochen - das gemerkte Ziel bleibt aber stehen,
-	// sonst wuerde ein schnelles Nachfassen den Ausgangswinkel auf halbem Weg einfrieren.
+	// Remember the CURRENT angle, not the default from the Blueprint: whoever deliberately set
+	// their camera differently before should return exactly there.
+	// If a return move is still running, it is cancelled - but the remembered target stays,
+	// otherwise a quick re-grab would freeze the starting angle halfway.
 	if (!bIsAdjustingCameraAngle && !bIsReturningCameraAngle)
 	{
 		SavedCameraAngle = SpringArmRotator;
 	}
-	// Das Ziel beginnt dort, wo die Kamera gerade steht - sonst wuerde sie beim Druecken auf ein
-	// altes Ziel zuspringen.
+	// The target starts where the camera currently is - otherwise it would jump to an
+	// old target when pressed.
 	TargetCameraAngle = SpringArmRotator;
 	bIsReturningCameraAngle = false;
 	bIsAdjustingCameraAngle = true;
@@ -130,14 +130,14 @@ void ACameraBase::AddCameraAngleInput(float PitchInput, float YawInput)
 		return;
 	}
 
-	// Nur das ZIEL bewegen. Den sichtbaren Winkel fuehrt TickCameraAngleSmoothing nach - so
-	// schlaegt ein stossweise ankommendes Maus-Delta nicht mehr unmittelbar auf das Bild durch.
+	// Only move the TARGET. TickCameraAngleSmoothing drags the visible angle along - so a mouse
+	// delta arriving in bursts no longer hits the picture directly.
 	TargetCameraAngle.Pitch = FMath::Clamp(TargetCameraAngle.Pitch + PitchInput * AngleAdjustPitchSpeed,
 		AngleAdjustMinPitch, AngleAdjustMaxPitch);
 	TargetCameraAngle.Yaw += YawInput * AngleAdjustYawSpeed;
 
-	// Ohne Glaettung sofort durchreichen, damit die Eigenschaft auf 0 wirklich das alte,
-	// unmittelbare Verhalten ergibt.
+	// Without smoothing pass it straight through, so the property at 0 really gives the old,
+	// immediate behaviour.
 	if (AngleAdjustInterpSpeed <= 0.f)
 	{
 		SpringArmRotator = TargetCameraAngle;
@@ -152,8 +152,8 @@ void ACameraBase::TickCameraAngleSmoothing(float DeltaTime)
 		return;
 	}
 
-	// Jede Achse einzeln: FRotator als Ganzes zu interpolieren laeuft beim Yaw ueber die falsche
-	// Seite, sobald die Differenz 180 Grad ueberschreitet.
+	// Each axis individually: interpolating FRotator as a whole runs the wrong way round on yaw
+	// as soon as the difference exceeds 180 degrees.
 	const FRotator Diff = (TargetCameraAngle - SpringArmRotator).GetNormalized();
 	if (FMath::Abs(Diff.Pitch) < 0.01f && FMath::Abs(Diff.Yaw) < 0.01f)
 	{
@@ -173,11 +173,11 @@ void ACameraBase::TickCameraAngleReturn(float DeltaTime)
 		return;
 	}
 
-	// Ueber die kuerzeste Strecke zurueck. FRotator direkt zu interpolieren laeuft beim Yaw ueber
-	// die falsche Seite, sobald die Differenz groesser als 180 Grad ist - deshalb die Differenz
-	// normalisieren und jede Achse einzeln mit fester Geschwindigkeit fuehren. Feste
-	// Geschwindigkeit statt Daempfung, weil eine Daempfung das Ziel nur asymptotisch erreicht und
-	// die Rueckfahrt dann nie sauber endet.
+	// Return via the shortest path. Interpolating FRotator directly runs the wrong way round on yaw
+	// as soon as the difference is greater than 180 degrees - therefore normalize the difference
+	// and drive each axis individually at a fixed speed. Fixed speed instead of damping, because
+	// damping only approaches the target asymptotically and the return then never ends
+	// cleanly.
 	const float Step = FMath::Max(0.f, AngleReturnSpeed * DeltaTime);
 
 	FRotator Diff = (SavedCameraAngle - SpringArmRotator).GetNormalized();
@@ -227,32 +227,32 @@ void ACameraBase::ResetPanVelocity()
 
 void ACameraBase::PanMoveCameraSmoothed(const FVector& NewPanDirection, float DeltaTime)
 {
-	// Ohne Anlaufwerte in den alten Weg zurueckfallen. So bleibt das Verhalten fuer alle
-	// unveraendert, die die Glaettung nicht wollen.
+	// Without ramp-up values fall back to the old path. This keeps the behaviour unchanged for
+	// everyone who does not want smoothing.
 	if (EdgeScrollAcceleration <= 0.f && EdgeScrollDeceleration <= 0.f)
 	{
 		PanMoveCamera(NewPanDirection);
 		return;
 	}
 
-	// Beim Bremsen schneller nachfuehren als beim Beschleunigen: die Kamera soll zuegig stehen,
-	// wenn die Maus die Kante verlaesst.
+	// Follow faster when braking than when accelerating: the camera should stop quickly
+	// when the mouse leaves the edge.
 	const bool  bIsBraking = NewPanDirection.IsNearlyZero();
 	const float Rate  = bIsBraking ? EdgeScrollDeceleration : EdgeScrollAcceleration;
 	const float Alpha = (Rate <= 0.f) ? 1.f : FMath::Clamp(Rate * DeltaTime, 0.f, 1.f);
 
 	CurrentPanVelocity += (NewPanDirection - CurrentPanVelocity) * Alpha;
 
-	// Reste abschneiden, sonst kriecht die Kamera durch die exponentielle Annaeherung ewig weiter.
+	// Cut off remainders, otherwise the camera creeps forever due to the exponential approach.
 	if (bIsBraking && CurrentPanVelocity.SizeSquared() < 1.f)
 	{
 		CurrentPanVelocity = FVector::ZeroVector;
 		return;
 	}
 
-	// Auf 60 Bilder je Sekunde normiert: der alte Pfad rechnete ohne DeltaTime, war also
-	// bildratenabhaengig. Der Faktor haelt die gewohnte Geschwindigkeit bei 60 fps und macht sie
-	// darunter und darueber gleich schnell.
+	// Normalized to 60 frames per second: the old path computed without DeltaTime, so it was
+	// frame rate dependent. The factor keeps the familiar speed at 60 fps and makes it
+	// equally fast below and above.
 	AddActorWorldOffset(CurrentPanVelocity * GetActorLocation().Z * 0.001 * DeltaTime * 60.f);
 }
 
@@ -262,9 +262,9 @@ void ACameraBase::RotateSpringArm(bool Invert)
 
 	if(!Invert && SpringArm->TargetArmLength < SpringArmStartRotator)
 	{
-		// Zoom In: Rotiere nach oben (Pitch wird größer)
+		// Zoom in: rotate up (pitch gets larger)
 
-		// Prüfe ob wir bereits am oder über dem Limit sind
+		// Check whether we are already at or above the limit
 		if(SpringArmRotator.Pitch >= SpringArmMinRotator)
 		{
 			SpringArmRotator.Pitch = SpringArmMinRotator;
@@ -273,17 +273,17 @@ void ACameraBase::RotateSpringArm(bool Invert)
 			return;
 		}
 
-		// Initialisiere Speed falls negativ
+		// Initialize Speed if negative
 		if(SpringArmRotatorSpeed <= 0.f)
 			SpringArmRotatorSpeed = 0.f;	
 
-		// Beschleunige
+		// Accelerate
 		if(SpringArmRotatorSpeed < SpringArmRotatorMaxSpeed)
 			SpringArmRotatorSpeed += SpringArmRotatorAcceleration;
 
 		float NewPitch = SpringArmRotator.Pitch + SpringArmRotatorSpeed;
 
-		// Begrenze sanft auf das Minimum
+		// Clamp gently to the minimum
 		if(NewPitch >= SpringArmMinRotator)
 		{
 			SpringArmRotator.Pitch = SpringArmMinRotator;
@@ -298,9 +298,9 @@ void ACameraBase::RotateSpringArm(bool Invert)
 	}
 	else if(Invert)
 	{
-		// Zoom Out: Rotiere nach unten (Pitch wird kleiner)
+		// Zoom out: rotate down (pitch gets smaller)
 
-		// Prüfe ob wir bereits am oder unter dem Limit sind
+		// Check whether we are already at or below the limit
 		if(SpringArmRotator.Pitch <= SpringArmMaxRotator)
 		{
 			SpringArmRotator.Pitch = SpringArmMaxRotator;
@@ -309,17 +309,17 @@ void ACameraBase::RotateSpringArm(bool Invert)
 			return;
 		}
 
-		// Initialisiere Speed falls positiv
+		// Initialize Speed if positive
 		if(SpringArmRotatorSpeed >= 0.f)
 			SpringArmRotatorSpeed = 0.f;	
 
-		// Beschleunige (negativ)
+		// Accelerate (negative)
 		if(SpringArmRotatorSpeed > -SpringArmRotatorMaxSpeed)
 			SpringArmRotatorSpeed -= SpringArmRotatorAcceleration;
 
 		float NewPitch = SpringArmRotator.Pitch + SpringArmRotatorSpeed;
 
-		// Begrenze sanft auf das Maximum
+		// Clamp gently to the maximum
 		if(NewPitch <= SpringArmMaxRotator)
 		{
 			SpringArmRotator.Pitch = SpringArmMaxRotator;
@@ -334,7 +334,7 @@ void ACameraBase::RotateSpringArm(bool Invert)
 	}
 	else
 	{
-		// Stoppe die Rotation
+		// Stop the rotation
 		SpringArmRotatorSpeed = 0.f;
 		SpringArm->SetRelativeRotation(SpringArmRotator);
 	}
@@ -379,7 +379,7 @@ void ACameraBase::ZoomIn(float ZoomMultiplier, bool Decelerate) {
 
 void ACameraBase::AdjustSpringArmRotation(float Difference, float& OutRotationValue)
 {
-	if (Difference > 0) // wenn Difference positiv ist
+	if (Difference > 0) // if Difference is positive
 	{
 			OutRotationValue += RotationIncreaser*100;
 	}
@@ -430,27 +430,27 @@ bool ACameraBase::RotateFree(FVector MouseLocation)
 	// Assume PreviousMouseLocation is a member variable that tracks the last mouse position
 	FVector Delta = MouseLocation - PreviousMouseLocation;
 
-	// Solange die Winkelverstellung laeuft, gehen BEIDE Achsen ueber AddCameraAngleInput.
-	// Der alte Pfad darunter konnte den Pitch faktisch nie bewegen: RotateSpringArmPitchFree
-	// verlangt fuers Hochkippen zusaetzlich TargetArmLength < SpringArmStartRotator und fuers
-	// Absenken Pitch >= SpringArmMaxRotator. Im normalen Zoombereich ist keine der beiden
-	// Bedingungen erfuellt, also blieb nur das Drehen nach links und rechts uebrig.
+	// While angle adjustment is running, BOTH axes go through AddCameraAngleInput.
+	// The old path below could practically never move the pitch: RotateSpringArmPitchFree
+	// additionally requires TargetArmLength < SpringArmStartRotator for tilting up and
+	// Pitch >= SpringArmMaxRotator for lowering. In the normal zoom range neither of the two
+	// conditions is met, so only turning left and right remained.
 	if (bIsAdjustingCameraAngle)
 	{
-		// Kleine Totzone gegen Zittern - aber keine 100 Pixel wie im alten Pfad, sonst laesst
-		// sich der Winkel nicht feinfuehlig setzen.
+		// Small dead zone against jitter - but not 100 pixels as in the old path, otherwise the
+		// angle cannot be set sensitively.
 		const float AngleDeadZone = 1.f;
 		const float YawInput   = FMath::Abs(Delta.X) > AngleDeadZone ? Delta.X : 0.f;
 		const float PitchRaw   = FMath::Abs(Delta.Y) > AngleDeadZone ? Delta.Y : 0.f;
-		// Grundrichtung: Maus nach oben hebt den Blick an. Das Vorzeichen steht hier und nicht in
-		// AddCameraAngleInput, damit die Tastenbelegung nicht die Winkelrechnung mitdreht.
+		// Basic direction: mouse up raises the view. The sign is here and not in
+		// AddCameraAngleInput, so the key binding does not flip the angle math along.
 		const float PitchInput = bInvertCameraAnglePitch ? PitchRaw : -PitchRaw;
 
 		AddCameraAngleInput(PitchInput, YawInput);
 
-		// Basislinie auf die AKTUELLE Mausposition. Der alte Pfad schob sie nur um einen
-		// normalisierten Schritt weiter; dadurch blieb das Delta gross und die Kamera drehte
-		// weiter, obwohl die Maus stand.
+		// Baseline to the CURRENT mouse position. The old path only moved it one
+		// normalized step further; the delta therefore stayed large and the camera kept
+		// turning although the mouse stood still.
 		PreviousMouseLocation = MouseLocation;
 		return !Delta.IsNearlyZero();
 	}
@@ -489,8 +489,8 @@ float ACameraBase::GetFrameScale() const
 	{
 		return 1.f;
 	}
-	// Auf 60 FPS normiert, damit alle bereits eingestellten Kamerawerte ihre Wirkung behalten.
-	// Deckel bei 3 (= 20 FPS): ein Ladehitch soll die Kamera nicht wegkatapultieren.
+	// Normalized to 60 FPS so all already tuned camera values keep their effect.
+	// Cap at 3 (= 20 FPS): a loading hitch should not catapult the camera away.
 	return FMath::Clamp(World->GetDeltaSeconds() * 60.f, 0.f, 3.f);
 }
 
@@ -498,10 +498,10 @@ bool ACameraBase::RotateCamera(float Direction, float Add, bool stopCam)
 {
 	// Direction: 1.0f = Left, -1.0f = Right
 
-	// Alles hier lief pro FRAME statt pro Sekunde: Rampe und angewandter Yaw haengen damit
-	// an der Bildrate, Q/E dreht auf einer schnellen Maschine deutlich schneller als auf
-	// einer langsamen. GetFrameScale() normiert auf 60 FPS, die eingestellten Werte
-	// (RotationIncreaser, AddCamRotation) behalten dadurch exakt ihre bisherige Wirkung.
+	// All of this ran per FRAME instead of per second: ramp and applied yaw therefore depend
+	// on the frame rate, Q/E turns noticeably faster on a fast machine than on
+	// a slow one. GetFrameScale() normalizes to 60 FPS, so the tuned values
+	// (RotationIncreaser, AddCamRotation) keep exactly their previous effect.
 	const float FrameScale = GetFrameScale();
 
 	if(stopCam && CurrentRotationValue > 0.f)
@@ -519,10 +519,10 @@ bool ACameraBase::RotateCamera(float Direction, float Add, bool stopCam)
 	// Apply rotation based on direction
 	SpringArmRotator.Yaw += CurrentRotationValue * Direction * FrameScale;
 
-	// Das fruehere "Yaw auf ganze Grad runden, solange schnell gedreht wird" ist entfernt:
-	// bei hoher Bildrate ist der Yaw-Zuwachs pro Frame kleiner als 1 Grad, das Runden hat
-	// ihn dann komplett verschluckt und die Drehung in 1-Grad-Stufen springen lassen -
-	// genau das sichtbare Ruckeln. Die Fmod-Normierung unten haelt den Wert ohnehin im Rahmen.
+	// The former "round yaw to whole degrees while turning fast" has been removed:
+	// at high frame rate the yaw increment per frame is smaller than 1 degree, rounding
+	// then swallowed it completely and made the rotation jump in 1 degree steps -
+	// exactly the visible stutter. The Fmod normalization below keeps the value in range anyway.
 
 	// Normalize Yaw to [0, 360)
 	if (SpringArmRotator.Yaw >= 360.f) 
@@ -545,29 +545,29 @@ bool ACameraBase::RotateCamera(float Direction, float Add, bool stopCam)
 	return false;
 }
 
-bool ACameraBase::RotateCamYawTowards(float TargetYaw, float InterpSpeed, float DeltaTime, float Toleranz)
+bool ACameraBase::RotateCamYawTowards(float TargetYaw, float InterpSpeed, float DeltaTime, float Tolerance)
 {
 	if (InterpSpeed <= 0.f || DeltaTime <= 0.f)
 	{
 		return false;
 	}
 
-	// UnwindDegrees liefert die Differenz im Bereich [-180, 180] - damit nimmt die Kamera
-	// immer den kuerzeren Weg und dreht nicht einmal komplett herum, wenn Ziel und Ist
-	// beiderseits des 0/360-Sprungs liegen.
-	const float Differenz = FMath::UnwindDegrees(TargetYaw - static_cast<float>(SpringArmRotator.Yaw));
+	// UnwindDegrees returns the difference in the range [-180, 180] - so the camera always
+	// takes the shorter way and does not turn a full circle when target and actual are
+	// on both sides of the 0/360 jump.
+	const float DiffValue = FMath::UnwindDegrees(TargetYaw - static_cast<float>(SpringArmRotator.Yaw));
 
-	if (FMath::Abs(Differenz) <= Toleranz)
+	if (FMath::Abs(DiffValue) <= Tolerance)
 	{
 		return true;
 	}
 
-	// Anteil der Restdifferenz, der in diesem Takt abgebaut wird. Die Begrenzung auf 1
-	// verhindert ein Ueberschwingen bei grossen DeltaTime-Werten (Ladepausen, Haltepunkte).
-	const float Anteil = FMath::Clamp(InterpSpeed * DeltaTime, 0.f, 1.f);
-	SpringArmRotator.Yaw += Differenz * Anteil;
+	// Share of the remaining difference reduced in this tick. Limiting to 1
+	// prevents overshooting with large DeltaTime values (loading pauses, breakpoints).
+	const float Share = FMath::Clamp(InterpSpeed * DeltaTime, 0.f, 1.f);
+	SpringArmRotator.Yaw += DiffValue * Share;
 
-	// Auf [0, 360) normieren - dieselbe Konvention wie in RotateCamera.
+	// Normalize to [0, 360) - the same convention as in RotateCamera.
 	if (SpringArmRotator.Yaw >= 360.f)
 		SpringArmRotator.Yaw = FMath::Fmod(SpringArmRotator.Yaw, 360.f);
 	if (SpringArmRotator.Yaw < 0.f)
@@ -641,7 +641,7 @@ bool ACameraBase::ZoomOutAutoCam(float Distance, const FVector SelectedActorPosi
 
 	if (SpringArm && SpringArm->TargetArmLength - SelectedActorPosition.Z < Distance)
 	{
-		// war ein Frame-Schritt: bei hoher Bildrate zoomte die AutoCam entsprechend schneller
+		// was a per-frame step: at high frame rate the AutoCam zoomed correspondingly faster
 		SpringArm->TargetArmLength += (AutoZoomSpeed/10) * GetFrameScale();
 
 		return false;
@@ -670,8 +670,8 @@ bool ACameraBase::ZoomInToPosition(float Distance, const FVector SelectedActorPo
 	if (SpringArm && SpringArm->TargetArmLength > 100.f && SpringArm->TargetArmLength - SelectedActorPosition.Z > Distance)
 	{
 
-		// Reinzoomen war der haerteste Frame-Schritt von allen (250 pro Frame): bei 200 FPS
-		// sind das 50000 Einheiten pro Sekunde, deshalb wirkte es ruckartig statt weich.
+		// Zooming in was the hardest per-frame step of all (250 per frame): at 200 FPS
+		// that is 50000 units per second, hence it looked jerky instead of smooth.
 		SpringArm->TargetArmLength -= FastZoomSpeed * GetFrameScale();
 
 		return false;
@@ -858,11 +858,11 @@ void ACameraBase::MoveInDirectionScaled(FVector Direction, float DeltaTime, floa
 		// Normalize the direction
 		Direction.Normalize();
 
-		// Die Blickrichtung ist Pawn-Drehung PLUS SpringArm-Drehung - der SpringArm sitzt
-		// relativ am Aktor. Frueher ging hier nur der relative Anteil ein; sobald ein
-		// PlayerStart gedreht war (die Xeno-Starts stehen auf Yaw 180), zeigte die Ansicht
-		// in die eine und die Bewegung in die andere Richtung - die Steuerung fuehlte sich
-		// invertiert an. Mit der Weltdrehung stimmt sie auf jeder Karte.
+		// The view direction is pawn rotation PLUS SpringArm rotation - the SpringArm sits
+		// relative to the actor. Previously only the relative part went in here; as soon as a
+		// PlayerStart was rotated (the Xeno starts are at yaw 180), the view pointed
+		// one way and movement the other - controls felt
+		// inverted. With the world rotation it is correct on every map.
 		const float WorldYaw = GetActorRotation().Yaw + SpringArmRotator.Yaw;
 		const float CosYaw = FMath::Cos(WorldYaw * PI / 180.f);
 		const float SinYaw = FMath::Sin(WorldYaw * PI / 180.f);

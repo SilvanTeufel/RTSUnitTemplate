@@ -2,6 +2,7 @@
 
 
 #include "Widgets/AbilityButton.h"
+#include "Core/RTSLog.h"
 #include "Controller/PlayerController/ControllerBase.h"
 #include "Widgets/UnitWidgetSelector.h"
 #include "GameFramework/PlayerController.h"
@@ -73,7 +74,6 @@ void UAbilityButton::SetAbility(int AbilityIndex)
 			}
 			else if (bOwnerKeyDisabled)
 			{
-				UE_LOG(LogTemp, Verbose, TEXT("[AbilityButton] Blocked by owner disable: Ability='%s' Key='%s' TeamId=%d"), *GetNameSafe(AbilityCDO), *RawKey, Unit->TeamId);
 				return;
 			}
 			else if (bTeamForceEnabled)
@@ -82,11 +82,6 @@ void UAbilityButton::SetAbility(int AbilityIndex)
 			}
 			else if (bCDO_Disabled || bTeamKeyDisabled)
 			{
-				UE_LOG(LogTemp, Verbose, TEXT("[AbilityButton] Blocked selection: Ability='%s' Key='%s' TeamId=%d bCDO_Disabled=%s bTeamKeyDisabled=%s bTeamForce=%s"),
-					*GetNameSafe(AbilityCDO), *RawKey, Unit->TeamId,
-					bCDO_Disabled ? TEXT("true") : TEXT("false"),
-					bTeamKeyDisabled ? TEXT("true") : TEXT("false"),
-					bTeamForceEnabled ? TEXT("true") : TEXT("false"));
 				return;
 			}
 		}

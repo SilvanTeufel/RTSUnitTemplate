@@ -43,7 +43,7 @@ struct FAttributeTreeSlateNode
 // Live queries / actions back into the owning UMG widget (which reads the replicated ALevelUnit).
 DECLARE_DELEGATE_RetVal_OneParam(int32, FAttrTreeGetNodePoints, FName);
 DECLARE_DELEGATE_RetVal(int32, FAttrTreeGetAvailablePoints);
-/** Kopfzeile des Baums: verfuegbare Punkte plus Hinweis, in welchem Takt neue kommen. */
+/** Header line of the tree: available points plus a note on the interval at which new ones arrive. */
 DECLARE_DELEGATE_RetVal(FString, FAttrTreeGetHeaderText);
 DECLARE_DELEGATE_RetVal_OneParam(bool, FAttrTreeIsUnlocked, FName);
 DECLARE_DELEGATE_OneParam(FAttrTreeOnInvest, FName);
@@ -147,15 +147,15 @@ private:
 	bool IsUnlocked(FName Id) const;
 	void RefreshTooltip();
 	FSlateRect ResetButtonRect(const FVector2D& LocalSize) const;
-	/** Schliessen-Knopf, oben RECHTS - gegenueber von Reset. */
+	/** Close button, top RIGHT - opposite of Reset. */
 	FSlateRect CloseButtonRect(const FVector2D& LocalSize) const;
 
 	/**
-	 * Der GROSSE Zurueck-Knopf unten rechts.
+	 * The BIG back button at the bottom right.
 	 *
-	 * Der kleine oben rechts bleibt, aber er ist als einzige Rueckkehr zu unscheinbar - wer den
-	 * Baum ueber den Umschaltknopf des TaggedUnitSelector oeffnet, sucht ihn. Unten rechts ist
-	 * die Stelle, an der man ihn erwartet, und gross genug, um ihn zu treffen.
+	 * The small one at the top right stays, but as the only way back it is too inconspicuous - whoever
+	 * opens the tree via the toggle button of the TaggedUnitSelector looks for it. Bottom right is
+	 * the place where one expects it, and big enough to hit.
 	 */
 	FSlateRect BackToGameButtonRect(const FVector2D& LocalSize) const;
 
@@ -217,7 +217,7 @@ private:
 	FAttrTreeGetNodePoints OnGetNodePointsDelegate;
 	FAttrTreeGetAvailablePoints OnGetAvailablePointsDelegate;
 
-	/** Liefert die Kopfzeile (verfuegbare Punkte + Vergabetakt) als fertigen Text. */
+	/** Returns the header line (available points + grant interval) as ready-made text. */
 	FAttrTreeGetHeaderText OnGetHeaderTextDelegate;
 	FAttrTreeIsUnlocked OnIsUnlockedDelegate;
 	FAttrTreeOnInvest OnInvestDelegate;

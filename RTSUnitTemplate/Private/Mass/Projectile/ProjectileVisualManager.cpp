@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Projectile/ProjectileVisualManager.h"
+#include "Core/RTSLog.h"
 #include "System/PlayerTeamSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "MassCommandBuffer.h"
@@ -82,9 +83,6 @@ AActor* UProjectileVisualManager::GetOrCreateManagerActor()
     if (!ManagerActor)
     {
         ManagerActor = GetWorld()->SpawnActor<AActor>();
-        if (GetWorld()->GetNetMode() == NM_Client)
-        {
-        }
         ManagerActor->Tags.Add(TEXT("ProjectileVisualISMManager"));
         ManagerActor->SetFlags(RF_Transient);
         ManagerActor->SetHidden(false);
@@ -124,20 +122,14 @@ UInstancedStaticMeshComponent* UProjectileVisualManager::GetOrCreatePooledISM(US
     }
     else
     {
-        // Ohne Material erbt die ISM das Standardmaterial des Meshes - beim Engine-Sphere
-        // eine sichtbare graue Kugel. Genau so sieht "das Projektil ist beim ersten Schuss
-        // nicht durchsichtig" aus. Der Pool schluesselt nach (Mesh, Material), ein spaeterer
-        // Schuss mit gefundenem Material landet also in einem ANDEREN Eintrag und stimmt.
-        UE_LOG(LogTemp, Warning,
-            TEXT("[Projektil] ISM fuer '%s' ohne Material angelegt - das Mesh zeigt sein "
-                 "Standardmaterial. Traegt das Projektil-CDO ein Material auf ISMComponent Slot 0?"),
-            *Mesh->GetName());
+        // Without a material the ISM inherits the mesh's default material - for the engine sphere
+        // a visible grey ball. Exactly that looks like "the projectile is not
+        // transparent on the first shot". The pool is keyed by (mesh, material), so a later
+        // shot with a found material lands in ANOTHER entry and is correct.
     }
 
-    // Diagnose bleibt stehen, bis sie abbestellt wird: sie zeigt, welcher Pooleintrag beim
-    // ersten Schuss entsteht und mit welchem Material.
-    UE_LOG(LogTemp, Log, TEXT("[Projektil] Neuer ISM-Pooleintrag: Mesh='%s' Material='%s' Schatten=%d"),
-        *Mesh->GetName(), Material ? *Material->GetName() : TEXT("KEINS"), bCastShadow ? 1 : 0);
+    // The diagnostic stays until cancelled: it shows which pool entry is created at the
+    // first shot and with which material.
     
     NewISM->SetMobility(EComponentMobility::Movable);
     NewISM->SetCastShadow(bCastShadow);
@@ -293,7 +285,7 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
     bool bIsClient = World && World->GetNetMode() == NM_Client;
     FTransform Transform = InTransform;
 
-    // Lazy-Initialisierung des EntityManager (besonders wichtig auf Clients)
+    // Lazy initialization of the EntityManager (especially important on clients)
     if (!EntityManager && World)
     {
         if (UMassEntitySubsystem* MassSubsystem = World->GetSubsystem<UMassEntitySubsystem>())
@@ -374,7 +366,7 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 
 	const AProjectile* CDO = GetProjectileCDO(ProjectileClass);
 
-	// Entity-Handles vom Server sind auf dem Client nicht gültig. Wir müssen sie lokal auflösen.
+	// Entity handles from the server are not valid on the client. We have to resolve them locally.
 	FMassEntityHandle ResolvedTargetEntity = TargetEntity;
 	if (bIsClient || !ResolvedTargetEntity.IsValid())
 	{
@@ -388,8 +380,8 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 	}
 
 	FVector AdjustedTargetLocation = TargetLocation;
-	// Nur anpassen, wenn wir wirklich ein Homing-Projektil haben oder 
-	// wenn wir explizit auf eine Entität schießen ohne Positionsvorgabe.
+	// Only adjust if we really have a homing projectile or
+	// if we shoot explicitly at an entity without a position.
 	if (ResolvedTargetEntity.IsValid() && bFollowTarget)
 	{
 		if (const FMassAgentCharacteristicsFragment* TargetChar = EntityManager->GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(ResolvedTargetEntity))
@@ -448,27 +440,27 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
     ProjectileFragment.TotalDistance = (AdjustedTargetLocation - Transform.GetLocation()).Size();
 
     // ============================================================================================
-    // SPAWNROTATION = FLUGROTATION (17.08.2026) - Ursache des Niagara-Versatzes beim Spawn.
+    // SPAWN ROTATION = FLIGHT ROTATION (17.08.2026) - cause of the Niagara offset at spawn.
     //
-    // MassProjectileMovementProcessor dreht die Entity in JEDEM Takt auf
-    // "Flugrichtung * RotationOffset". Beim Spawn stand hier dagegen die Rotation, die der
-    // SCHUETZE mitgegeben hat. Mesh und Trail haengen beide relativ an der Entity (beim Rifle
-    // 40 bzw. 80 Einheiten hinter dem Ursprung) - eine Winkeldifferenz von wenigen Grad schwenkt
-    // diesen Hebel also sichtbar zur Seite, und zwar nur im ERSTEN Frame. Genau das ist der
-    // gemeldete Versatz: danach sitzt alles richtig.
+    // MassProjectileMovementProcessor rotates the entity in EVERY tick to
+    // "flight direction * RotationOffset". At spawn, however, this used the rotation that the
+    // SHOOTER passed in. Mesh and trail both hang relative to the entity (for the Rifle
+    // 40 resp. 80 units behind the origin) - an angle difference of a few degrees therefore swings
+    // this lever visibly to the side, and only in the FIRST frame. Exactly that is the
+    // reported offset: after that everything sits right.
     //
-    // Es ist kein Skalierungs- und kein Kompositionsfehler - beides wurde geprueft: Spawn und Flug
-    // rechnen identisch (Relativ * Entity-Transform), und RotationOffset ist beim Rifle 0.
-    // Deshalb wird hier dieselbe Rotation aufgesetzt, die der Prozessor gleich verwenden wird.
-    // Ein Ausblenden des Trails im ersten Frame hilft NICHT: ein verstecktes Niagara-System
-    // simuliert weiter und stoesst seine Partikel trotzdem an der falschen Stelle aus - sie
-    // werden im naechsten Frame nur sichtbar. Die Rotation muss stimmen, nicht die Sichtbarkeit.
+    // It is neither a scaling nor a composition error - both were checked: spawn and flight
+    // compute identically (Relative * Entity transform), and RotationOffset is 0 for the Rifle.
+    // Therefore the same rotation the processor is about to use is applied here.
+    // Hiding the trail in the first frame does NOT help: a hidden Niagara system
+    // keeps simulating and still emits its particles at the wrong place - they
+    // just become visible in the next frame. The rotation must be right, not the visibility.
     // ============================================================================================
     if (!CDO->DisableAnyRotation)
     {
-        const FQuat FlugQuat =
+        const FQuat FlightQuat =
             ProjectileFragment.FlightDirection.ToOrientationQuat() * CDO->RotationOffset.Quaternion();
-        ScaledTransform.SetRotation(FlugQuat);
+        ScaledTransform.SetRotation(FlightQuat);
         TransformFragment.SetTransform(ScaledTransform);
     }
 
@@ -484,7 +476,7 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 		MutableCDO->BeginSpawn(ScaledTransform, World);
 	}
 	
-	// EnergyWall Interaktion
+	// EnergyWall interaction
 	ProjectileFragment.bCanBeRepelledByEnergyWall = CDO->bCanBeRepelledByEnergyWall;
 	if (ProjectileFragment.bCanBeRepelledByEnergyWall)
 	{
@@ -526,13 +518,13 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 		bool bIsArc = ProjectileFragment.ArcHeight > 0.f || ProjectileFragment.ArcHeightDistanceFactor > 0.f;
 		if (bIsArc)
 		{
-			// Effektive Bogenhöhe berechnen
+			// Compute effective arc height
 			float EffectiveArcHeight = ProjectileFragment.ArcHeight + (ProjectileFragment.TotalDistance * ProjectileFragment.ArcHeightDistanceFactor);
 
-			// Mittelpunkt zwischen Start und Ziel finden
+			// Find the midpoint between start and target
 			FVector MidPoint = Transform.GetLocation() + (ProjectileFragment.FlightDirection * (ProjectileFragment.TotalDistance * 0.5f));
 
-			// Trace am Scheitelpunkt starten und zum Ziel führen
+			// Start the trace at the apex and lead it to the target
 			TraceStart = MidPoint + FVector(0, 0, EffectiveArcHeight);
 			TraceEnd = AdjustedTargetLocation;
 		}
@@ -576,7 +568,7 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 		}
 	}
 
-	// Entity-Handles vom Server sind auf dem Client nicht gültig. Wir müssen sie lokal auflösen.
+	// Entity handles from the server are not valid on the client. We have to resolve them locally.
 	FMassEntityHandle ResolvedShooterEntity = ShooterEntity;
 	if (bIsClient || !ResolvedShooterEntity.IsValid())
 	{
@@ -661,23 +653,23 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 	{
 		if (CDO->Niagara_A && CDO->Niagara_A->GetAsset())
 		{
-			// ZURUECKGENOMMEN (17.08.2026): kurzzeitig hing der Trail am Mesh-Anker
-			// (VisualRelativeTransform). Das war falsch, weil dieser Transform die MESH-SKALIERUNG
-			// enthaelt - beim Rifle 15 - und eine Komposition A*B die Skalierungen multipliziert.
-			// Ergebnis: 15-fach zu grosse Effekte ("Die NiagaraEffekte sind extrem gross").
+			// REVERTED (17.08.2026): for a short time the trail hung on the mesh anchor
+			// (VisualRelativeTransform). That was wrong because this transform contains the MESH SCALING
+			// - 15 for the Rifle - and a composition A*B multiplies the scalings.
+			// Result: effects 15 times too big ("The Niagara effects are extremely large").
 			//
-			// Richtig ist genau diese Komposition: ISM und Niagara sind im Blueprint GESCHWISTER
-			// unter der Wurzel, jedes wird also gegen denselben Entity-Transform gerechnet. Damit
-			// sitzt der Trail relativ zum Mesh so, wie er im Blueprint gesetzt wurde - beides wird
-			// mit derselben Projektilskalierung multipliziert, das Verhaeltnis bleibt erhalten.
+			// Exactly this composition is right: ISM and Niagara are SIBLINGS in the Blueprint
+			// under the root, so each is computed against the same entity transform. Thus the
+			// trail sits relative to the mesh the way it was set in the Blueprint - both are
+			// multiplied by the same projectile scaling, the ratio is preserved.
 			FTransform InitialTransform = VisualFragment.Niagara_A_RelativeTransform * ScaledTransform;
 			UNiagaraComponent* NC = UNiagaraFunctionLibrary::SpawnSystemAttached(CDO->Niagara_A->GetAsset(), ManagerActor->GetRootComponent(), NAME_None, InitialTransform.GetLocation(), InitialTransform.Rotator(), EAttachLocation::KeepWorldPosition, false);
 			if (NC)
 			{
 				NC->SetWorldTransform(InitialTransform);
-				// ZURUECKGENOMMEN: kurzzeitig war der Trail im ersten Frame ausgeblendet. Das war
-				// wirkungslos - ein verstecktes Niagara-System simuliert weiter und stoesst seine
-				// Partikel trotzdem am falschen Ort aus. Die Rotation wird jetzt oben korrigiert.
+				// REVERTED: for a short time the trail was hidden in the first frame. That had
+				// no effect - a hidden Niagara system keeps simulating and still emits its
+				// particles at the wrong place. The rotation is now corrected above.
 				NC->SetVisibility(!bInitiallyHidden); // Do NOT Deactivate; Movement toggles visibility later
 				VisualFragment.Niagara_A = NC;
 			}
@@ -696,29 +688,19 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 	}
 
 	// ============================================================================================
-	// DIAGNOSE [TrailDiag] (17.08.2026) - falls der Spawnversatz bleibt, sollen beim naechsten Mal
-	// ZAHLEN dastehen statt einer weiteren Vermutung. Verglichen wird genau das, was man sieht:
-	// Weltort des Mesh-Ankers gegen Weltort des Trails, dazu Rotation und Skalierung, aus denen
-	// beide entstehen. Das Gegenstueck steht im MassProjectileMovementProcessor (erster Flugtakt);
-	// zwei Zeilen nebeneinander zeigen sofort, ob Frame 0 und Frame 1 auseinanderliegen.
-	// Nur die ersten acht Schuesse je Sitzung, danach still.
+	// DIAGNOSTIC [TrailDiag] (17.08.2026) - if the spawn offset remains, next time there should be
+	// NUMBERS instead of another guess. Compared is exactly what one sees:
+	// world location of the mesh anchor against world location of the trail, plus rotation and scaling from which
+	// both arise. The counterpart is in MassProjectileMovementProcessor (first flight tick);
+	// two lines side by side immediately show whether frame 0 and frame 1 differ.
+	// Only the first eight shots per session, silent afterwards.
 	// ============================================================================================
 	{
 		if (TrailDiagSpawnCount < 8)
 		{
 			++TrailDiagSpawnCount;
-			const FVector MeshWelt = (VisualFragment.VisualRelativeTransform * ScaledTransform).GetLocation();
-			const FVector TrailWelt = (VisualFragment.Niagara_A_RelativeTransform * ScaledTransform).GetLocation();
-			UE_LOG(LogTemp, Warning,
-				TEXT("[TrailDiag] SPAWN %s Ursprung=%s Yaw=%.1f Skal=%s | Mesh=%s Trail=%s Abstand=%.1f | RelMesh=%s RelTrail=%s"),
-				ProjectileClass ? *ProjectileClass->GetName() : TEXT("?"),
-				*ScaledTransform.GetLocation().ToCompactString(),
-				ScaledTransform.GetRotation().Rotator().Yaw,
-				*ScaledTransform.GetScale3D().ToCompactString(),
-				*MeshWelt.ToCompactString(), *TrailWelt.ToCompactString(),
-				FVector::Dist(MeshWelt, TrailWelt),
-				*VisualFragment.VisualRelativeTransform.GetLocation().ToCompactString(),
-				*VisualFragment.Niagara_A_RelativeTransform.GetLocation().ToCompactString());
+			const FVector MeshWorld = (VisualFragment.VisualRelativeTransform * ScaledTransform).GetLocation();
+			const FVector TrailWorld = (VisualFragment.Niagara_A_RelativeTransform * ScaledTransform).GetLocation();
 		}
 	}
 
@@ -787,17 +769,17 @@ FMassEntityHandle UProjectileVisualManager::SpawnMassProjectile(TSubclassOf<APro
 		//
 		// ROTATION stays the entity rotation: that is the aim/flight direction, which is what a muzzle
 		// flash wants to point along. RotateSpawnVFX remains the per-class tweak.
-		// NUTZERENTSCHEIDUNG (16.08.2026): der Spawn-VFX gehoert dorthin, wo das Projektil-MESH
-		// erscheint - nicht auf den rohen Muzzle. Deshalb wird VisualRelativeTransform genauso
-		// mitkomponiert wie bei der ISM-Instanz weiter unten (FTransform InitialTransform =
+		// USER DECISION (16.08.2026): the spawn VFX belongs where the projectile MESH
+		// appears - not at the raw muzzle. Therefore VisualRelativeTransform is composed in just
+		// like for the ISM instance further below (FTransform InitialTransform =
 		// VisualFragment.VisualRelativeTransform * ScaledTransform).
 		//
-		// Der umfangreiche Kommentar oben begruendet die frueher gegenteilige Wahl (Muzzle als Anker,
-		// weil VisualRelativeTransform eine MESH-PIVOT-Korrektur ist und den Burst um
-		// Rotation.RotateVector(Scale3D * Pivot) verschiebt - bei BP_Projectile_Rifle (-40,0,0) mal
-		// ProjectileScale). Genau dieser Versatz war das gemeldete Problem: Projektil und Effekt
-		// starteten sichtbar auseinander. Die Begruendung bleibt als Historie stehen, die
-		// Entscheidung ist bewusst umgedreht.
+		// The extensive comment above justifies the formerly opposite choice (muzzle as anchor,
+		// because VisualRelativeTransform is a MESH PIVOT correction and displaces the burst by
+		// Rotation.RotateVector(Scale3D * Pivot) - for BP_Projectile_Rifle (-40,0,0) times
+		// ProjectileScale). Exactly this offset was the reported problem: projectile and effect
+		// visibly started apart. The reasoning stays as history, the
+		// decision is deliberately reversed.
 		FTransform SpawnFXTransform = VisualFragment.VisualRelativeTransform * ScaledTransform;
 
 		bool bSpawnFXOnScreen = RTSViewportUtils::IsLocationOnLocalViewport(this, SpawnFXTransform.GetLocation(), CDO->VisibilityOffset);

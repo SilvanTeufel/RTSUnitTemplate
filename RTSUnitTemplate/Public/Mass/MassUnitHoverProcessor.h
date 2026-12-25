@@ -41,23 +41,23 @@ protected:
 	float AccumulatedTime = 0.f;
 
 	/**
-	 * Abstand zwischen zwei Hover-Pruefungen in Sekunden.
+	 * Interval between two hover checks in seconds.
 	 *
-	 * Lag bis zum 21.09.2026 fest bei 0,1 s (10 Hz). Das sind bis zu 100 ms zwischen
-	 * Mausbewegung und Erkennung - als Traegheit spuerbar, und genau das war die Beschwerde.
-	 * 0,05 s halbiert die Wartezeit; zusammen mit dem Ausschluss toter Entitaeten (siehe
-	 * ConfigureQueries) kostet der Prozessor trotzdem nicht mehr als vorher.
+	 * Was fixed at 0.1 s (10 Hz) until 21.09.2026. That is up to 100 ms between
+	 * mouse movement and detection - noticeable as sluggishness, and exactly that was the complaint.
+	 * 0.05 s halves the waiting time; together with excluding dead entities (see
+	 * ConfigureQueries) the processor still costs no more than before.
 	 *
-	 * Zur Laufzeit ueber rts.hover.interval ueberschreibbar, damit sich der Preis messen laesst,
-	 * ohne neu zu bauen.
+	 * Overridable at runtime via rts.hover.interval so the price can be measured
+	 * without rebuilding.
 	 */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Performance")
 	float HoverUpdateInterval = 0.02f;
 
-	/** Zeitgeber der Diagnose aus rts.hover.diag. */
+	/** Timer of the diagnostic from rts.hover.diag. */
 	float HoverDiagTime = 0.f;
 
-	/** Letzte Messung: gepruefte Entitaeten und Dauer. Siehe rts.hover.diag. */
+	/** Last measurement: checked entities and duration. See rts.hover.diag. */
 	int32 LastCheckedEntities = 0;
 	float LastCheckMilliseconds = 0.f;
 

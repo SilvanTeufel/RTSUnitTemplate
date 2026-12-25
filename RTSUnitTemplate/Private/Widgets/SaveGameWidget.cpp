@@ -20,7 +20,7 @@ void USaveGameWidget::InitializeWidget(const FString& InSlotName, ASaveGameActor
 
     if (DialogText)
     {
-        DialogText->SetText(FText::FromString(TEXT("Save or Load game: choose a slot name, then Save or Load.")));
+        DialogText->SetText(NSLOCTEXT("SaveGame", "DialogIntro", "Save or Load game: choose a slot name, then Save or Load."));
     }
 
     if (SlotNameTextBox)
@@ -35,8 +35,8 @@ void USaveGameWidget::InitializeWidget(const FString& InSlotName, ASaveGameActor
 
 void USaveGameWidget::CloseSelf()
 {
-    // Am Speicherpunkt schliesst der Aktor (er gibt auch die Kamera wieder frei). Aus einem Menue
-    // ohne Aktor geoeffnet (UMainMenuWidget) nimmt sich das Fenster selbst weg.
+    // At the save point the actor closes (it also releases the camera again). Opened from a menu
+    // without an actor (UMainMenuWidget) the window removes itself.
     if (OwningActor)
     {
         OwningActor->CloseWidget();
@@ -82,11 +82,11 @@ void USaveGameWidget::NativeConstruct()
     {
         ResetConfirmNoButton->OnClicked.AddDynamic(this, &USaveGameWidget::OnResetConfirmNoClicked);
     }
-    // Das Bestaetigungsfeld startet geschlossen - sonst stuende die Rueckfrage schon da,
-    // bevor jemand danach gefragt hat.
+    // The confirmation box starts closed - otherwise the query would be there already,
+    // before anyone asked for it.
     ShowResetConfirm(false);
 
-    // Liste jetzt befüllen, da BindWidget-Referenzen gültig sind
+    // Fill the list now, since BindWidget references are valid
     PopulateSavesList();
 }
 
@@ -104,36 +104,36 @@ void USaveGameWidget::ShowResetConfirm(bool bShow)
 
 void USaveGameWidget::OnNewGameClicked()
 {
-    // Keine Rueckfrage: es wird nichts geloescht. Der neue Spielstand kommt neben die
-    // bisherigen, er ist nur der juengste. Eine Sicherheitsabfrage vor einer Handlung, die
-    // nichts zerstoert, erzieht nur dazu, Abfragen wegzuklicken.
-    FString Angelegt;
+    // No confirmation: nothing gets deleted. The new save comes next to the
+    // existing ones, it is just the most recent. A safety prompt before an action that
+    // destroys nothing only trains people to click prompts away.
+    FString Created;
     if (const UWorld* World = GetWorld())
     {
         if (UGameInstance* GI = World->GetGameInstance())
         {
             if (UGameSaveSubsystem* Sub = GI->GetSubsystem<UGameSaveSubsystem>())
             {
-                Angelegt = Sub->StartNewGame(FString());
+                Created = Sub->StartNewGame(FString());
             }
         }
     }
 
     PopulateSavesList();
-    if (!Angelegt.IsEmpty())
+    if (!Created.IsEmpty())
     {
-        SlotName = Angelegt;
+        SlotName = Created;
         if (SlotNameTextBox)
         {
-            SlotNameTextBox->SetText(FText::FromString(Angelegt));
+            SlotNameTextBox->SetText(FText::FromString(Created));
         }
     }
 
     if (DialogText)
     {
-        DialogText->SetText(FText::FromString(Angelegt.IsEmpty()
-            ? TEXT("New game could not be created.")
-            : FString::Printf(TEXT("New game started ('%s'). Your existing saves are untouched."), *Angelegt)));
+        DialogText->SetText(Created.IsEmpty()
+            ? NSLOCTEXT("SaveGame", "NewGameFailed", "New game could not be created.")
+            : FText::Format(NSLOCTEXT("SaveGame", "NewGameStarted", "New game started ('{0}'). Your existing saves are untouched."), FText::FromString(Created)));
     }
 }
 
@@ -141,33 +141,31 @@ void USaveGameWidget::OnResetClicked()
 {
     if (ResetConfirmPanel)
     {
-        // Der gebaute Weg: Rueckfrage zeigen, sonst nichts. Geloescht wird erst im Ja-Knopf.
+        // The built way: show the query, nothing else. Deletion happens only in the Yes button.
         if (ResetConfirmText)
         {
-            ResetConfirmText->SetText(FText::FromString(
-                TEXT("Delete ALL saved games? This cannot be undone.")));
+            ResetConfirmText->SetText(NSLOCTEXT("SaveGame", "ResetConfirm", "Delete ALL saved games? This cannot be undone."));
         }
         ShowResetConfirm(true);
         return;
     }
 
-    // NOTNAGEL, wenn im Widget-Blueprint kein Bestaetigungsfeld gebaut wurde.
+    // EMERGENCY FALLBACK if no confirmation box was built into the widget blueprint.
     //
-    // Dann ersetzt ein zweiter Druck die Rueckfrage. Der Knopf darf auf keinen Fall beim ERSTEN
-    // Klick loeschen - ein vergessenes Popup wuerde sonst aus einer Sicherheitsabfrage eine
-    // Falle machen, und der Verlust faellt erst auf, wenn die Spielstaende schon weg sind.
-    const double Jetzt = FPlatformTime::Seconds();
-    if (ResetArmedAt > 0.0 && (Jetzt - ResetArmedAt) <= ResetArmSeconds)
+    // Then a second press replaces the query. The button must on no account delete on the FIRST
+    // click - a forgotten popup would otherwise turn a safety prompt into a
+    // trap, and the loss is only noticed when the saves are already gone.
+    const double NowSeconds = FPlatformTime::Seconds();
+    if (ResetArmedAt > 0.0 && (NowSeconds - ResetArmedAt) <= ResetArmSeconds)
     {
         OnResetConfirmYesClicked();
         return;
     }
 
-    ResetArmedAt = Jetzt;
+    ResetArmedAt = NowSeconds;
     if (DialogText)
     {
-        DialogText->SetText(FText::FromString(
-            TEXT("Delete ALL saved games? Press again to confirm.")));
+        DialogText->SetText(NSLOCTEXT("SaveGame", "ResetPressAgain", "Delete ALL saved games? Press again to confirm."));
     }
 }
 
@@ -176,7 +174,7 @@ void USaveGameWidget::OnResetConfirmNoClicked()
     ShowResetConfirm(false);
     if (DialogText)
     {
-        DialogText->SetText(FText::FromString(TEXT("Cancelled. Nothing was deleted.")));
+        DialogText->SetText(NSLOCTEXT("SaveGame", "ResetCancelled", "Cancelled. Nothing was deleted."));
     }
 }
 
@@ -185,19 +183,19 @@ void USaveGameWidget::OnResetConfirmYesClicked()
     ShowResetConfirm(false);
     ResetArmedAt = -1.0;
 
-    int32 Geloescht = 0;
+    int32 Deleted = 0;
     if (const UWorld* World = GetWorld())
     {
         if (UGameInstance* GI = World->GetGameInstance())
         {
             if (UGameSaveSubsystem* Sub = GI->GetSubsystem<UGameSaveSubsystem>())
             {
-                Geloescht = Sub->ResetAllProgress();
+                Deleted = Sub->ResetAllProgress();
             }
         }
     }
 
-    // Die Liste zeigt sonst weiter Slots, die es nicht mehr gibt.
+    // Otherwise the list keeps showing slots that no longer exist.
     PopulateSavesList();
     if (SlotNameTextBox)
     {
@@ -207,8 +205,7 @@ void USaveGameWidget::OnResetConfirmYesClicked()
 
     if (DialogText)
     {
-        DialogText->SetText(FText::FromString(FString::Printf(
-            TEXT("%d saved games deleted. Unlocks reset."), Geloescht)));
+        DialogText->SetText(FText::Format(NSLOCTEXT("SaveGame", "ResetDone", "{0} saved games deleted. Unlocks reset."), FText::AsNumber(Deleted)));
     }
 }
 
@@ -220,7 +217,7 @@ void USaveGameWidget::PopulateSavesList()
     }
 
     SavedSlotsList->ClearChildren();
-    // Alte Handler verwerfen, damit keine toten Delegates verbleiben
+    // Discard old handlers so no dead delegates remain
     SlotClickHandlers.Reset();
 
     if (UWorld* World = GetWorld())
@@ -242,7 +239,7 @@ void USaveGameWidget::PopulateSavesList()
                         continue;
                     }
 
-                    FString When = TEXT("Unknown time");
+                    FString When = NSLOCTEXT("SaveGame", "UnknownTime", "Unknown time").ToString();
                     if (bHasSummary && Unix > 0)
                     {
                         const FDateTime Dt = FDateTime::FromUnixTimestamp(Unix);
@@ -254,7 +251,7 @@ void USaveGameWidget::PopulateSavesList()
                         bHasSummary ? *MapAssetName : TEXT("<unknown>"),
                         *When);
 
-                    // Button mit Textinhalt erstellen (optional benutzerdefinierte Klassen)
+                    // Create button with text content (optionally custom classes)
                     UClass* ButtonClassToUse = SaveSlotButtonClass ? SaveSlotButtonClass.Get() : UButton::StaticClass();
                     UClass* LabelClassToUse = SaveSlotLabelClass ? SaveSlotLabelClass.Get() : UTextBlock::StaticClass();
 
@@ -284,15 +281,15 @@ void USaveGameWidget::PopulateSavesList()
                     Label->SetText(FText::FromString(Display));
                     Button->SetContent(Label);
 
-                    // Click-Handler erzeugen und lebendig halten
+                    // Create click handler and keep it alive
                     USaveSlotClickHandler* Handler = NewObject<USaveSlotClickHandler>(this);
                     Handler->Init(this, ASlot);
                     SlotClickHandlers.Add(Handler);
 
-                    // Klick delegieren
+                    // Delegate click
                     Button->OnClicked.AddDynamic(Handler, &USaveSlotClickHandler::HandleClick);
 
-                    // Zur Liste hinzufügen
+                    // Add to the list
                     SavedSlotsList->AddChild(Button);
                 }
             }

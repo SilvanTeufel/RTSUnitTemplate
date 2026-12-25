@@ -109,23 +109,23 @@ protected:
 	bool TryHandleFollowOnRightClick(const FHitResult& HitPawn);
 
 	/**
-	 * Loest die ausgewaehlten Einheiten von ihrem Wegpunkt, bevor ein Marschbefehl ergeht.
+	 * Detaches the selected units from their waypoint before a march order is issued.
 	 *
-	 * IdleStateProcessor schreibt StoredLocation in JEDEM Idle-Takt auf den Wegpunkt zurueck,
-	 * sobald FMassPatrolFragment::TargetWaypointLocation gesetzt ist - und die Regel direkt
-	 * darunter laesst die Einheit zu StoredLocation zurueck laufen. Der Marschbefehl setzt
-	 * StoredLocation zwar korrekt, wird aber im naechsten Takt ueberschrieben: die Einheit
-	 * kehrte deshalb IMMER an ihre Ursprungsposition zurueck. Wer von Hand befehligt wird,
-	 * verliert seinen Wegpunkt.
+	 * IdleStateProcessor writes StoredLocation back to the waypoint on EVERY idle tick
+	 * as soon as FMassPatrolFragment::TargetWaypointLocation is set - and the rule directly
+	 * below it makes the unit walk back to StoredLocation. The march order does set
+	 * StoredLocation correctly, but it is overwritten on the next tick: the unit therefore
+	 * ALWAYS returned to its original position. Whoever is commanded by hand
+	 * loses its waypoint.
 	 */
 	void ClearWaypointForManualOrder(const TArray<AUnitBase*>& Units);
 
 	/**
-	 * Die eigentliche Arbeit, OHNE Berechtigungspruefung - laeuft auf Server UND Client.
+	 * The actual work, WITHOUT an authority check - runs on server AND client.
 	 *
-	 * Der befehlende Client sagt die Bewegung lokal voraus und haelt dabei seine eigene Kopie von
-	 * NextWaypoint und FMassPatrolFragment. Wird die nicht mitgeloescht, schickt sein eigener
-	 * IdleStateProcessor die Einheit wieder nach Hause, obwohl der Server sauber ist.
+	 * The commanding client predicts the movement locally and keeps its own copy of
+	 * NextWaypoint and FMassPatrolFragment. If that copy is not cleared as well, its own
+	 * IdleStateProcessor sends the unit back home even though the server is clean.
 	 */
 	void ClearWaypointForManualOrderInternal(const TArray<AUnitBase*>& Units);
 
@@ -134,19 +134,19 @@ protected:
 
 public:
 	/**
-	 * Traegt das Loesen vom Wegpunkt auf den Server - ohne das wirkt es beim Client NICHT.
+	 * Carries the waypoint detach to the server - without this it has NO effect on the client.
 	 *
-	 * RunUnitsAndSetWaypointsMass laeuft auf dem befehlenden Client (es sagt die Bewegung dort
-	 * sogar lokal voraus) und schickt den Marschbefehl ueber
-	 * Server_Batch_CorrectSetUnitMoveTargets weiter. ClearWaypointForManualOrder wurde daneben
-	 * direkt gerufen und steigt bei !HasAuthority() aus: der Befehl kam beim Server an, das
-	 * Loesen vom Wegpunkt nicht. Der Server behielt NextWaypoint und TargetWaypointLocation, und
-	 * der naechste Idle-Takt holte die Einheit wieder nach Hause. Beim Listen-Server faellt das
-	 * nicht auf, weil der lokale Controller dort die Autoritaet IST.
+	 * RunUnitsAndSetWaypointsMass runs on the commanding client (it even predicts the movement
+	 * there locally) and forwards the march order via
+	 * Server_Batch_CorrectSetUnitMoveTargets. ClearWaypointForManualOrder was called directly
+	 * next to it and bails out on !HasAuthority(): the order reached the server, the
+	 * waypoint detach did not. The server kept NextWaypoint and TargetWaypointLocation, and
+	 * the next idle tick brought the unit back home again. On a listen server this goes
+	 * unnoticed, because the local controller there IS the authority.
 	 *
-	 * Bewusst ein eigener RPC und nicht in Server_Batch_CorrectSetUnitMoveTargets eingebaut: den
-	 * rufen auch die Regel-KI, die Angriffsbewegung und der Transporter. Dort den Wegpunkt zu
-	 * loeschen wuerde das Patrouillenverhalten der KI zerstoeren.
+	 * Deliberately a separate RPC and not built into Server_Batch_CorrectSetUnitMoveTargets: that one
+	 * is also called by the rule-based AI, attack-move and the transporter. Clearing the waypoint there
+	 * would destroy the AI's patrol behaviour.
 	 */
 	UFUNCTION(Server, Reliable, Category = RTSUnitTemplate)
 	void Server_ClearWaypointForManualOrder(const TArray<AUnitBase*>& Units);
@@ -156,35 +156,35 @@ public:
 	 * Multi_SetMyTeamUnits selects the whole army once controllers are gathered. Turn this off
 	 * where a pre-selected army is wrong - a recorded battle, a cinematic, a spectator view.
 	 *
-	 * LUX-ANPASSUNG (17.08.2026): Vorgabe jetzt AUS - Silvan: "Ich will dass beim Spielstart
-	 * garkeine Einheit selektiert ist." Das Spiel beginnt damit mit leerer Auswahl.
-	 * Das Schiessen bleibt davon unberuehrt: wird eine Faehigkeit ohne Auswahl ausgeloest,
-	 * greift der vorhandene Rueckfall auf CameraUnitWithTag
-	 * (ExtendedControllerBase::ActivateAbilitiesByIndex, ~Z. 1164) und selektiert die eigene
-	 * Einheit in dem Moment selbst.
-	 * Wer die alte Vorauswahl braucht, setzt den Haken am Controller-Blueprint wieder.
+	 * LUX-ANPASSUNG (17.08.2026): default now OFF - Silvan: "I want no unit at all to be
+	 * selected at game start." The game therefore starts with an empty selection.
+	 * Shooting is unaffected: if an ability is triggered without a selection,
+	 * the existing fallback to CameraUnitWithTag kicks in
+	 * (ExtendedControllerBase::ActivateAbilitiesByIndex, ~line 1164) and selects the own
+	 * unit itself at that moment.
+	 * Whoever needs the old pre-selection ticks the box on the controller Blueprint again.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bSelectOwnUnitsOnMatchStart = false;
 	AUnitBase* GetUnitFromHitResult(const FHitResult& Hit) const;
 
 	/**
-	 * Einheit unter dem Mauszeiger, gemeldet von UMassUnitHoverProcessor.
+	 * Unit under the mouse cursor, reported by UMassUnitHoverProcessor.
 	 *
-	 * Der Processor prueft den Mausstrahl mit 10 Hz rein GEOMETRISCH gegen Kapsel bzw. Box jeder
-	 * Mass-Einheit (FMassAgentCharacteristicsFragment::GetRadiusInDirection) - ohne jede Kollision.
-	 * Er weiss damit laengst, was unter dem Zeiger liegt, und zwar auch bei Gebaeuden, deren
-	 * sichtbare ISM gar keine Kollision hat.
+	 * The processor tests the mouse ray at 10 Hz purely GEOMETRICALLY against the capsule or box of every
+	 * Mass unit (FMassAgentCharacteristicsFragment::GetRadiusInDirection) - without any collision.
+	 * So it already knows what is under the cursor, including buildings whose
+	 * visible ISM has no collision at all.
 	 *
-	 * Deshalb schreibt er das Ergebnis hierher, statt dass der Klick es sich noch einmal ueber
-	 * Spuren zusammensucht: eine Zuweisung je Zehntelsekunde gegen bis zu drei Linienspuren je
-	 * Klick - und vor allem ohne dafuer irgendwo Kollision einschalten zu muessen, was in einem
-	 * RTS mit hunderten Einheiten teuer waere.
+	 * That is why it writes the result here instead of the click gathering it again via
+	 * traces: one assignment per tenth of a second versus up to three line traces per
+	 * click - and above all without having to enable collision anywhere for it, which would be
+	 * expensive in an RTS with hundreds of units.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = RTSUnitTemplate)
 	TWeakObjectPtr<AUnitBase> HoveredUnit;
 
-	/** Vom Hover-Processor gerufen. Nullptr loescht den Eintrag. */
+	/** Called by the hover processor. Nullptr clears the entry. */
 	void SetHoveredUnit(AUnitBase* InUnit) { HoveredUnit = InUnit; }
 
 	/** Popup with a unit's live stats, shown on a plain left click on a unit the player cannot select (an enemy). None = off. */
@@ -268,22 +268,22 @@ protected:
 public:
 
 	/**
-	 * Spur unter dem Cursor, die auf eine anklickbare Einheit fuehrt - ueber alle drei Kanaele,
-	 * auf denen im Projekt etwas Anklickbares liegt.
+	 * Trace under the cursor that leads to a clickable unit - across all three channels
+	 * on which something clickable exists in this project.
 	 *
-	 * Eine einzelne ECC_Pawn-Spur reicht nicht: Gebaeude setzen ihre Kapsel in
-	 * ABuildingBase::BeginPlay auf ECC_Pawn = Ignore (Einheiten sollen durch sie hindurchlaufen),
-	 * und AWorkArea blockt ausschliesslich ECC_Visibility - auf Pawn und WorldDynamic steht sie
-	 * auf Overlap, und eine Linienspur liefert nur BLOCKIERENDE Treffer. Die Pawn-Spur ging
-	 * deshalb durch beide hindurch und traf in der Draufsicht das Landscape dahinter.
+	 * A single ECC_Pawn trace is not enough: buildings set their capsule to
+	 * ECC_Pawn = Ignore in ABuildingBase::BeginPlay (units should be able to walk through them),
+	 * and AWorkArea blocks exclusively ECC_Visibility - on Pawn and WorldDynamic it is set
+	 * to Overlap, and a line trace only returns BLOCKING hits. The Pawn trace therefore went
+	 * through both and, in the top-down view, hit the landscape behind them.
 	 *
-	 * Der frueher hier stehende Rueckfall `if (!HitPawn.bBlockingHit)` war dadurch wirkungslos:
-	 * das Landscape IST ein blockierender Treffer. Abbruchbedingung ist deshalb nicht mehr
-	 * "irgendetwas getroffen", sondern "eine Einheit aufgeloest".
+	 * The fallback `if (!HitPawn.bBlockingHit)` that used to be here was therefore ineffective:
+	 * the landscape IS a blocking hit. So the termination condition is no longer
+	 * "something was hit" but "a unit was resolved".
 	 *
-	 * @param OutHit  Bei Erfolg der Treffer, der eine Einheit ergibt; sonst unveraendert die
-	 *                ECC_Pawn-Spur, damit bodenzielende Faehigkeiten ihren Punkt behalten.
-	 * @return        true, wenn OutHit auf eine Einheit fuehrt.
+	 * @param OutHit  On success the hit that yields a unit; otherwise unchanged the
+	 *                ECC_Pawn trace, so that ground-targeted abilities keep their point.
+	 * @return        true if OutHit leads to a unit.
 	 */
 	bool GetSelectableHitUnderCursor(FHitResult& OutHit) const;
 
@@ -308,10 +308,10 @@ public:
 	void Multi_InitFogOfWar();
 
 	/**
-	 * Cheat: Fog of War nur auf diesem Rechner aus. Der Fog-PostProcess wird abgeschaltet, die
-	 * Minimap aufgedeckt, und UUnitVisibilityProcessor zeigt jede Einheit - auch spaeter gespawnte,
-	 * weil der Processor die Flagge bei jedem Durchlauf liest. Nicht repliziert; ein neues Level
-	 * (neuer Controller) beginnt wieder mit Nebel.
+	 * Cheat: fog of war off on this machine only. The fog post process is disabled, the
+	 * minimap revealed, and UUnitVisibilityProcessor shows every unit - including ones spawned later,
+	 * because the processor reads the flag on every pass. Not replicated; a new level
+	 * (new controller) starts with fog again.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Cheat")
 	bool bFogOfWarCheatDisabled = false;
@@ -323,12 +323,12 @@ public:
 	UFUNCTION(Client, Reliable)
 	void AgentInit();
 	
-	// Zaehler fuer die Diagnose in CorrectSetUnitMoveTarget: wie oft ein Bewegungsziel ausserhalb des
-	// Navigationsnetzes gesetzt wurde. Kein static - der Zaehler soll pro Controller und damit pro
-	// PIE-Sitzung neu beginnen. Bewusst OHNE UPROPERTY und ausserhalb jeder Makro-Zeile: direkt hinter
-	// einem UFUNCTION() haelt der Header-Parser die Variable fuer eine Funktion (Error C: "Found '='
+	// Counter for the diagnostics in CorrectSetUnitMoveTarget: how often a move target was set outside
+	// the navigation mesh. Not static - the counter should restart per controller and thus per
+	// PIE session. Deliberately WITHOUT UPROPERTY and outside any macro line: directly after
+	// a UFUNCTION() the header parser takes the variable for a function (Error C: "Found '='
 	// when expecting '('").
-	int32 ZielAusserhalbZaehler = 0;
+	int32 TargetOutsideCounter = 0;
 
 	UFUNCTION(Server, Reliable, BlueprintCallable,  Category = RTSUnitTemplate)
 	void CorrectSetUnitMoveTarget(
@@ -353,21 +353,21 @@ public:
 	TArray<FVector> AdjustBatchTargetsForNav(const TArray<AUnitBase*>& Units, const TArray<FVector>& InTargets);
 
 	/**
-	 * Obergrenze je Client-Vorhersage-RPC. 0 = unbegrenzt, ein Paket fuer den ganzen Befehl.
+	 * Upper limit per client prediction RPC. 0 = unlimited, one packet for the whole order.
 	 *
-	 * Frueher stand hier eine feste Teilung bei 200 Einheiten. Sie zerlegte einen einzigen
-	 * Bewegungsbefehl ohne Not in mehrere Pakete; 510 Einheiten ergeben rund 12 KB und passen
-	 * bequem in eine RPC. Nur setzen, wenn ein Befehl tatsaechlich an eine Bunch-Grenze stoesst.
+	 * There used to be a fixed split at 200 units here. It needlessly broke a single
+	 * move order into several packets; 510 units come to about 12 KB and fit
+	 * comfortably into one RPC. Only set this if an order actually hits a bunch limit.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	int32 ClientPredictMaxPerRPC = 0;
 
 	/**
-	 * Setzt einen Batch-Bewegungsbefehl um.
+	 * Applies a batch move order.
 	 *
-	 * @param bTargetsAlreadyValidated  Der Aufrufer hat AdjustBatchTargetsForNav schon laufen
-	 *        lassen. Ohne dieses Kennzeichen lief die Navmesh-Pruefung im Serverpfad ZWEIMAL ueber
-	 *        alle Ziele - je Ziel eine Projektion, der teuerste Einzelposten des Befehls.
+	 * @param bTargetsAlreadyValidated  The caller has already run AdjustBatchTargetsForNav.
+	 *        Without this flag the navmesh check ran TWICE over all targets in the server path -
+	 *        one projection per target, the most expensive single item of the order.
 	 */
 	void ExecuteBatchMove(UObject* WorldContextObject,
 		const TArray<AUnitBase*>& Units,
@@ -380,82 +380,82 @@ public:
 		bool bTargetsAlreadyValidated = false);
 
 	/**
-	 * Messfall fuer die Bildrate: waehlt alle eigenen Einheiten und schickt sie nach einer
-	 * Ruhephase auf Wanderschaft.
+	 * Frame rate measurement case: selects all own units and sends them roaming after a
+	 * rest phase.
 	 *
-	 * WOFUER: die Frage "warum fallen wir beim Bewegen von 60 auf 45 fps" laesst sich nur
-	 * beantworten, wenn man BEIDE Zustaende im selben Lauf misst und die Grenze dazwischen genau
-	 * kennt. Von Hand geklickt ist dieser Zeitpunkt weder exakt noch wiederholbar.
+	 * PURPOSE: the question "why do we drop from 60 to 45 fps when moving" can only be
+	 * answered if BOTH states are measured in the same run and the boundary between them is known
+	 * exactly. Clicked by hand, that moment is neither exact nor repeatable.
 	 *
-	 * Der Befehl setzt CSV-Marken ("Standing", "Moving"), sodass sich die Aufzeichnung
-	 * hinterher exakt an der Grenze teilen laesst, und laesst sich ueber -ExecCmds direkt beim
-	 * Start des Pakets ausloesen - also ohne Editor und ohne Eingabe.
+	 * The command sets CSV markers ("Standing", "Moving"), so the recording can later be split
+	 * exactly at the boundary, and it can be triggered via -ExecCmds right at
+	 * package startup - i.e. without editor and without input.
 	 *
-	 * @param RuheSekunden   Wie lange vor dem Befehl stillgestanden wird.
-	 * @param Entfernung     Wie weit die Einheiten laufen sollen (uu).
+	 * @param RuheSekunden   How long to stand still before the order.
+	 * @param Entfernung     How far the units should walk (uu).
 	 */
 	UFUNCTION(Exec, BlueprintCallable, Category = "RTSUnitTemplate|Performance")
 	void RTSPerfTest(float StandSeconds = 15.f, float MarchSeconds = 60.f, float Distance = 9000.f);
 
-	/** Setzt die Kamera auf einen festen Standpunkt ueber der Auswahl. Siehe die Quelle. */
+	/** Puts the camera at a fixed viewpoint above the selection. See the source. */
 	UFUNCTION(Exec, BlueprintCallable, Category = "RTSUnitTemplate|Performance")
 	void RTSPerfTestFixCamera();
 
-	/** Hoehe der Messkamera ueber dem Gruppenmittelpunkt (uu). */
+	/** Height of the measurement camera above the group centre (uu). */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Performance")
 	float RTSPerfTestCameraHeight = 2500.f;
 
-	/** Federarmlaenge der Messkamera (uu). Bestimmt, wieviel im Bild ist. */
+	/** Spring arm length of the measurement camera (uu). Determines how much is in frame. */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Performance")
 	float RTSPerfTestCameraDistance = 3500.f;
 
-	/** Waehlt alle Einheiten des eigenen Teams. Nur fuer Messungen. */
+	/** Selects all units of the own team. For measurements only. */
 	UFUNCTION(Exec, BlueprintCallable, Category = "RTSUnitTemplate|Performance")
 	void RTSSelectAllOwn();
 
 	/**
-	 * Spawnt zusaetzliche Einheiten des eigenen Teams. NUR FUER MESSUNGEN.
+	 * Spawns additional units of the own team. FOR MEASUREMENTS ONLY.
 	 *
-	 * WOFUER: die Vorgabe lautet 600 Einheiten bei 60 fps, die Messkarte stellt aber 510.
-	 * Eine Hochrechnung von 510 auf 600 traegt nicht, weil die Posten verschieden steil wachsen:
-	 * die Ausweichrechnung ueberproportional (dichtere Pulks = mehr Nachbarn je Einheit), der
-	 * Hindernis-Schnappschuss linear, die Auswahlindikatoren nur mit den SICHTBAREN Einheiten.
-	 * Drei Steigungen lassen sich nicht zu einer Geraden zusammenfassen - also wird gemessen.
+	 * PURPOSE: the target is 600 units at 60 fps, but the measurement map provides 510.
+	 * Extrapolating from 510 to 600 does not hold, because the cost items grow at different rates:
+	 * the avoidance computation superlinearly (denser crowds = more neighbours per unit), the
+	 * obstacle snapshot linearly, the selection indicators only with the VISIBLE units.
+	 * Three slopes cannot be merged into one straight line - so we measure.
 	 */
 	UFUNCTION(Exec, BlueprintCallable, Category = "RTSUnitTemplate|Performance")
 	void RTSPerfSpawn(int32 Count = 90, int32 Id = -1, float Spread = 3000.f);
 
 	/**
-	 * Loest eine Faehigkeit der ausgewaehlten bzw. gesteuerten Einheit aus - OHNE Tastendruck.
+	 * Triggers an ability of the selected or controlled unit - WITHOUT a key press.
 	 *
-	 * WOFUER: die Granaten- und Trankfaehigkeiten des Soldiers reagieren nicht, und ob der
-	 * Tastendruck ueberhaupt ankommt, laesst sich von aussen nicht sehen. Mit diesem Befehl
-	 * laeuft genau derselbe Weg wie bei einer Taste (ActivateAbilitiesByIndex), nur eben aus
-	 * der Konsole - damit ist die Faehigkeit vom EINGABEWEG trennbar. Ohne das bleibt nur
-	 * Raten, und davon war heute genug.
+	 * PURPOSE: the Soldier's grenade and potion abilities do not respond, and whether the
+	 * key press arrives at all cannot be seen from outside. This command runs
+	 * exactly the same path as a key (ActivateAbilitiesByIndex), just from the
+	 * console - which separates the ability from the INPUT PATH. Without that all that is left is
+	 * guessing, and there was enough of that today.
 	 *
-	 * @param Arrayindex   0=Default, 1=Second (Granaten), 2=Third, 3=Fourth (Traenke).
-	 * @param InputIdRoh   Wert von EGASAbilityInputID; 0=AbilityOne (erster Eintrag), 1=AbilityTwo ...
+	 * @param Arrayindex   0=Default, 1=Second (grenades), 2=Third, 3=Fourth (potions).
+	 * @param InputIdRaw   Value of EGASAbilityInputID; 0=AbilityOne (first entry), 1=AbilityTwo ...
 	 */
 	UFUNCTION(Exec, BlueprintCallable, Category = "RTSUnitTemplate|Diagnose")
-	void RTSTestAbility(int32 Arrayindex = 1, int32 InputIdRoh = 0);
+	void RTSTestAbility(int32 Arrayindex = 1, int32 InputIdRaw = 0);
 
-	/** Startet den Selbsttest, wenn rts.ability.autotest > 0 ist. Aus BeginPlay gerufen. */
-	void StarteFaehigkeitsSelbsttest();
+	/** Starts the self-test if rts.ability.autotest > 0. Called from BeginPlay. */
+	void StartAbilitySelfTest();
 
 protected:
 	/**
-	 * Ein Takt des Messfalls. Ruft sich selbst wieder auf, bis alle Phasen durch sind.
+	 * One tick of the measurement case. Calls itself again until all phases are done.
 	 *
-	 * WARUM NACHBEFOHLEN WIRD: ein einziger Marschbefehl reicht nicht. Die Einheiten kommen an
-	 * und stehen wieder - die Aufzeichnung enthielte dann eine Mischung aus beiden Zustaenden,
-	 * und genau die will diese Messung ja trennen. Deshalb geht alle RTSPerfTestOrderInterval
-	 * Sekunden ein neuer Befehl raus, abwechselnd in zwei Richtungen.
+	 * WHY ORDERS ARE REISSUED: a single march order is not enough. The units arrive
+	 * and stand again - the recording would then contain a mix of both states,
+	 * which is exactly what this measurement is meant to separate. So a new order goes out every
+	 * RTSPerfTestOrderInterval seconds, alternating between two directions.
 	 *
-	 * WARUM JEDES MAL NEU GEWAEHLT WIRD: das HUD baut SelectedUnits laufend neu auf
-	 * (HandleSelectionRectangle leert die Liste, solange bSelectFriendly gesetzt ist). Im ersten
-	 * Anlauf war die Auswahl nach 20 s leer und der Marschbefehl lief ins Leere - der Lauf
-	 * mass dadurch nur Stillstand.
+	 * WHY THE SELECTION IS REDONE EVERY TIME: the HUD constantly rebuilds SelectedUnits
+	 * (HandleSelectionRectangle empties the list while bSelectFriendly is set). In the first
+	 * attempt the selection was empty after 20 s and the march order went nowhere - the run
+	 * therefore only measured standing still.
 	 */
 	void RTSPerfTestTick();
 
@@ -471,7 +471,7 @@ protected:
 	bool bRTSPerfTestOwnsCsvCapture = false;
 
 public:
-	/** Schickt die Vorhersage eines Befehls an alle Clients. Siehe ClientPredictMaxPerRPC. */
+	/** Sends an order's prediction to all clients. See ClientPredictMaxPerRPC. */
 	void NotifyClientsOfBatchMove(
 		const TArray<AUnitBase*>& Units,
 		const TArray<FVector>& UsedTargets,
@@ -630,33 +630,29 @@ public:
 		const FVector& TargetCenter,
 		const TArray<float>& SlotCapacities = TArray<float>()) const;
 	
-	/** Solves the assignment problem (Hungarian) on the given cost matrix. */
-	TArray<int32> SolveHungarian(const TArray<TArray<float>>& Matrix) const;
 
 	/**
-	 * Ab wievielen Einheiten die Assignment gierig statt optimal geloest wird.
+	 * From how many units on the assignment is solved greedily instead of optimally.
 	 *
-	 * WOFUER: SolveHungarian loest die Assignment Einheit->Formationsplatz OPTIMAL, braucht dafuer
-	 * aber O(n^3). Bei 510 Einheiten sind das rund 133 Millionen Schritte - gemessen am
-	 * 17.09.2026 auf LevelSix: ein Rechtsklick kostete 200-242 ms, und davon entfielen 238 ms auf
-	 * genau diesen Aufruf. Alle uebrigen Teile des Klicks zusammen lagen bei 2,6 ms.
+	 * PURPOSE: RTSAssignmentSolver::SolveHungarian solves the unit->formation slot assignment OPTIMALLY, but needs
+	 * O(n^3) for it. With 510 units that is about 133 million steps - measured on
+	 * 17.09.2026 on LevelSix: a right click cost 200-242 ms, of which 238 ms went into
+	 * exactly this call. All other parts of the click together were at 2.6 ms.
 	 *
-	 * Das erklaert auch, warum es nur bei VIELEN Einheiten auffiel: halbe Anzahl heisst ein
-	 * Achtel der Zeit. Bei 255 Einheiten sind es noch rund 25 ms, bei 100 keine 2 ms mehr.
+	 * That also explains why it only showed with MANY units: half the count means an
+	 * eighth of the time. At 255 units it is still about 25 ms, at 100 not even 2 ms.
 	 *
-	 * Unterhalb der Schwelle bleibt es bei der optimalen Loesung - dort ist sie billig und ihr
-	 * Vorteil am ehesten sichtbar. Darueber ordnet SolveAssignmentGreedy zu: jede Einheit bekommt
-	 * den billigsten noch freien Platz. Das ist O(n^2), also bei 510 Einheiten rund 260.000
-	 * Schritte statt 133 Millionen, und liefert bei einem Formationsgitter ein sehr aehnliches
-	 * Bild - die Plaetze sind ohnehin nach Radius vorsortiert.
+	 * Below the threshold the optimal solution stays - it is cheap there and its
+	 * advantage most visible. Above it RTSAssignmentSolver::SolveGreedy assigns: each unit gets
+	 * the cheapest still-free slot. That is O(n^2), so about 260,000
+	 * steps at 510 units instead of 133 million, and gives a very similar picture for a formation
+	 * grid - the slots are presorted by radius anyway.
 	 *
-	 * 0 oder kleiner erzwingt immer die optimale Loesung (altes Verhalten).
+	 * 0 or less always forces the optimal solution (old behaviour).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	int32 FormationHungarianMaxUnits = 120;
 
-	/** Gierige Assignment: jede Einheit nimmt den billigsten freien Platz. Siehe FormationHungarianMaxUnits. */
-	TArray<int32> SolveAssignmentGreedy(const TArray<TArray<float>>& Matrix) const;
 	/** Determines if the formation needs to be recalculated. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	bool ShouldRecalculateFormation() const;
@@ -704,31 +700,31 @@ public:
 	void LeftClickReleasedMass();
 
 	// ------------------------------------------------------------------------------------------
-	// KLEMMENDE AUSWAHL NACH ALT+TAB (01.10.2026).
+	// STICKY SELECTION AFTER ALT+TAB (01.10.2026).
 	//
-	// AltIsPressed/IsCtrlPressed/IsShiftPressed sind eigene Flags, keine Abfrage der Taste. Bei
-	// Alt+Tab kommt das Loslassen von Alt nie an - AltIsPressed blieb true, jeder Linksklick lief
-	// in den Alt-Zweig (Bauplatz zerstoeren, Abilities abbrechen) statt auszuwaehlen, und
-	// ActivateKeyboardAbilitiesOnMultipleUnits kehrte sofort zurueck. Seit LockAlways kommt man
-	// nur noch per Alt+Tab aus dem Fenster, deshalb trat es erst seitdem auf.
+	// AltIsPressed/IsCtrlPressed/IsShiftPressed are own flags, not a query of the key. With
+	// Alt+Tab the release of Alt never arrives - AltIsPressed stayed true, every left click ran
+	// into the Alt branch (destroy build site, cancel abilities) instead of selecting, and
+	// ActivateKeyboardAbilitiesOnMultipleUnits returned immediately. Since LockAlways you can
+	// only leave the window via Alt+Tab, which is why it only showed up since then.
 	// ------------------------------------------------------------------------------------------
 
-	/** Engine ruft das bei Fokusverlust des Viewports (UGameViewportClient::LostFocus). */
+	/** The engine calls this when the viewport loses focus (UGameViewportClient::LostFocus). */
 	virtual void FlushPressedKeys() override;
 
-	/** Setzt alle Modifikator-Flags und einen offenen Linksklick zurueck. Reason landet in der Diagnose. */
+	/** Resets all modifier flags and an open left click. Reason ends up in the diagnostics. */
 	void ResetModifierKeyFlags(const TCHAR* Reason);
 
 	/**
-	 * Vergleicht die Flags mit der echten Tastenlage (Slate) und setzt veraltete zurueck.
-	 * Nur ereignisgetrieben aufrufen (Klick, Tastendruck) - kein Tick. Nur fuer den lokalen
-	 * menschlichen Spieler; der RL-Agent setzt Alt/Ctrl selbst und darf nicht korrigiert werden.
+	 * Compares the flags with the real key state (Slate) and resets stale ones.
+	 * Only call event-driven (click, key press) - no tick. Only for the local
+	 * human player; the RL agent sets Alt/Ctrl itself and must not be corrected.
 	 */
 	// bRequireFocus=false for callers that just RECEIVED a key: the key itself proves the window has focus
 	// (FApp::HasFocus lags behind after Alt+Tab, and the heal was skipped exactly then).
 	void HealStaleModifierFlags(const TCHAR* Where, bool bRequireFocus = true);
 
-	/** Eine Zeile Saved/SelectionDiag.csv mit dem ganzen Auswahlzustand. Schalter: rts.selection.diag */
+	/** One line in Saved/SelectionDiag.csv with the whole selection state. Switch: rts.selection.diag */
 	void WriteSelectionDiag(const TCHAR* Where, const TCHAR* Outcome);
 
 	bool IsHumanLocalPlayer() const;
@@ -747,10 +743,10 @@ public:
 	bool bFormationLineDragActive = false;
 
 	/**
-	 * Hoehe der waagerechten Ebene, auf der die Formationslinie gezogen wird.
+	 * Height of the horizontal plane on which the formation line is dragged.
 	 *
-	 * Wird beim Beginn der Geste aus dem Startpunkt uebernommen. Ohne diese feste Ebene folgte die
-	 * Linie der Gelaendehoehe unter dem Zeiger und verschob sich beim Ziehen ueber Huegel.
+	 * Taken from the start point when the gesture begins. Without this fixed plane the
+	 * line followed the terrain height under the cursor and shifted when dragging over hills.
 	 */
 	float FormationLinePlaneZ = 0.f;
 
@@ -931,15 +927,15 @@ public:
 	void Server_RequestCooldownForUnits(const TArray<AUnitBase*>& Units, int32 AbilityIndex, TSubclassOf<UGameplayAbilityBase> AbilityClass);
 
 	/**
-	 * Vergibt eine Faehigkeit an ALLE eigenen Einheiten einer Tierklasse (02.09.2026).
-	 * Der AbilityChooser arbeitete bisher nur auf der einen ausgewaehlten Einheit. Punkte gehen
-	 * nur an Einheiten, die welche haben - der Rest wird stillschweigend uebergangen, genau wie
-	 * SpendAbilityPoints es einzeln auch tut.
+	 * Grants an ability to ALL own units of an animal class (02.09.2026).
+	 * The AbilityChooser previously worked only on the one selected unit. Points go
+	 * only to units that have some - the rest is silently skipped, just as
+	 * SpendAbilityPoints does individually.
 	 */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "RTSUnitTemplate|Abilities")
 	void Server_SpendAbilityPointsForTier(FGameplayTag TierTag, EGASAbilityInputID AbilityID, int32 AbilityIndex);
 
-	/** Hat mindestens eine eigene Einheit dieser Tierklasse noch Faehigkeitspunkte? */
+	/** Does at least one own unit of this animal class still have ability points? */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Abilities")
 	bool TierHasUnitsWithAbilityPoints(FGameplayTag TierTag) const;
 
@@ -988,4 +984,6 @@ protected:
 
 private:
 	bool bDeselectOnNextClick = false;
+	/** The last left click was sent to the server for an aimed ability: its answer must not open the enemy stats popup. */
+	bool bClickWasForAbility = false;
 };

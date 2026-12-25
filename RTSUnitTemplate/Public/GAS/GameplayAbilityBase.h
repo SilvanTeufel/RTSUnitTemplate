@@ -39,30 +39,30 @@ public:
 	bool bRefundOnCancel = false;
 
 	/**
-	 * Hat diese Aktivierung ihre Versorgung bereits an eine gespawnte Einheit uebergeben?
+	 * Has this activation already handed its supply over to a spawned unit?
 	 *
-	 * Ab dem Spawn gehoert die Versorgung der Einheit: SpawnUnitsFromParameters schreibt ihr
-	 * ChargedSupplyAmount, und ReleaseUnitSupply gibt genau das beim Sterben zurueck. Eine
-	 * Erstattung durch EndAbility waere dann die ZWEITE - gemessen am 25.09.2026 in einer
-	 * 662-Sekunden-Partie: 8 von 12 Abbruch-Erstattungen liefen nach fertigem Cast, zusammen
-	 * 10 Versorgung zu viel, alle auf Singularianer-Seite (deren Produktions-Abilities tragen
-	 * bRefundOnCancel = true, die der Xeno nicht).
+	 * From the spawn on the supply belongs to the unit: SpawnUnitsFromParameters writes its
+	 * ChargedSupplyAmount, and ReleaseUnitSupply returns exactly that on death. A
+	 * refund by EndAbility would then be the SECOND one - measured on 25.09.2026 in a
+	 * 662-second match: 8 of 12 cancel refunds happened after a finished cast, together
+	 * 10 supply too much, all on the Singularian side (their production abilities carry
+	 * bRefundOnCancel = true, the Xeno ones do not).
 	 *
-	 * Die Invariante lautet: ENTWEDER die Ability erstattet (Abbruch waehrend des Baus) ODER
-	 * die Einheit gibt beim Sterben zurueck. Nie beides.
+	 * The invariant is: EITHER the ability refunds (cancel during building) OR
+	 * the unit returns it on death. Never both.
 	 *
-	 * Kein UPROPERTY mit Editor-Zugriff: das ist Zustand EINER Aktivierung, keine Einstellung.
-	 * ActivateAbility setzt ihn zurueck, damit eine wiederverwendete Instanz sauber startet.
+	 * No UPROPERTY with editor access: this is state of ONE activation, not a setting.
+	 * ActivateAbility resets it so a reused instance starts clean.
 	 */
 	UPROPERTY(BlueprintReadOnly, Transient, Category = RTSUnitTemplate)
 	bool bSupplyHandedOverToUnit = false;
 
 	/**
-	 * Meldet, dass die Versorgung dieser Aktivierung an eine Einheit uebergangen ist.
+	 * Reports that the supply of this activation has passed to a unit.
 	 *
-	 * Wird von AUnitBase::SpawnUnitsFromParameters ueber ActivatedAbilityInstance gerufen -
-	 * bewusst dort und nicht im Blueprint: so gilt die Regel fuer jede Produktions-Ability,
-	 * auch fuer kuenftige, ohne dass jemand einen Knoten vergessen kann.
+	 * Called by AUnitBase::SpawnUnitsFromParameters via ActivatedAbilityInstance -
+	 * deliberately there and not in the Blueprint: that way the rule applies to every production ability,
+	 * including future ones, without anyone being able to forget a node.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void MarkSupplyHandedOverToUnit() { bSupplyHandedOverToUnit = true; }
@@ -144,13 +144,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	TSubclassOf<class AAbilityIndicator> AbilityIndicatorClass;
 
-	/** Kanal, gegen den der Mausstrahl fuer den Zielmarker geschossen wird. */
+	/** Channel the mouse ray for the target marker is traced against. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Indicator")
 	TEnumAsByte<ECollisionChannel> IndicatorTraceChannel = ECC_Visibility;
 
-	/** Wenn wahr, zaehlt ausschliesslich die LANDSCHAFT als Zielflaeche: Marker und Klickpunkt
-	 *  werden vom getroffenen Punkt senkrecht auf das Gelaende heruntergezogen. Ohne das klettert
-	 *  der Marker auf Einheiten und Gebaeude, weil die den Sichtkanal blockieren. */
+	/** If true, ONLY the landscape counts as target surface: marker and click point
+	 *  are pulled vertically down from the hit point onto the terrain. Without it
+	 *  the marker climbs onto units and buildings, because they block the visibility channel. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Indicator")
 	bool bTargetLandscapeOnly = false;
 
@@ -276,49 +276,49 @@ public:
 	int ClickCount = 0;
 
 	// ================================================================================================
-	// LUX-ANPASSUNG (28.08.2026) - Klick beim Zielen gehoert der zielenden Faehigkeit.
-	// Muss beim Uebernehmen ins Original-Template mitwandern. Siehe REAPPLY_AFTER_PLUGIN_SWAP.md.
+	// LUX-ANPASSUNG (28.08.2026) - a click while aiming belongs to the aiming ability.
+	// Must be carried over when taking this into the original template. See REAPPLY_AFTER_PLUGIN_SWAP.md.
 	// ================================================================================================
 	/**
-	 * Ein Klick, waehrend der Ziel-Indikator DIESER Faehigkeit steht, zaehlt fuer sie weiter
-	 * (ClickCount++ ueber AGASUnit::FireMouseHitAbility), statt eine neue Faehigkeit zu starten.
+	 * A click while the target indicator of THIS ability is up counts for it further
+	 * (ClickCount++ via AGASUnit::FireMouseHitAbility) instead of starting a new ability.
 	 *
-	 * Gebraucht wird das nur von der direkt gesteuerten CameraUnit: dort loest der Linksklick
-	 * AbilityOne aus (den Schuss). Ohne diesen Schalter startet ein Klick waehrend des Zielens
-	 * also den Schuss, statt das Wurfziel zu bestaetigen. Im normalen RTS-Betrieb macht
-	 * AControllerBase::LeftClickSelect genau das schon von sich aus (IsAnyAbilityActive ->
-	 * FireAbilityMouseHit); allein der Direktsteuerungs-Pfad ging daran vorbei.
+	 * Only the directly controlled CameraUnit needs this: there the left click triggers
+	 * AbilityOne (the shot). Without this switch a click while aiming
+	 * therefore starts the shot instead of confirming the throw target. In normal RTS operation
+	 * AControllerBase::LeftClickSelect already does exactly that by itself (IsAnyAbilityActive ->
+	 * FireAbilityMouseHit); only the direct control path bypassed it.
 	 *
-	 * Das Flag gehoert an die Faehigkeit MIT dem Indikator (z. B. die Granate), nicht an die,
-	 * die sonst ausgeloest wuerde. Aus (Vorgabe) heisst: unveraendertes Verhalten.
+	 * The flag belongs on the ability WITH the indicator (e.g. the grenade), not on the one
+	 * that would otherwise be triggered. Off (default) means: unchanged behaviour.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bIndicatorClicksAdvanceAbility = false;
 	// ===================== ENDE LUX-ANPASSUNG =======================================================
 
 	// ================================================================================================
-	// LUX-ANPASSUNG (28.08.2026) - Montage aus einer Faehigkeit abspielen, repliziert.
-	// Muss beim Uebernehmen ins Original-Template mitwandern. Siehe REAPPLY_AFTER_PLUGIN_SWAP.md.
+	// LUX-ANPASSUNG (28.08.2026) - play a montage from an ability, replicated.
+	// Must be carried over when taking this into the original template. See REAPPLY_AFTER_PLUGIN_SWAP.md.
 	// ================================================================================================
 	/**
-	 * Spielt eine Montage auf dem Traeger dieser Faehigkeit - und zwar auf ALLEN Maschinen.
+	 * Plays a montage on the owner of this ability - on ALL machines.
 	 *
-	 * Bewusst ueber UAbilitySystemComponent::PlayMontage statt ueber ein eigenes Multicast-Event:
-	 * GAS fuehrt die laufende Montage in RepAnimMontageInfo mit und repliziert sie von sich aus an
-	 * jeden Client, der die Einheit sieht (dort OnRep_ReplicatedAnimMontage). Ein handgebauter
-	 * Multicast wuerde dasselbe noch einmal daneben tun und bei spaeter dazukommenden Clients
-	 * nichts nachholen - die Replikation ueber GAS ist ein Zustand, ein Multicast nur ein Ereignis.
+	 * Deliberately via UAbilitySystemComponent::PlayMontage instead of an own multicast event:
+	 * GAS carries the running montage in RepAnimMontageInfo and replicates it by itself to
+	 * every client that sees the unit (there OnRep_ReplicatedAnimMontage). A hand-built
+	 * multicast would do the same again next to it and would not catch up late-joining clients -
+	 * replication via GAS is a state, a multicast only an event.
 	 *
-	 * Nur auf der Autoritaet aufrufen (Faehigkeiten laufen dort ohnehin); auf einem Client
-	 * passiert nichts. Ein erneuter Aufruf loest die vorige Montage im selben Slot ab - genau so
-	 * ist der Wechsel vom Ziel- auf das Wurf-Bild gedacht.
+	 * Call on the authority only (abilities run there anyway); on a client
+	 * nothing happens. Another call replaces the previous montage in the same slot - that is exactly
+	 * how the switch from the aiming to the throwing pose is intended.
 	 *
-	 * @return Laenge der gestarteten Montage in Sekunden, 0 wenn nichts gestartet wurde.
+	 * @return Length of the started montage in seconds, 0 if nothing was started.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	float PlayMontageOnAvatar(class UAnimMontage* Montage, float PlayRate = 1.f, FName StartSection = NAME_None);
 
-	/** Blendet eine ueber PlayMontageOnAvatar gestartete Montage wieder aus. */
+	/** Blends out a montage started via PlayMontageOnAvatar. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void StopMontageOnAvatar(float BlendOutTime = 0.25f);
 
@@ -337,43 +337,43 @@ public:
 	bool bUseCastingFallbackProcessor = false;
 
 	/**
-	 * Beim Wechsel ins Casting aufhoeren, sich zur Maus zu drehen.
+	 * Stop rotating towards the mouse when switching to casting.
 	 *
-	 * An (Vorgabe): waehrend des Zielens dreht sich die Einheit zur Maus; sobald der Cast beginnt,
-	 * bleibt sie in der zuletzt eingeschlagenen Richtung stehen. Nebeneffekt, der so gewollt ist:
-	 * ohne FMassRotateToMouseTag leitet UnitClientTagSyncProcessor den Zustand als Casting statt Aim
-	 * ab - erst dadurch wird die Cast-Leiste ueberhaupt sichtbar, die am Zustand haengt.
+	 * On (default): while aiming the unit rotates towards the mouse; as soon as the cast starts,
+	 * it stays facing the last direction. Side effect, which is intended:
+	 * without FMassRotateToMouseTag, UnitClientTagSyncProcessor derives the state as Casting instead of Aim -
+	 * only then does the cast bar become visible at all, since it depends on the state.
 	 *
-	 * Aus: die Einheit dreht sich waehrend des Casts weiter mit der Maus (altes Verhalten).
+	 * Off: the unit keeps rotating with the mouse during the cast (old behaviour).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bStopRotateToMouseWhileCasting = true;
 
 	/**
-	 * True zwischen AddCastingFallback und dem Ende der Ability.
+	 * True between AddCastingFallback and the end of the ability.
 	 *
-	 * Laufzeitwert, keine Einstellung - deshalb Transient und nicht EditAnywhere.
+	 * Runtime value, not a setting - hence Transient and not EditAnywhere.
 	 */
 	UPROPERTY(BlueprintReadOnly, Transient, Category = RTSUnitTemplate)
 	bool bBlueprintCastActive = false;
 
 	/**
-	 * Meldet dem Cast-Waechter, dass AB JETZT ein echter Cast dieser Ability laeuft.
+	 * Tells the cast watchdog that FROM NOW ON a real cast of this ability is running.
 	 *
-	 * Gedacht fuer Abilities, die ihren Cast SELBST im Blueprint starten - typischerweise erst
-	 * laufen, dann casten (GA_Mine_AH). Ohne diese Meldung sieht AGASUnit::EnforceCastingInvariant
-	 * eine Einheit im Casting-Zustand ohne zugehoerige Cast-Ability, wertet das als verwaisten Cast
-	 * und loest ihn nach zwei Takten (~0,5 s) wieder auf - der Cast starb reproduzierbar bei rund
-	 * 20 Prozent.
+	 * Meant for abilities that start their cast THEMSELVES in the Blueprint - typically walk
+	 * first, then cast (GA_Mine_AH). Without this report AGASUnit::EnforceCastingInvariant sees
+	 * a unit in casting state without an associated cast ability, treats it as an orphaned cast
+	 * and dissolves it after two ticks (~0.5 s) - the cast reproducibly died at around
+	 * 20 percent.
 	 *
-	 * Warum nicht einfach bUseCastingFallbackProcessor setzen: dieses Flag wird schon bei der
-	 * AKTIVIERUNG ausgewertet und laesst die Ability sofort casten, statt die Einheit erst laufen zu
-	 * lassen. Es ist eine Einstellung fuer den ganzen Ablauf, nicht fuer einen Zeitpunkt. Und die
-	 * Ability-Instanz ueberlebt bei InstancedPerActor die Aktivierung, ein dauerhaft gesetztes Flag
-	 * wuerde also ab dem zweiten Einsatz genau dieses Sofort-Casten ausloesen.
+	 * Why not simply set bUseCastingFallbackProcessor: that flag is already evaluated on
+	 * ACTIVATION and makes the ability cast immediately instead of letting the unit walk
+	 * first. It is a setting for the whole flow, not for a point in time. And the
+	 * ability instance survives the activation with InstancedPerActor, so a permanently set flag
+	 * would trigger exactly that instant cast from the second use on.
 	 *
-	 * Wird beim Ende der Ability automatisch zurueckgenommen. RemoveCastingFallback gibt es fuer den
-	 * Fall, dass das Blueprint den Cast vorzeitig selbst abbricht.
+	 * Automatically revoked when the ability ends. RemoveCastingFallback exists for the
+	 * case that the Blueprint aborts the cast early itself.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void AddCastingFallback();
@@ -403,7 +403,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Casting")
 	float CastChargeSoundScale = 1.f;
 
-	/** Gegenstueck zu AddCastingFallback - der Cast dieser Ability laeuft nicht mehr. */
+	/** Counterpart to AddCastingFallback - the cast of this ability is no longer running. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void RemoveCastingFallback();
 	

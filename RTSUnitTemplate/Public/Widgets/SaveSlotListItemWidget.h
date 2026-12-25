@@ -15,7 +15,7 @@ class RTSUNITTEMPLATE_API USaveSlotListItemWidget : public UUserWidget
     GENERATED_BODY()
 
 public:
-    // Initialisiert das Listenelement mit Slotname und Anzeigetext
+    // Initializes the list item with slot name and display text
     void InitializeItem(const FString& InSlotName, const FString& InDisplayText, USaveGameWidget* InOwner);
 
 protected:

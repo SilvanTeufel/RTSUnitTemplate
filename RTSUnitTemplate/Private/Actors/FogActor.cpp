@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Actors/FogActor.h"
+#include "Core/RTSLog.h"
 
 #include "MassActorSubsystem.h"
 #include "Engine/Texture2D.h"
@@ -151,7 +152,7 @@ void AFogActor::InitializeFogPostProcess()
 		UPostProcessComponent* PPC = PostProcessComponent;
 		if (CustomPC->bFogOfWarCheatDisabled)
 		{
-			// Cheat "FoW Toggle": aus, bis der Schalter wieder umgelegt wird.
+			// Cheat "FoW Toggle": off until the switch is flipped again.
 			if (PPC && PPC->bEnabled)
 			{
 				PPC->bEnabled = false;
@@ -162,8 +163,8 @@ void AFogActor::InitializeFogPostProcess()
 		{
 			if (!PPC->bEnabled)
 			{
-				// Das Blendable nur einmal anlegen - nach einem Cheat-Aus wird der PostProcess hier
-				// erneut eingeschaltet, und ein zweites Blendable wuerde den Nebel doppelt legen.
+				// Create the blendable only once - after a cheat-off the PostProcess is switched
+				// on again here, and a second blendable would apply the fog twice.
 				if (!FogMID)
 				{
 					FogMID = UMaterialInstanceDynamic::Create(FogMaterial, this);
@@ -224,7 +225,6 @@ void AFogActor::ResizeFog(int32 NewFogSize, int32 NewTexSize)
 		FogMID->SetTextureParameterValue(TEXT("FogMaskTex"), FogMaskTexture);
 		FogMID->SetVectorParameterValue(TEXT("FogBounds"), FVector4(FogMinBounds.X, FogMinBounds.Y, FogMaxBounds.X, FogMaxBounds.Y));
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Fog] %s resized: +-%d uu, mask %d px."), *GetName(), FogSize * 50, FogTexSize);
 }
 
 void AFogActor::SetFogBounds(const FVector2D& Min, const FVector2D& Max)

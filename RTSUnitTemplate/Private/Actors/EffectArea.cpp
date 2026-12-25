@@ -18,7 +18,7 @@
 #include "Characters/Unit/BuildingBase.h"
 #include "Characters/Unit/PerformanceUnit.h"
 #include "System/RTSBeaconSubsystem.h"
-#include "Mass/Abilitys/EffectAreaVisualManager.h"
+#include "Mass/Abilities/EffectAreaVisualManager.h"
 
 // Sets default values
 AEffectArea::AEffectArea()
@@ -244,7 +244,7 @@ FQuat AEffectArea::CalculateGroundRotationOffset(const FVector& Normal, const FV
 	FVector Right = FVector::CrossProduct(Normal, SafeForward).GetSafeNormal();
 	if (Right.IsNearlyZero())
 	{
-		// Wenn Normal und Forward parallel sind, nehmen wir ein alternatives Right
+		// If Normal and Forward are parallel, we take an alternative Right
 		FVector Up = FMath::Abs(Normal.Z) < 0.999f ? FVector::UpVector : FVector::ForwardVector;
 		Right = FVector::CrossProduct(Normal, Up).GetSafeNormal();
 	}
@@ -258,7 +258,7 @@ FQuat AEffectArea::CalculateGroundRotationOffset(const FVector& Normal, const FV
 		TargetWorldRotation = RandomRot * TargetWorldRotation;
 	}
 
-	// Aktuelle Actor-Rotation: Nur Yaw basierend auf Forward (auf XY-Ebene)
+	// Current actor rotation: only yaw based on Forward (on the XY plane)
 	FVector YawForward = SafeForward;
 	YawForward.Z = 0.f;
 	if (YawForward.IsNearlyZero())
@@ -272,7 +272,7 @@ FQuat AEffectArea::CalculateGroundRotationOffset(const FVector& Normal, const FV
 
 	FQuat CurrentActorRotation = FRotationMatrix::MakeFromX(YawForward).ToQuat();
     
-	// Der Offset ist das, was man auf den Actor anwenden muss, um TargetWorldRotation zu erhalten
+	// The offset is what has to be applied to the actor to obtain TargetWorldRotation
 	return TargetWorldRotation * CurrentActorRotation.Inverse();
 }
 

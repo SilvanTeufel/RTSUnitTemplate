@@ -100,13 +100,13 @@ public:
 	float AITimeScale = 1.f;
 
 	/**
-	 * Ladebildschirm fuer Levelwechsel ueber URTSTravelHelpers::TravelToMap.
+	 * Loading screen for level changes via URTSTravelHelpers::TravelToMap.
 	 *
-	 * Der eingebaute Weg haengt an ACameraControllerBase (eigene Widgetklasse) und faellt
-	 * sonst auf den AResourceGameState zurueck. Storylevel laufen aber mit den
-	 * Engine-Standardklassen - dort greift beides nicht, und der Spieler sieht bis zum
-	 * Ende des Ladens das letzte Bild der alten Karte. Diese Klasse wird in genau dem
-	 * Fall benutzt. Leer lassen heisst: kein Ladebildschirm fuer solche Level.
+	 * The built-in way hangs on ACameraControllerBase (own widget class) and otherwise falls
+	 * back to AResourceGameState. But story levels run with the
+	 * engine default classes - neither applies there, and the player sees the last
+	 * frame of the old map until loading ends. This class is used in exactly that
+	 * case. Leaving it empty means: no loading screen for such levels.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Travel",
 	          meta = (DisplayName = "Travel Loading Widget (Fallback)",

@@ -67,7 +67,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|UI")
 	FText SurvivalConditionText = FText::FromString(TEXT("Survive for {0} seconds."));
 
-	/** Vorgabetext fuer TeamReachedLocation. Ein CustomDescription am Ziel schlaegt ihn. */
+	/** Default text for TeamReachedLocation. A CustomDescription on the objective beats it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|UI")
 	FText ReachLocationConditionText = FText::FromString(TEXT("Reach the marked location."));
 

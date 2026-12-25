@@ -2,6 +2,7 @@
 
 
 #include "Controller/PlayerController/WidgetController.h"
+#include "Core/RTSLog.h"
 #include "System/AbilityTemplateSubsystem.h"
 #include "Actors/WinLoseConfigActor.h"
 #include "GameModes/RTSGameModeBase.h"
@@ -22,6 +23,31 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "GameModes/ResourceGameMode.h"
 #include "Engine/Engine.h"
+#include "Widgets/CheatWidget.h"
+
+namespace
+{
+	/** InvestmentState as used by the talent widgets: 0 Stamina, 1 AttackPower, 2 WillPower, 3 Haste, 4 Armor,
+	 *  5 MagicResistance, anything else nothing. */
+	void InvestTalentPoint(AUnitBase* Unit, int32 InvestmentState)
+	{
+		switch (InvestmentState)
+		{
+		case 0: Unit->InvestPointIntoStamina(); break;
+		case 1: Unit->InvestPointIntoAttackPower(); break;
+		case 2: Unit->InvestPointIntoWillPower(); break;
+		case 3: Unit->InvestPointIntoHaste(); break;
+		case 4: Unit->InvestPointIntoArmor(); break;
+		case 5: Unit->InvestPointIntoMagicResistance(); break;
+		default: break;
+		}
+	}
+}
+
+bool AWidgetController::CanCommandUnit(const AUnitBase* Unit) const
+{
+	return Unit && (IsLocalController() || bIsAi || Unit->TeamId == SelectableTeamId);
+}
 
 
 
@@ -34,7 +60,16 @@ float AWidgetController::GetResource(int TeamId, EResourceType RType)
 }
 
 void AWidgetController::ModifyResource_Implementation(EResourceType ResourceType, int32 TeamId, float Amount){
-	
+
+	// Server RPC: a remote client may only change its OWN team's resources (22.12.2026). Before, any client could pass any
+	// TeamId and change another player's stock. The cheat widget always passes SelectableTeamId; the host (local controller)
+	// and AI controllers are unaffected.
+	if (!IsLocalController() && !bIsAi && TeamId != SelectableTeamId)
+	{
+		UE_LOG(LogRTSController, Error, TEXT("[ModifyResource] rejected: %s asked to change team %d (own team %d)."), *GetName(), TeamId, SelectableTeamId);
+		return;
+	}
+
 	AResourceGameMode* GameMode = Cast<AResourceGameMode>(UGameplayStatics::GetGameMode(GetWorld()));
 	if (!GameMode) return;
 	
@@ -63,76 +98,52 @@ void AWidgetController::SaveLevel_Implementation(const FString& SlotName)
 	}
 }
 
-void AWidgetController::LevelUp_Implementation()
+void AWidgetController::LevelUp()
 {
-	for (int32 i = 0; i < SelectedUnits.Num(); i++)
+	Server_LevelUpUnits(SelectedUnits);
+}
+
+void AWidgetController::Server_LevelUpUnits_Implementation(const TArray<AUnitBase*>& Units)
+{
+	for (AUnitBase* Unit : Units)
 	{
-		if (SelectedUnits[i] && IsLocalController())
+		if (CanCommandUnit(Unit))
 		{
-			SelectedUnits[i]->LevelUp();
+			Unit->LevelUp();
 		}
 	}
 }
 
 
 
-void AWidgetController::ResetTalents_Implementation()
+void AWidgetController::ResetTalents()
 {
-	for (int32 i = 0; i < SelectedUnits.Num(); i++)
+	Server_ResetTalentsUnits(SelectedUnits);
+}
+
+void AWidgetController::Server_ResetTalentsUnits_Implementation(const TArray<AUnitBase*>& Units)
+{
+	for (AUnitBase* Unit : Units)
 	{
-		if (SelectedUnits[i] && IsLocalController())
+		if (CanCommandUnit(Unit))
 		{
-			SelectedUnits[i]->ResetTalents();
+			Unit->ResetTalents();
 		}
 	}
 }
 
-void AWidgetController::HandleInvestment_Implementation(int32 InvestmentState)
+void AWidgetController::HandleInvestment(int32 InvestmentState)
 {
-	for (int32 i = 0; i < SelectedUnits.Num(); i++)
+	Server_HandleInvestmentUnits(SelectedUnits, InvestmentState);
+}
+
+void AWidgetController::Server_HandleInvestmentUnits_Implementation(const TArray<AUnitBase*>& Units, int32 InvestmentState)
+{
+	for (AUnitBase* Unit : Units)
 	{
-		if (SelectedUnits[i] && IsLocalController())
+		if (CanCommandUnit(Unit))
 		{
-			switch (InvestmentState)
-			{
-			case 0:
-				{
-					SelectedUnits[i]->InvestPointIntoStamina();
-				}
-				break;
-			case 1:
-				{
-					SelectedUnits[i]->InvestPointIntoAttackPower();
-				}
-				break;
-			case 2:
-				{
-					SelectedUnits[i]->InvestPointIntoWillPower();
-				}
-				break;
-			case 3:
-				{
-					SelectedUnits[i]->InvestPointIntoHaste();
-				}
-				break;
-			case 4:
-				{
-					SelectedUnits[i]->InvestPointIntoArmor();
-				}
-				break;
-			case 5:
-				{
-					SelectedUnits[i]->InvestPointIntoMagicResistance();
-				}
-				break;
-			case 6:
-				{
-					UE_LOG(LogTemp, Warning, TEXT("None"));
-				}
-				break;
-			default:
-				break;
-				}
+			InvestTalentPoint(Unit, InvestmentState);
 		}
 	}
 }
@@ -165,15 +176,12 @@ void AWidgetController::LoadLevelUnit_Implementation(const int32 UnitIndex, cons
 	}
 }
 
-void AWidgetController::LoadLevelUnitByTag_Implementation(const int32 UnitIndex, const FString& SlotName)
+void AWidgetController::ForEachUnitSharingTalentTag(const int32 UnitIndex, TFunctionRef<void(AUnitBase*)> Action)
 {
-	if (!RTSGameMode) return;
-	
+	// Shared body of the *ByTag functions (22.12.2026): find the unit with UnitIndex, then run Action on every unit of the
+	// same team that has the same TalentTag - in AllUnits order, exactly as the copies did before.
 	FGameplayTag TargetTag;
-
-	// Find the target unit and get its tags
 	int TeamId = 0;
-	
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
@@ -181,19 +189,32 @@ void AWidgetController::LoadLevelUnitByTag_Implementation(const int32 UnitIndex,
 		{
 			TargetTag = Unit->TalentTag;
 			TeamId = Unit->TeamId;
+			if (!CanCommandUnit(Unit))
+			{
+				return;
+			}
 			break;
 		}
 	}
 
-	// Iterate through all units to find those with matching tags and load level data
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
 		if (Unit && Unit->TalentTag == TargetTag && (Unit->TeamId == TeamId))
 		{
-			Unit->LoadAbilityAndLevelData(SlotName);
+			Action(Unit);
 		}
 	}
+}
+
+void AWidgetController::LoadLevelUnitByTag_Implementation(const int32 UnitIndex, const FString& SlotName)
+{
+	if (!RTSGameMode) return;
+
+	ForEachUnitSharingTalentTag(UnitIndex, [&](AUnitBase* Unit)
+	{
+		Unit->LoadAbilityAndLevelData(SlotName);
+	});
 }
 
 void AWidgetController::LevelUpUnit_Implementation(const int32 UnitIndex)
@@ -203,7 +224,7 @@ void AWidgetController::LevelUpUnit_Implementation(const int32 UnitIndex)
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex && IsLocalController())
+		if (Unit && Unit->UnitIndex == UnitIndex && CanCommandUnit(Unit))
 		{
 			Unit->LevelUp();
 		}
@@ -213,30 +234,11 @@ void AWidgetController::LevelUpUnit_Implementation(const int32 UnitIndex)
 void AWidgetController::LevelUpUnitByTag_Implementation(const int32 UnitIndex)
 {
 	if (!RTSGameMode) return;
-	
-	FGameplayTag TargetTag;
-	int TeamId = 0;
-	// Find the target unit and get its tags
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
-	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex) // && IsLocalController()
-		{
-			TargetTag = Unit->TalentTag;
-			TeamId = Unit->TeamId;
-			break;
-		}
-	}
 
-	// Iterate through all units to find those with matching tags and level up
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
+	ForEachUnitSharingTalentTag(UnitIndex, [&](AUnitBase* Unit)
 	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->TalentTag == TargetTag && (Unit->TeamId == TeamId))
-		{
-			Unit->LevelUp();
-		}
-	}
+		Unit->LevelUp();
+	});
 }
 
 void AWidgetController::ResetTalentsUnit_Implementation(const int32 UnitIndex)
@@ -246,7 +248,7 @@ void AWidgetController::ResetTalentsUnit_Implementation(const int32 UnitIndex)
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex)
+		if (Unit && Unit->UnitIndex == UnitIndex && CanCommandUnit(Unit))
 		{
 			Unit->ResetTalents();
 		}
@@ -256,30 +258,11 @@ void AWidgetController::ResetTalentsUnit_Implementation(const int32 UnitIndex)
 void AWidgetController::ResetTalentsUnitByTag_Implementation(const int32 UnitIndex)
 {
 	if (!RTSGameMode) return;
-	
-	FGameplayTag TargetTag;
-	int TeamId = 0;
-	// Find the target unit and get its tags
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
-	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex) //  && IsLocalController()
-		{
-			TargetTag = Unit->TalentTag;
-			TeamId = Unit->TeamId;
-			break;
-		}
-	}
 
-	// Iterate through all units to find those with matching tags and reset talents
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
+	ForEachUnitSharingTalentTag(UnitIndex, [&](AUnitBase* Unit)
 	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->TalentTag == TargetTag && (Unit->TeamId == TeamId))
-		{
-			Unit->ResetTalents();
-		}
-	}
+		Unit->ResetTalents();
+	});
 }
 
 void AWidgetController::HandleInvestmentUnit_Implementation(const int32 UnitIndex, int32 InvestmentState)
@@ -289,48 +272,9 @@ void AWidgetController::HandleInvestmentUnit_Implementation(const int32 UnitInde
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex && IsLocalController())
+		if (Unit && Unit->UnitIndex == UnitIndex && CanCommandUnit(Unit))
 		{
-			switch (InvestmentState)
-			{
-			case 0:
-				{
-					Unit->InvestPointIntoStamina();
-				}
-				break;
-			case 1:
-				{
-					Unit->InvestPointIntoAttackPower();
-				}
-				break;
-			case 2:
-				{
-					Unit->InvestPointIntoWillPower();
-				}
-				break;
-			case 3:
-				{
-					Unit->InvestPointIntoHaste();
-				}
-				break;
-			case 4:
-				{
-					Unit->InvestPointIntoArmor();
-				}
-				break;
-			case 5:
-				{
-					Unit->InvestPointIntoMagicResistance();
-				}
-				break;
-			case 6:
-				{
-					UE_LOG(LogTemp, Warning, TEXT("None"));
-				}
-				break;
-			default:
-				break;
-			}
+			InvestTalentPoint(Unit, InvestmentState);
 		}
 	}
 }
@@ -342,46 +286,12 @@ void AWidgetController::HandleInvestmentUnitByTag(const int32 UnitIndex, int32 I
 
 void AWidgetController::HandleInvestmentUnitByTagServer_Implementation(const int32 UnitIndex, int32 InvestmentState) // const int32 UnitIndex,
 {
-
 	if (!RTSGameMode) return;
-	
-	// Lambda to handle the investment
-	auto Invest = [&](AUnitBase* Unit) {
-		switch (InvestmentState)
-		{
-		case 0: Unit->InvestPointIntoStamina(); break;
-		case 1: Unit->InvestPointIntoAttackPower(); break;
-		case 2: Unit->InvestPointIntoWillPower(); break;
-		case 3: Unit->InvestPointIntoHaste(); break;
-		case 4: Unit->InvestPointIntoArmor(); break;
-		case 5: Unit->InvestPointIntoMagicResistance(); break;
-		case 6: UE_LOG(LogTemp, Warning, TEXT("None")); break;
-		default: break;
-		}
-	};
 
-	FGameplayTag TargetTags;
-	int TeamId = 0;
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
+	ForEachUnitSharingTalentTag(UnitIndex, [&](AUnitBase* Unit)
 	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex)
-		{
-			TargetTags = Unit->TalentTag; // FGameplayTagContainer UnitTags; Get the Tags from here
-			TeamId = Unit->TeamId;
-			break;
-		}
-	}
-	
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
-	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->TalentTag == TargetTags && (Unit->TeamId == TeamId))
-		{
-			Invest(Unit);
-		}
-	}
-
+		InvestTalentPoint(Unit, InvestmentState);
+	});
 }
 
 void AWidgetController::SpendAbilityPoints_Implementation(EGASAbilityInputID AbilityID, int Ability, const int32 UnitIndex)
@@ -391,7 +301,7 @@ void AWidgetController::SpendAbilityPoints_Implementation(EGASAbilityInputID Abi
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex)
+		if (Unit && Unit->UnitIndex == UnitIndex && CanCommandUnit(Unit))
 		{
 			Unit->SpendAbilityPoints(AbilityID, Ability);
 		}
@@ -412,48 +322,49 @@ void AWidgetController::SpendAbilityPointsByTag_Implementation(EGASAbilityInputI
 		{
 			TargetTag = Unit->TalentTag;
 			TeamId = Unit->TeamId;
+			if (!CanCommandUnit(Unit))
+			{
+				return;
+			}
 			break;
 		}
 	}
 
-	// Hat der Chooser eine Tierklasse gewaehlt, gilt DIESE - sonst waere die Auswahl fuer
-	// alle vier Reiter dieselbe, weil der TalentTag an der angeklickten Einheit haengt.
+	// If the chooser has selected a tier class, THIS one applies - otherwise the selection would be the same
+	// for all four tabs, because the TalentTag depends on the clicked unit.
 	if (ChooserTierTag.IsValid())
 	{
 		TargetTag = ChooserTierTag;
 	}
 
-	// Vergabe ohne Punktvorgabe (02.09.2026): der AbilityChooser ist eine Vorlage je Klasse,
-	// keine Ausgabe von Punkten. Frueher wurden punktlose Einheiten stillschweigend
-	// uebersprungen - dann galt die Wahl fuer einen Teil der Klasse und fuer den Rest nicht.
-	int32 Gesetzt = 0, Unveraendert = 0;
+	// Assignment without point requirement (02.09.2026): the AbilityChooser is a template per class,
+	// not a spending of points. Previously units without points were silently
+	// skipped - then the choice applied to part of the class and not to the rest.
+	int32 Set = 0, Unchanged = 0;
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		// Beide Tag-Begriffe zulassen: der TalentTag beschreibt den Einheitentyp, die
-		// Tierklasse steht in UnitTags. ALevelUnit::DoesAttributeTreeNodeMatchUnit prueft
-		// ebenfalls beides.
+		// Allow both notions of tag: the TalentTag describes the unit type, the
+		// tier class is in UnitTags. ALevelUnit::DoesAttributeTreeNodeMatchUnit checks
+		// both as well.
 		if (Unit && (Unit->TalentTag == TargetTag || Unit->UnitTags.HasTag(TargetTag))
 			&& (Unit->TeamId == TeamId))
 		{
-			if (Unit->ApplyAbilityFromTemplate(AbilityID, Ability)) ++Gesetzt;
-			else ++Unveraendert;
+			if (Unit->ApplyAbilityFromTemplate(AbilityID, Ability)) ++Set;
+			else ++Unchanged;
 		}
 	}
 
-	// Die Wahl merken, damit UAbilityTemplateProcessor sie auf spaeter gebaute Einheiten
-	// nachtraegt. Ohne das musste der Spieler nach jeder neuen Einheit erneut klicken.
-	if (UWorld* Welt = GetWorld())
+	// Remember the choice so UAbilityTemplateProcessor applies it to units built
+	// later. Without this the player had to click again after every new unit.
+	if (UWorld* WorldPtr = GetWorld())
 	{
-		if (UAbilityTemplateSubsystem* Vorlagen = Welt->GetSubsystem<UAbilityTemplateSubsystem>())
+		if (UAbilityTemplateSubsystem* Templates = WorldPtr->GetSubsystem<UAbilityTemplateSubsystem>())
 		{
-			Vorlagen->Merken(TeamId, TargetTag, Ability, AbilityID);
+			Templates->Remember(TeamId, TargetTag, Ability, AbilityID);
 		}
 	}
 
-	UE_LOG(LogTemp, Log,
-		TEXT("[Tiervergabe] Team %d Tag=%s Slot=%d: %d Einheiten gesetzt, %d schon so."),
-		TeamId, *TargetTag.ToString(), Ability, Gesetzt, Unveraendert);
 }
 
 void AWidgetController::ResetAbility_Implementation(const int32 UnitIndex)
@@ -463,7 +374,7 @@ void AWidgetController::ResetAbility_Implementation(const int32 UnitIndex)
 	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
 	{
 		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex)
+		if (Unit && Unit->UnitIndex == UnitIndex && CanCommandUnit(Unit))
 		{
 			Unit->ResetAbility();
 		}
@@ -473,30 +384,11 @@ void AWidgetController::ResetAbility_Implementation(const int32 UnitIndex)
 void AWidgetController::ResetAbilityByTag_Implementation(const int32 UnitIndex)
 {
 	if (!RTSGameMode) return;
-	
-	FGameplayTag TargetTag;
-	int TeamId = 0;
-	// Find the target unit and get its tags
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
-	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex)
-		{
-			TargetTag = Unit->TalentTag;
-			TeamId = Unit->TeamId;
-			break;
-		}
-	}
 
-	// Iterate through all units to find those with matching tags and reset ability
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
+	ForEachUnitSharingTalentTag(UnitIndex, [&](AUnitBase* Unit)
 	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->TalentTag == TargetTag && (Unit->TeamId == TeamId))
-		{
-			Unit->ResetAbility();
-		}
-	}
+		Unit->ResetAbility();
+	});
 }
 
 void AWidgetController::SaveAbility_Implementation(const int32 UnitIndex, const FString& SlotName)
@@ -530,30 +422,11 @@ void AWidgetController::LoadAbility_Implementation(const int32 UnitIndex, const 
 void AWidgetController::LoadAbilityByTag_Implementation(const int32 UnitIndex, const FString& SlotName)
 {
 	if (!RTSGameMode) return;
-	
-	FGameplayTag TargetTag;
-	int TeamId = 0;
-	// Find the target unit and get its tags
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
-	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->UnitIndex == UnitIndex)
-		{
-			TargetTag = Unit->TalentTag;
-			TeamId = Unit->TeamId;
-			break;
-		}
-	}
 
-	// Iterate through all units to find those with matching tags and load ability data
-	for (int32 i = 0; i < RTSGameMode->AllUnits.Num(); i++)
+	ForEachUnitSharingTalentTag(UnitIndex, [&](AUnitBase* Unit)
 	{
-		AUnitBase* Unit = Cast<AUnitBase>(RTSGameMode->AllUnits[i]);
-		if (Unit && Unit->TalentTag == TargetTag && (Unit->TeamId == TeamId))
-		{
-			Unit->LoadAbilityAndLevelData(SlotName);
-		}
-	}
+		Unit->LoadAbilityAndLevelData(SlotName);
+	});
 }
 
 void AWidgetController::AddWorkerToResource_Implementation(EResourceType ResourceType, int TeamId)
@@ -593,14 +466,21 @@ void AWidgetController::Server_SetMaxResourceDistance_Implementation(float Dista
 }
 
 // ------------------------------------------------------------------------------------------
-// Entwickler-Hilfe: die aktuelle Siegbedingung erfuellen (siehe UCheatWidget).
+// Developer aid: fulfil the current win condition (see UCheatWidget).
 // ------------------------------------------------------------------------------------------
 void AWidgetController::Server_CheatWinCurrentLevel_Implementation()
 {
+	// The host may always use the developer cheat; a remote client only where the project allows the cheat widget
+	// ([/Script/RTSUnitTemplate.CheatWidget] bShowCheatWidget, read from the server's config).
+	if (!IsLocalController() && !GetDefault<UCheatWidget>()->bShowCheatWidget)
+	{
+		UE_LOG(LogRTSController, Warning, TEXT("Server_CheatWinCurrentLevel refused for remote client of team %d (cheats disabled)."), SelectableTeamId);
+		return;
+	}
+
 	ARTSGameModeBase* GameMode = Cast<ARTSGameModeBase>(UGameplayStatics::GetGameMode(GetWorld()));
 	if (!GameMode)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] Sieg nicht ausloesbar: kein RTSGameModeBase"));
 		return;
 	}
 
@@ -614,11 +494,8 @@ void AWidgetController::Server_CheatWinCurrentLevel_Implementation()
 
 	if (!CamPC || !Config)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] Sieg nicht ausloesbar: PC=%d Config=%d"),
-			CamPC ? 1 : 0, Config ? 1 : 0);
 		return;
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("[Cheat] Siegbedingung erfuellt fuer Team %d"), SelectableTeamId);
 	GameMode->TriggerWinLoseForPlayer(CamPC, true, Config);
 }

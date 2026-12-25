@@ -86,7 +86,7 @@ void UResourceExtractionStateProcessor::InitializeInternal(UObject& Owner, const
 void UResourceExtractionStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UResourceExtractionStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UResourceExtractionStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UResourceExtractionStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -220,8 +220,8 @@ void UResourceExtractionStateProcessor::ClientExecute(FMassExecutionContext& Con
 
             if (WorkerStatsFrag.BuildingAreaAvailable)
             {
-                StateFrag.StateTimerClient = 0.f; // Timer zurücksetzen
-                continue; // Springe zur nächsten Entity, sende kein ResourceExtraction Signal
+                StateFrag.StateTimerClient = 0.f; // Reset timer
+                continue; // Skip to the next entity, send no ResourceExtraction signal
             }
             
             StateFrag.StateTimerClient += ExecutionInterval;

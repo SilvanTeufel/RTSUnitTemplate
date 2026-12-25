@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/TroopSequenceDirector.h"
+#include "Core/RTSLog.h"
 
 #include "Characters/Camera/CameraBase.h"
 #include "Characters/Camera/ExtendedCameraBase.h"
@@ -147,8 +148,6 @@ void ATroopSequenceDirector::Tick(float DeltaSeconds)
 			}
 		}
 		const bool bNewTroopWon = Steps.IsValidIndex(CurrentStep) && WinnerTeam == Steps[CurrentStep].TeamId;
-		UE_LOG(LogTemp, Log, TEXT("[TroopSequence] Fight after step %d over: team %d left with %d units%s"),
-			CurrentStep, WinnerTeam, Survivors, bNewTroopWon || CurrentStep == 0 ? TEXT("") : TEXT(" - the NEW troop lost"));
 		// The newest unit type should win its fight: send it once more instead of going on.
 		bRepeatStep = !bNewTroopWon && CurrentStep > 0 && Reinforcements < MaxReinforcements;
 		if (bRepeatStep)
@@ -213,7 +212,6 @@ void ATroopSequenceDirector::ResolveStalemate()
 			Loser = Pair.Key;
 		}
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[TroopSequence] Stalemate in step %d (no damage for %.0f s): team %d falls"), CurrentStep, StalemateTimeout, Loser);
 	for (const TWeakObjectPtr<AUnitBase>& Weak : AllSpawned)
 	{
 		if (IsAlive(Weak.Get()) && Weak->TeamId == Loser)
@@ -234,8 +232,6 @@ void ATroopSequenceDirector::SpawnStep(int32 Index)
 	const FTroopTeamSetup* Setup = FindTeamSetup(Step.TeamId);
 	if (!GameMode || !Step.UnitClass || !Setup || !Setup->SpawnPoint)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[TroopSequence] Step %d skipped: %s"), Index,
-			!GameMode ? TEXT("no ARTSGameModeBase") : !Step.UnitClass ? TEXT("no UnitClass") : TEXT("no TeamSetup/SpawnPoint for its TeamId"));
 		// Treat it as a finished fight, so the sequence goes on.
 		bWaitingForNext = true;
 		NextTimer = 0.f;
@@ -295,8 +291,6 @@ void ATroopSequenceDirector::SpawnStep(int32 Index)
 		}
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[TroopSequence] Step %d: %d x %s for team %d (power %.0f vs enemies %.0f)"),
-		Index, CurrentTroop.Num(), *Step.UnitClass->GetName(), Step.TeamId, TroopPower, EnemyPower);
 	CheckTimer = CheckInterval;
 	StalemateTime = 0.f;
 	LastTotalHealth = -1.f;

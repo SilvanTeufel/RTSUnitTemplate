@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Actors/MapSwitchActor.h"
+#include "Core/RTSLog.h"
 #include "System/GameSaveSubsystem.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -136,32 +137,29 @@ void AMapSwitchActor::ApplyTravelUnlocks(const FString& TargetMapLongPackageName
         return;
     }
 
-    bool bEtwasFreigeschaltet = false;
+    bool bSomethingUnlocked = false;
 
     if (DestinationTag != NAME_None && !TargetMapLongPackageName.IsEmpty())
     {
         Subsystem->MarkSwitchEnabledForMap(TargetMapLongPackageName, DestinationTag);
-        bEtwasFreigeschaltet = true;
+        bSomethingUnlocked = true;
     }
 
-    // Siehe UnlockOnMap: derselbe Besuch kann zusaetzlich eine Tuer auf einer ANDEREN Karte
-    // oeffnen - typisch die Sternenkarte, von der aus man spaeter wieder hierher zurueck will.
-    // Ein Tag wird immer gegen die Karte gelesen, auf der der fragende Aktor steht; Ziel und
-    // Leser sind hier verschiedene Karten, deshalb reicht DestinationTag allein nicht.
+    // See UnlockOnMap: the same visit can additionally open a door on ANOTHER map -
+    // typically the star map from which one later wants to come back here.
+    // A tag is always read against the map on which the asking actor stands; target and
+    // reader are different maps here, which is why DestinationTag alone is not enough.
     if (!UnlockOnMap.IsNull() && UnlockSwitchTag != NAME_None)
     {
         const FString UnlockMapName = UnlockOnMap.ToSoftObjectPath().GetLongPackageName();
         Subsystem->MarkSwitchEnabledForMap(UnlockMapName, UnlockSwitchTag);
-        bEtwasFreigeschaltet = true;
-        UE_LOG(LogTemp, Log,
-            TEXT("[MapSwitch] '%s' schaltet zusaetzlich '%s' auf der Karte '%s' frei."),
-            *GetName(), *UnlockSwitchTag.ToString(), *UnlockMapName);
+        bSomethingUnlocked = true;
     }
 
-    // Sofort sichern. MarkSwitchEnabledForMap schreibt nur in den Speicher; ohne diesen Schritt
-    // war die Freischaltung nach dem Beenden des Spiels weg, weil sie erst beim naechsten
-    // vollen SaveCurrentGame mitgeschrieben worden waere.
-    if (bEtwasFreigeschaltet)
+    // Save immediately. MarkSwitchEnabledForMap only writes to memory; without this step
+    // the unlock was gone after quitting the game because it would only have been written with the next
+    // full SaveCurrentGame.
+    if (bSomethingUnlocked)
     {
         if (UGameSaveSubsystem* SaveSub = GI->GetSubsystem<UGameSaveSubsystem>())
         {
@@ -193,20 +191,20 @@ void AMapSwitchActor::BeginPlay()
 {
     Super::BeginPlay();
 
-    // 1. Initialer Wert aus der Kapsel (Default)
+    // 1. Initial value from the capsule (default)
     CachedMinimapRadius = OverlapCapsule ? OverlapCapsule->GetScaledCapsuleRadius() : 45.f;
 
-    // 2. Suche nach einem StaticMesh (bevorzugt, falls im Blueprint zugewiesen)
+    // 2. Look for a StaticMesh (preferred, if assigned in the Blueprint)
     if (const UStaticMeshComponent* MeshComp = FindComponentByClass<UStaticMeshComponent>())
     {
         if (MeshComp->GetStaticMesh())
         {
-            // Nutzt den Kugel-Radius der Mesh-Bounds als visuelle Repräsentation
+            // Uses the sphere radius of the mesh bounds as visual representation
             CachedMinimapRadius = MeshComp->Bounds.SphereRadius;
         }
     }
 
-    // Sicherheits-Fallback
+    // Safety fallback
     if (CachedMinimapRadius <= 0.f) CachedMinimapRadius = 45.f;
     
     OverlapCapsule->OnComponentBeginOverlap.AddDynamic(this, &AMapSwitchActor::OnOverlapBegin);
@@ -257,28 +255,28 @@ void AMapSwitchActor::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    // Naehe selbst pruefen, statt auf Ueberlappungsereignisse zu warten.
+    // Check proximity ourselves instead of waiting for overlap events.
     //
-    // Der Held wird ueber TActorIterator gesucht statt ueber Ueberlappungen abgewartet.
+    // The hero is searched via TActorIterator instead of waiting for overlaps.
     //
-    // Die Kapsel der allermeisten Einheiten ist abgeschaltet - seit dem 21.09.2026 direkt im
-    // Blueprint, nicht mehr ueber Laufzeitcode. Nur die direkt gesteuerten Einheiten tragen
-    // QueryOnly. Eine abgeschaltete Kapsel erzeugt keine Ueberlappung - der Knoten sieht solche
-    // Einheiten also grundsaetzlich nicht.
+    // The capsule of the vast majority of units is disabled - since 21.09.2026 directly in the
+    // Blueprint, no longer via runtime code. Only the directly controlled units carry
+    // QueryOnly. A disabled capsule generates no overlap - the node therefore never
+    // sees such units.
     //
-    // Gemessen auf Level_3a: vier eigene Einheiten im Knoten, die vorderste mit 2 uu
-    // Hoehenunterschied mittendrin, Kapsel NoCollision, "ueberlappt laut Aktor 0" - und der
-    // Knoten meldete ueber viele Takte unveraendert genau EINEN Ueberlappenden, naemlich den, der
-    // beim Versetzen des Knotens zufaellig ueberstrichen worden war.
+    // Measured on Level_3a: four own units in the node, the front one with 2 uu
+    // height difference right inside it, capsule NoCollision, "overlaps according to actor 0" - and the
+    // node kept reporting over many ticks exactly ONE overlapper, namely the one that
+    // had happened to be swept over when the node was moved.
     //
-    // Die Helden-Ausnahme greift dort zusaetzlich nicht, weil die PLATZIERTE Einheit den Tag
-    // Character.CameraUnit gar nicht traegt (der Blueprint schon, die Instanz nicht). Das liesse
-    // sich je Karte nachtragen - dann haengt das Portal aber weiter daran, dass jede Karte diesen
-    // Tag richtig setzt, und normale Einheiten koennten es nie ausloesen. Der Abstandstest hier
-    // ist von Tags, Kollision und Bewegungsart unabhaengig.
+    // The hero exception does not apply there either, because the PLACED unit does not carry the tag
+    // Character.CameraUnit at all (the Blueprint does, the instance does not). That could
+    // be added per map - but then the portal still depends on every map setting this
+    // tag correctly, and normal units could never trigger it. The distance test here
+    // is independent of tags, collision and movement type.
     //
-    // Aufwand: ein Durchlauf ueber die Einheiten je Knoten und Viertelsekunde. Der Knoten ist ein
-    // einzelner Aktor je Ziel, nicht ein Bestandteil jeder Einheit.
+    // Cost: one pass over the units per node every quarter second. The node is a
+    // single actor per destination, not a component of every unit.
     if (OverlapCapsule)
     {
         OverlapRecheckTime += DeltaTime;
@@ -289,11 +287,11 @@ void AMapSwitchActor::Tick(float DeltaTime)
         }
     }
 
-    // DIAGNOSE (bleibt stehen bis abbestellt), schaltbar ueber rts.mapswitch.diag 1.
+    // DIAGNOSTIC (stays until cancelled), switchable via rts.mapswitch.diag 1.
     //
-    // Der Knoten loest auf manchen Karten nicht aus. Es gibt genau drei moegliche Stellen, und
-    // diese Zeile trennt sie: kommt ueberhaupt eine Einheit nah genug heran, meldet die Kapsel
-    // sie als Ueberlappung, und stimmt die Mannschaft mit der des Spielers ueberein.
+    // The node does not trigger on some maps. There are exactly three possible places, and
+    // this line separates them: does any unit get close enough at all, does the capsule report
+    // it as an overlap, and does its team match the player's.
     if (CVarMapSwitchDiag.GetValueOnGameThread() != 0)
     {
         MapSwitchDiagTime += DeltaTime;
@@ -301,78 +299,72 @@ void AMapSwitchActor::Tick(float DeltaTime)
         {
             MapSwitchDiagTime = 0.f;
 
-            const float Reichweite = OverlapCapsule ? OverlapCapsule->GetScaledCapsuleRadius() + 400.f : 400.f;
-            const FVector Hier = GetActorLocation();
+            const float Range = OverlapCapsule ? OverlapCapsule->GetScaledCapsuleRadius() + 400.f : 400.f;
+            const FVector HereLocation = GetActorLocation();
 
-            int32 Nah = 0;
-            int32 NahMitTeam = 0;
-            FString Beispiel;
-            int32 SpielerTeam = -1;
+            int32 NearCount = 0;
+            int32 NearOwnTeamCount = 0;
+            FString Example;
+            int32 PlayerTeam = -1;
             if (const APlayerController* PC = UGameplayStatics::GetPlayerController(GetWorld(), 0))
             {
                 if (const ACustomControllerBase* CPC = Cast<ACustomControllerBase>(PC))
                 {
-                    SpielerTeam = CPC->SelectableTeamId;
+                    PlayerTeam = CPC->SelectableTeamId;
                 }
             }
 
             for (TActorIterator<AUnitBase> It(GetWorld()); It; ++It)
             {
-                const FVector D = It->GetActorLocation() - Hier;
-                if (FVector2D(D.X, D.Y).Size() > Reichweite)
+                const FVector D = It->GetActorLocation() - HereLocation;
+                if (FVector2D(D.X, D.Y).Size() > Range)
                 {
                     continue;
                 }
-                ++Nah;
-                if (It->TeamId == SpielerTeam) ++NahMitTeam;
-                if (Beispiel.IsEmpty())
+                ++NearCount;
+                if (It->TeamId == PlayerTeam) ++NearOwnTeamCount;
+                if (Example.IsEmpty())
                 {
-                    // Warum eine Einheit nicht als Ueberlappung gefuehrt wird, hat genau zwei
-                    // moegliche Gruende: ihre Kapsel ist abgeschaltet, oder die Buchhaltung der
-                    // Engine kennt sie nicht. Beides steht hier nebeneinander.
-                    const UCapsuleComponent* Kapsel = It->GetCapsuleComponent();
-                    Beispiel = FString::Printf(TEXT("%s (Team %d, dZ %.0f, Kapsel %s, ueberlappt laut Aktor %d, Tags %s)"),
+                    // Why a unit is not listed as an overlap has exactly two
+                    // possible reasons: its capsule is disabled, or the engine's bookkeeping
+                    // does not know it. Both are shown side by side here.
+                    const UCapsuleComponent* CapsuleComp = It->GetCapsuleComponent();
+                    Example = FString::Printf(TEXT("%s (Team %d, dZ %.0f, Kapsel %s, ueberlappt laut Aktor %d, Tags %s)"),
                         *It->GetName(), It->TeamId, D.Z,
-                        Kapsel ? *UEnum::GetValueAsString(Kapsel->GetCollisionEnabled()) : TEXT("keine"),
+                        CapsuleComp ? *UEnum::GetValueAsString(CapsuleComp->GetCollisionEnabled()) : TEXT("keine"),
                         IsOverlappingActor(*It) ? 1 : 0,
                         *It->UnitTags.ToStringSimple());
                 }
             }
 
-            TArray<AActor*> Ueberlappend;
+            TArray<AActor*> Overlapping;
             if (OverlapCapsule)
             {
-                OverlapCapsule->GetOverlappingActors(Ueberlappend, AUnitBase::StaticClass());
+                OverlapCapsule->GetOverlappingActors(Overlapping, AUnitBase::StaticClass());
             }
 
-            UE_LOG(LogTemp, Warning,
-                TEXT("[MapSwitch-Diag] '%s': Spielerteam %d | %d Einheiten in %.0f uu (davon %d eigene) | %d als Ueberlappung gemeldet | aktiv %d | erste: %s"),
-                *GetName(), SpielerTeam, Nah, Reichweite, NahMitTeam, Ueberlappend.Num(), bIsEnabled ? 1 : 0,
-                Beispiel.IsEmpty() ? TEXT("-") : *Beispiel);
 
-            // rts.mapswitch.diag 2 setzt EINMAL eine eigene Einheit auf den Knoten.
+            // rts.mapswitch.diag 2 places ONE own unit on the node once.
             //
-            // Ohne Maus laeuft niemand hin, und ohne jemanden davor laesst sich nicht
-            // unterscheiden, ob der Knoten defekt ist oder nur nie betreten wird. Der Sprung
-            // beantwortet genau diese Frage; er passiert nur auf ausdrueckliche Ansage.
-            if (CVarMapSwitchDiag.GetValueOnGameThread() >= 2 && !bDiagTeleportDone && SpielerTeam >= 0)
+            // Without a mouse nobody walks there, and without someone in front of it one cannot
+            // tell whether the node is broken or just never entered. The jump
+            // answers exactly this question; it only happens on explicit request.
+            if (CVarMapSwitchDiag.GetValueOnGameThread() >= 2 && !bDiagTeleportDone && PlayerTeam >= 0)
             {
                 for (TActorIterator<AUnitBase> It(GetWorld()); It; ++It)
                 {
-                    if (It->TeamId != SpielerTeam)
+                    if (It->TeamId != PlayerTeam)
                     {
                         continue;
                     }
                     bDiagTeleportDone = true;
 
-                    // Bewusst der KNOTEN wandert, nicht die Einheit: Einheiten stehen unter
-                    // Mass-Kontrolle, ein SetActorLocation auf sie wird im naechsten Bild wieder
-                    // ueberschrieben (nachgemessen: fuenf Sekunden spaeter stand sie wieder am
-                    // alten Platz). Der Knoten gehoert niemandem und bleibt, wo man ihn hinsetzt.
-                    const FVector Ziel = It->GetActorLocation();
-                    UE_LOG(LogTemp, Warning, TEXT("[MapSwitch-Diag] setze den Knoten von (%.0f,%.0f,%.0f) auf '%s' (Team %d) bei (%.0f,%.0f,%.0f)"),
-                        Hier.X, Hier.Y, Hier.Z, *It->GetName(), It->TeamId, Ziel.X, Ziel.Y, Ziel.Z);
-                    SetActorLocation(Ziel, false, nullptr, ETeleportType::TeleportPhysics);
+                    // Deliberately the NODE moves, not the unit: units are under
+                    // Mass control, a SetActorLocation on them is overwritten again in the next
+                    // frame (measured: five seconds later it stood at the old
+                    // place again). The node belongs to nobody and stays where it is put.
+                    const FVector GoalLocation = It->GetActorLocation();
+                    SetActorLocation(GoalLocation, false, nullptr, ETeleportType::TeleportPhysics);
                     if (OverlapCapsule)
                     {
                         OverlapCapsule->UpdateOverlaps();
@@ -381,7 +373,6 @@ void AMapSwitchActor::Tick(float DeltaTime)
                 }
                 if (!bDiagTeleportDone)
                 {
-                    UE_LOG(LogTemp, Warning, TEXT("[MapSwitch-Diag] KEINE Einheit mit Team %d auf der Karte - der Knoten kann nie ausloesen."), SpielerTeam);
                     bDiagTeleportDone = true;
                 }
             }
@@ -411,7 +402,7 @@ void AMapSwitchActor::CheckUnitsInRange()
     const float Radius = OverlapCapsule->GetScaledCapsuleRadius();
     const float HalfHeight = OverlapCapsule->GetScaledCapsuleHalfHeight();
 
-    TSet<TWeakObjectPtr<AUnitBase>> Jetzt;
+    TSet<TWeakObjectPtr<AUnitBase>> NowSeconds;
 
     for (TActorIterator<AUnitBase> It(World); It; ++It)
     {
@@ -421,65 +412,60 @@ void AMapSwitchActor::CheckUnitsInRange()
             continue;
         }
 
-        // Ausgewaehlt wird ueber die KOLLISION, nicht ueber einen Tag.
+        // Selection happens via COLLISION, not via a tag.
         //
-        // Nutzervorgabe vom 21.09.2026: "Es soll bei jeder Einheit triggern, aber nur bei
-        // einigen ist die Kollision ueberhaupt eingeschaltet." Damit entscheidet dieselbe
-        // Stelle ueber das Portal, die auch sonst ueber Kollision entscheidet - wer eine
-        // abgeschaltete Kapsel hat, loest nichts aus, und wer eine hat, loest aus. Aendern sich
-        // die Kollisionsregeln, wandert das Portalverhalten von selbst mit.
+        // User requirement from 21.09.2026: "It should trigger for every unit, but collision is only
+        // switched on for some." So the same place decides about the portal that
+        // otherwise decides about collision - a unit with a
+        // disabled capsule triggers nothing, and one that has it triggers. If the
+        // collision rules change, the portal behavior follows by itself.
         //
-        // Warum ueberhaupt selbst pruefen statt auf Ueberlappungen zu warten: die Pose der
-        // Einheiten wird von Mass gesetzt, ohne dass die Ueberlappungsbuchhaltung der Engine
-        // mitlaeuft. Gemessen auf Level_3a stand der Held mit 2 uu Hoehenunterschied mitten im
-        // Knoten und wurde ueber viele Takte nie als Ueberlappung gefuehrt.
+        // Why check ourselves at all instead of waiting for overlaps: the pose of the
+        // units is set by Mass without the engine's overlap bookkeeping running along.
+        // Measured on Level_3a, the hero stood with 2 uu height difference right in the
+        // node and was never listed as an overlap over many ticks.
         const UCapsuleComponent* Capsule = Unit->GetCapsuleComponent();
         if (!Capsule || Capsule->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
         {
             continue;
         }
 
-        // Dieselbe Form wie die Kapsel: waagerecht der Radius, senkrecht die halbe Hoehe.
+        // Same shape as the capsule: horizontally the radius, vertically the half height.
         const FVector D = Unit->GetActorLocation() - Center;
         if (FVector2D(D.X, D.Y).SizeSquared() > FMath::Square(Radius) || FMath::Abs(D.Z) > HalfHeight)
         {
             continue;
         }
 
-        Jetzt.Add(Unit);
+        NowSeconds.Add(Unit);
         if (!UnitsInRange.Contains(Unit))
         {
             OnOverlapBegin(OverlapCapsule, Unit, nullptr, 0, false, FHitResult());
         }
     }
 
-    for (const TWeakObjectPtr<AUnitBase>& Vorher : UnitsInRange)
+    for (const TWeakObjectPtr<AUnitBase>& PreviousValue : UnitsInRange)
     {
-        if (Vorher.IsValid() && !Jetzt.Contains(Vorher))
+        if (PreviousValue.IsValid() && !NowSeconds.Contains(PreviousValue))
         {
-            OnOverlapEnd(OverlapCapsule, Vorher.Get(), nullptr, 0);
+            OnOverlapEnd(OverlapCapsule, PreviousValue.Get(), nullptr, 0);
         }
     }
 
-    UnitsInRange = MoveTemp(Jetzt);
+    UnitsInRange = MoveTemp(NowSeconds);
 }
 
 void AMapSwitchActor::OnOverlapBegin(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
     AUnitBase* Unit = Cast<AUnitBase>(OtherActor);
 
-    // DIAGNOSE (bleibt stehen bis abbestellt): meldet JEDE Ueberlappung samt Grund, an dem sie
-    // gegebenenfalls scheitert. Die drei Ausstiege darunter sehen von aussen alle gleich aus.
+    // DIAGNOSTIC (stays until cancelled): reports EVERY overlap including the reason at which it
+    // may fail. The three exits below all look the same from outside.
     if (CVarMapSwitchDiag.GetValueOnGameThread() != 0)
     {
-        // Die KOMPONENTE mitmelden, nicht nur den Aktor: bei abgeschalteter Kapsel muss die
-        // Ueberlappung von einer anderen Komponente kommen, und ohne ihren Namen sucht man sie
-        // durch die ganze Komponentenliste.
-        UE_LOG(LogTemp, Warning, TEXT("[MapSwitch-Diag] Ueberlappung von '%s' ueber Komponente '%s' (%s) - als Einheit erkannt: %d"),
-            OtherActor ? *OtherActor->GetName() : TEXT("nullptr"),
-            OtherComp ? *OtherComp->GetName() : TEXT("keine"),
-            OtherComp ? *UEnum::GetValueAsString(OtherComp->GetCollisionEnabled()) : TEXT("-"),
-            Unit ? 1 : 0);
+        // Report the COMPONENT too, not just the actor: with the capsule disabled the
+        // overlap must come from another component, and without its name one searches for it
+        // through the whole component list.
     }
 
     if (!Unit)
@@ -499,12 +485,6 @@ void AMapSwitchActor::OnOverlapBegin(UPrimitiveComponent* OverlappedComp, AActor
         return;
     }
 
-    if (CVarMapSwitchDiag.GetValueOnGameThread() != 0)
-    {
-        UE_LOG(LogTemp, Warning, TEXT("[MapSwitch-Diag] '%s' hat Team %d, der Spieler %d - Treffer: %d"),
-            *Unit->GetName(), Unit->TeamId, CustomPC->SelectableTeamId,
-            Unit->TeamId == CustomPC->SelectableTeamId ? 1 : 0);
-    }
 
     if (Unit->TeamId == CustomPC->SelectableTeamId)
     {

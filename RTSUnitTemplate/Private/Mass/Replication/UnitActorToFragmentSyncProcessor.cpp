@@ -70,7 +70,7 @@ void UUnitActorToFragmentSyncProcessor::ConfigureQueries(const TSharedRef<FMassE
 void UUnitActorToFragmentSyncProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitActorToFragmentSyncProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UUnitActorToFragmentSyncProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitActorToFragmentSyncProcessor);
 
 	
@@ -106,7 +106,7 @@ void UUnitActorToFragmentSyncProcessor::Execute(FMassEntityManager& EntityManage
 					CharacteristicsList.Num() > 0 ? &CharacteristicsList[EntityIndex] : nullptr);
 				if (AllianceList.Num() > 0) AllianceList[EntityIndex].AlliedTeamsMask = Unit->AlliedTeamsMask;
 				
-				// KORREKTUR: Zugriff Ã¼ber EntityManager fÃ¼r optionale Fragmente
+				// FIX: access via EntityManager for optional fragments
 				FMassEntityHandle EntityHandle = ChunkContext.GetEntity(EntityIndex);
 
 				// Animation gate (runs on client AND server): mirror StopMovement into a dedicated
@@ -129,19 +129,19 @@ void UUnitActorToFragmentSyncProcessor::Execute(FMassEntityManager& EntityManage
 					SyncPatrol(*Unit, *PatrolFrag, EntityManager, EntityHandle);
 				}
 
-				// Das vom Server gewuerfelte Patrouillenziel auf dem Client nachfahren.
+				// Follow the patrol target rolled by the server on the client.
 				//
-				// UPatrolRandomStateProcessor laeuft mit `Server | Standalone`, auf dem Client
-				// verarbeitet also NIEMAND das PatrolRandom-Tag - die Einheit bleibt stehen. Sie
-				// hat dort alles ausser dem Ziel (am 14.09.2026 gemessen: Zustand, NextWaypoint
-				// und TargetWaypointLocation waren vollstaendig da).
+				// UPatrolRandomStateProcessor runs with `Server | Standalone`, so on the client
+				// NOBODY processes the PatrolRandom tag - the unit stays put. It
+				// has everything there except the target (measured on 14.09.2026: state, NextWaypoint
+				// and TargetWaypointLocation were completely there).
 				//
-				// Den Punkt hier selbst zu wuerfeln waere falsch: Server und Client liefen zu
-				// verschiedenen Stellen. Der Server waehlt ihn in SetNewRandomPatrolTarget und
-				// legt ihn auf AMassUnitBase::PatrolTargetLocation ab; hier wird nur gefolgt.
+				// Rolling the point here would be wrong: server and client would walk to
+				// different places. The server chooses it in SetNewRandomPatrolTarget and
+				// stores it on AMassUnitBase::PatrolTargetLocation; here it is only followed.
 				//
-				// Nur bei Aenderung: MoveTarget.CreateNewAction startet die Bewegung neu, und das
-				// jeden Takt zu tun laesst eine Einheit endlos von vorn losgehen.
+				// Only on change: MoveTarget.CreateNewAction restarts the movement, and doing
+				// that every tick makes a unit start over endlessly.
 				if (MoveTargetList.Num() > 0 && AIStateList.Num() > 0 && CombatStatsList.Num() > 0)
 				{
 					SyncClientPatrolTarget(*Unit, MoveTargetList[EntityIndex],
@@ -192,7 +192,8 @@ void UUnitActorToFragmentSyncProcessor::SyncCombatStats(const AUnitBase& Unit, F
 		Stats.MaxShield = Unit.Attributes->GetMaxShield();
 
 		Stats.AttackDamage = Unit.Attributes->GetAttackDamage();
-		Stats.AttackRange = Unit.Attributes->GetRange();
+		// == the Range attribute, except while AirProjectileGroundBomb chases a low ground target.
+		Stats.AttackRange = Unit.GetEffectiveAttackRange();
 		Stats.RunSpeed = Unit.Attributes->GetRunSpeed();
 		Stats.Armor = Unit.Attributes->GetArmor();
 		Stats.MagicResistance = Unit.Attributes->GetMagicResistance();
@@ -228,8 +229,8 @@ void UUnitActorToFragmentSyncProcessor::SyncCombatStats(const AUnitBase& Unit, F
 
 void UUnitActorToFragmentSyncProcessor::SyncCharacteristics(const AUnitBase& Unit, FMassAgentCharacteristicsFragment& Characteristics)
 {
-	// Unverwundbarkeit ins Fragment spiegeln, damit Mass-Prozessoren sie sehen, ohne den Actor
-	// anzufassen. Der Schadenswaechter selbst sitzt im Attributsatz.
+	// Mirror invulnerability into the fragment so Mass processors see it without touching
+	// the actor. The damage guard itself sits in the attribute set.
 	Characteristics.bIsInvulnerable = Unit.bIsInvulnerable;
 
 	bool bFlyParamChanged = false;
@@ -250,10 +251,10 @@ void UUnitActorToFragmentSyncProcessor::SyncCharacteristics(const AUnitBase& Uni
 
 	if (bFlyParamChanged)
 	{
-		// Wenn sich Flugparameter aendern (besonders auf dem Client wichtig),
-		// muessen wir die visuelle Position neu berechnen, falls es ein Gebaeude ist.
-		// Bei Einheiten, die sich bewegen, macht das der MovementProcessor/PlacementProcessor ohnehin.
-		// Aber Gebaeude haben StopMovement und werden sonst nie wieder angefasst.
+		// When flight parameters change (especially important on the client),
+		// we have to recompute the visual position if it is a building.
+		// For units that move, the MovementProcessor/PlacementProcessor does it anyway.
+		// But buildings have StopMovement and would otherwise never be touched again.
 		if (!Unit.CanMove)
 		{
 			FVector FinalLoc = Characteristics.PositionedTransform.GetLocation();
@@ -424,28 +425,28 @@ void UUnitActorToFragmentSyncProcessor::SyncVisualEffect(const AUnitBase& Unit, 
 			}
 		}
 
-		// DROHNEN-ANKER JEDEN SYNC NEU, IM ZEICHENRAHMEN (02.10.2026).
+		// DRONE ANCHOR ANEW EVERY SYNC, IN THE DRAWING FRAME (02.10.2026).
 		//
-		// Gezeichnet wird die Drohne relativ zu CharFrag.PositionedTransform (MassUnitPlacementProcessor:
-		// CurrentRelativeTransform * PositionedTransform). Der Anker wurde aber gegen die AKTOR-Transform
-		// umgerechnet, und das nur einmal beim ersten Sync. Auf dem Client weichen beide in Z voneinander ab
-		// bzw. steht die WorkArea beim ersten Sync noch nicht - die Drohne flog dort deutlich niedriger.
+		// The drone is drawn relative to CharFrag.PositionedTransform (MassUnitPlacementProcessor:
+		// CurrentRelativeTransform * PositionedTransform). But the anchor was converted against the ACTOR
+		// transform, and only once at the first sync. On the client the two differ in Z
+		// or the WorkArea does not exist yet at the first sync - the drone flew clearly lower there.
 		if (ConstructionUnit->DroneBehavior && VisualEffect.bDroneEnabled && Characteristics)
 		{
-			// Hoehe aus dem BODEN UNTER DER BAUSTELLE (LastGroundLocation), nicht aus der Lage der
-			// WorkArea: die repliziert ihre Bewegung nicht (SetReplicateMovement(false)) und steht auf dem
-			// Client nach einem serverseitigen Verschieben an der alten, tieferen Stelle - mit ihr als Anker
-			// versank die Drohne auf dem Client im Boden. XY ist die Baustelle selbst, sie sitzt mittig.
+			// Height from the GROUND UNDER THE CONSTRUCTION SITE (LastGroundLocation), not from the position of the
+			// WorkArea: it does not replicate its movement (SetReplicateMovement(false)) and on the
+			// client stays at the old, lower spot after a server-side move - with it as anchor
+			// the drone sank into the ground on the client. XY is the construction site itself, it sits centred.
 			//
-			// NUR POSITIVE VERSAETZE: die vorhandenen negativen DroneVerticalOffset-Werte (-150 bis -700)
-			// waren Ausgleich fuer den alten Anker, der Aktor- und Mass-Transform vermischte und dadurch auf
-			// dem Server um die Kapselhoehe der Baustelle zu hoch lag. Gegen den Boden gerechnet zogen sie
-			// die Drohne unter die Oberflaeche (gemessen 02.10.2026: WeltZ 387 bei Boden 512).
-			const AWorkArea* AnkerWA = ConstructionUnit->WorkArea;
-			const FVector BaustellenOrt = Characteristics->PositionedTransform.GetLocation();
-			const FVector AnkerWelt(BaustellenOrt.X, BaustellenOrt.Y,
-				Characteristics->LastGroundLocation + (AnkerWA ? FMath::Max(0.f, AnkerWA->DroneVerticalOffset) : 0.f));
-			VisualEffect.DroneOrbitCenter = Characteristics->PositionedTransform.InverseTransformPosition(AnkerWelt);
+			// ONLY POSITIVE OFFSETS: the existing negative DroneVerticalOffset values (-150 to -700)
+			// compensated for the old anchor, which mixed actor and Mass transform and therefore was
+			// too high by the capsule height of the site on the server. Computed against the ground they pulled
+			// the drone below the surface (measured 02.10.2026: WeltZ 387 at ground 512).
+			const AWorkArea* AnchorWA = ConstructionUnit->WorkArea;
+			const FVector ConstructionSitesLocation = Characteristics->PositionedTransform.GetLocation();
+			const FVector AnchorWorldPos(ConstructionSitesLocation.X, ConstructionSitesLocation.Y,
+				Characteristics->LastGroundLocation + (AnchorWA ? FMath::Max(0.f, AnchorWA->DroneVerticalOffset) : 0.f));
+			VisualEffect.DroneOrbitCenter = Characteristics->PositionedTransform.InverseTransformPosition(AnchorWorldPos);
 		}
 
 		if (ConstructionUnit->DroneBehavior && !VisualEffect.bDroneEnabled)
@@ -455,7 +456,7 @@ void UUnitActorToFragmentSyncProcessor::SyncVisualEffect(const AUnitBase& Unit, 
 			VisualEffect.DroneTimer = 0.f;
 			VisualEffect.DroneCurrentAngle = 0.f;
 
-			// Lokale Berechnung der Parameter (Building Height, Radius, Center)
+			// Local calculation of the parameters (building height, radius, center)
 			AWorkArea* WA = ConstructionUnit->WorkArea;
 			if (WA && WA->Mesh)
 			{
@@ -497,7 +498,7 @@ void UUnitActorToFragmentSyncProcessor::SyncVisualEffect(const AUnitBase& Unit, 
 				VisualEffect.DroneOrbitCenter = Unit.GetActorTransform().InverseTransformPosition(AnchorWorld);
 			}
             
-			// Kopiere BP Defaults vom Actor
+			// Copy BP defaults from the actor
 			VisualEffect.DroneOrbitSpeed = ConstructionUnit->DroneOrbitSpeed;
 			VisualEffect.DroneRotationSpeed = ConstructionUnit->DroneRotationSpeed;
 			VisualEffect.DroneInterpSpeed = ConstructionUnit->DroneInterpSpeed;
@@ -543,37 +544,37 @@ void UUnitActorToFragmentSyncProcessor::SyncClientPatrolTarget(const AUnitBase& 
 		return;
 	}
 
-	AMassUnitBase* SchreibUnit = const_cast<AMassUnitBase*>(Cast<AMassUnitBase>(&Unit));
+	AMassUnitBase* WriteUnit = const_cast<AMassUnitBase*>(Cast<AMassUnitBase>(&Unit));
 
-	// SERVERSEITE: den TATSAECHLICHEN Bewegungswillen hinausreichen, nicht den einmal
-	// ausgewuerfelten Punkt.
+	// SERVER SIDE: pass out the ACTUAL movement intent, not the point rolled
+	// once.
 	//
-	// CL 433 schrieb PatrolTargetLocation in SetNewRandomPatrolTarget - also genau einmal, beim
-	// Auswuerfeln. Gemessen am 14.09.2026 laufen die beiden aber auseinander: der Server stand
-	// acht Sekunden bewegungslos mit DesiredSpeed=0 und einem MoveTarget.Center auf einem ganz
-	// anderen Punkt, waehrend der replizierte Wert weiter das alte Ziel zeigte. Der Client rannte
-	// dorthin, der Positionsabgleich riss ihn zurueck - Zappeln und endlose Laufanimation.
+	// CL 433 wrote PatrolTargetLocation in SetNewRandomPatrolTarget - i.e. exactly once, when
+	// rolling. Measured on 14.09.2026, however, the two diverge: the server stood
+	// motionless for eight seconds with DesiredSpeed=0 and a MoveTarget.Center at a completely
+	// different point, while the replicated value still showed the old target. The client ran
+	// there, the position sync yanked it back - jitter and endless run animation.
 	//
-	// Die einzige verlaessliche Quelle ist das, was der Server in diesem Moment wirklich tut.
+	// The only reliable source is what the server actually does at this moment.
 	if (World->GetNetMode() != NM_Client)
 	{
-		if (SchreibUnit && Unit.StoredUnitState == UnitData::PatrolRandom)
+		if (WriteUnit && Unit.StoredUnitState == UnitData::PatrolRandom)
 		{
-			SchreibUnit->PatrolTargetLocation = MoveTarget.Center;
-			SchreibUnit->PatrolDesiredSpeed = MoveTarget.DesiredSpeed.Get();
+			WriteUnit->PatrolTargetLocation = MoveTarget.Center;
+			WriteUnit->PatrolDesiredSpeed = MoveTarget.DesiredSpeed.Get();
 		}
 		return;
 	}
 
-	// NUR im Patrouillenzustand. Diese Synchronisierung gibt es allein deshalb, weil
-	// UPatrolRandomStateProcessor mit Server|Standalone laeuft und auf dem Client niemand das
-	// PatrolRandom-Tag bearbeitet. In jedem ANDEREN Zustand hat sie nichts zu suchen.
+	// ONLY in the patrol state. This synchronization exists solely because
+	// UPatrolRandomStateProcessor runs with Server|Standalone and nobody processes the
+	// PatrolRandom tag on the client. In any OTHER state it has no business.
 	//
-	// Ohne diese Pruefung (gemessen am 14.09.2026): nach einem Bewegungsbefehl stand die
-	// Einheit auf Zustand=3 (Run), Pfad und Vorhersage zeigten korrekt auf das neue Ziel - aber
-	// MoveTarget.Center wurde hier weiter auf den alten Patrouillenpunkt gezogen. Sobald die
-	// Vorhersage verbraucht war, fiel der Client darauf zurueck und lief zum Wegpunkt zurueck.
-	// Schlimmer noch: StoredLocation wurde mitgezogen, also holte auch der Leerlauf sie dorthin.
+	// Without this check (measured on 14.09.2026): after a move command the
+	// unit was in Zustand=3 (Run), path and prediction correctly pointed at the new target - but
+	// MoveTarget.Center was still pulled to the old patrol point here. As soon as the
+	// prediction was used up, the client fell back to it and walked back to the waypoint.
+	// Worse still: StoredLocation was pulled along, so idle brought it there too.
 	if (Unit.StoredUnitState != UnitData::PatrolRandom)
 	{
 		return;
@@ -585,41 +586,41 @@ void UUnitActorToFragmentSyncProcessor::SyncClientPatrolTarget(const AUnitBase& 
 		return;
 	}
 
-	// Nur uebernehmen, wenn der Server wirklich ein neues Ziel gewaehlt hat. CreateNewAction
-	// startet die Bewegung neu - jeden Takt aufgerufen liefe die Einheit endlos von vorn los und
-	// kaeme nie an.
+	// Only apply if the server really chose a new target. CreateNewAction
+	// restarts the movement - called every tick the unit would start over endlessly and
+	// never arrive.
 	if (MoveTarget.Center.Equals(MassUnit->PatrolTargetLocation, 1.f))
 	{
 		return;
 	}
 
-	// Nicht ueber UpdateMoveTarget: das traegt ein ensureMsgf gegen Aufrufe auf dem Client.
-	// Dieselben Felder, ohne die serverseitige Navigationspruefung - das Ziel ist bereits vom
-	// Server auf dem Navigationsnetz gewaehlt worden.
-	const FVector Richtung = MassUnit->PatrolTargetLocation - MoveTarget.Center;
+	// Not via UpdateMoveTarget: that carries an ensureMsgf against calls on the client.
+	// The same fields, without the server-side navigation check - the target was already
+	// chosen on the navmesh by the server.
+	const FVector DirectionVec = MassUnit->PatrolTargetLocation - MoveTarget.Center;
 
-	// CreateNewAction ist ebenfalls AUTORITAETS-ONLY und hat auf dem Client ein ensure
-	// ausgeloest ("This version of SetDesiredAction should only be called on the authority",
-	// MassNavigationFragments.cpp:13). Die Engine hat fuer genau diesen Fall
-	// CreateReplicatedAction - dieselbe Wirkung, ohne die Autoritaetspruefung, gedacht fuer
-	// Zustaende die von aussen hereingereicht werden. Genau das ist hier der Fall: der Punkt
-	// kommt vom Server.
-	const double Jetzt = World->GetTimeSeconds();
+	// CreateNewAction is also AUTHORITY-ONLY and triggered an ensure on the
+	// client ("This version of SetDesiredAction should only be called on the authority",
+	// MassNavigationFragments.cpp:13). The engine has CreateReplicatedAction for exactly this
+	// case - same effect, without the authority check, meant for
+	// states handed in from outside. That is exactly the case here: the point
+	// comes from the server.
+	const double NowSeconds = World->GetTimeSeconds();
 	MoveTarget.CreateReplicatedAction(EMassMovementAction::Move,
-		MoveTarget.GetCurrentActionID() + 1, Jetzt, Jetzt);
-	if (!Richtung.IsNearlyZero())
+		MoveTarget.GetCurrentActionID() + 1, NowSeconds, NowSeconds);
+	if (!DirectionVec.IsNearlyZero())
 	{
-		MoveTarget.Forward = Richtung.GetSafeNormal();
+		MoveTarget.Forward = DirectionVec.GetSafeNormal();
 	}
 	MoveTarget.Center = MassUnit->PatrolTargetLocation;
 
-	// Das Tempo des SERVERS uebernehmen, nicht pauschal RunSpeed. Steht er (DesiredSpeed 0),
-	// muss der Client auch stehen - sonst rennt er gegen einen aufgegebenen Punkt an.
+	// Take the SERVER's speed, not RunSpeed blanket. If it stands (DesiredSpeed 0),
+	// the client has to stand too - otherwise it runs against an abandoned point.
 	MoveTarget.DesiredSpeed.Set(MassUnit->PatrolDesiredSpeed);
 	MoveTarget.IntentAtGoal = EMassMovementAction::Stand;
 
-	// Der Heimatanker muss mitwandern, sonst zieht der IdleStateProcessor die Einheit beim
-	// naechsten Leerlauf wieder zum alten Punkt zurueck.
+	// The home anchor has to move along, otherwise the IdleStateProcessor pulls the unit
+	// back to the old point on the next idle.
 	StateFrag.StoredLocation = MassUnit->PatrolTargetLocation;
 }
 
@@ -643,7 +644,7 @@ void UUnitActorToFragmentSyncProcessor::SyncPatrol(const AUnitBase& Unit, FMassP
 
 void UUnitActorToFragmentSyncProcessor::SyncEffectArea(const AEffectArea& Area, FEffectAreaImpactFragment& Impact, FMassCombatStatsFragment* CombatStats, FMassAgentCharacteristicsFragment* Characteristics, FTransformFragment* TransformFragment)
 {
-	// Auf dem Client: Warten, bis der AreaIndex vom Server repliziert wurde
+	// On the client: wait until the AreaIndex was replicated by the server
 	if (!Area.HasAuthority() && Area.AreaIndex == INDEX_NONE)
 	{
 		return;
@@ -651,13 +652,13 @@ void UUnitActorToFragmentSyncProcessor::SyncEffectArea(const AEffectArea& Area, 
 
 	if (!Impact.bIsInitializedOnClient)
 	{
-		// Sicherheitsnetz: Falls SetupMassOnEffectArea zu frÃ¼h durchkam (z.B. BaseRadius noch 0)
+		// Safety net: if SetupMassOnEffectArea got through too early (e.g. BaseRadius still 0)
 		if (!Area.HasAuthority() && Area.BaseRadius <= 0.1f)
 		{
 			return; 
 		}
 
-		// Einmaliger Sync der Radien und BP-Konstanten
+		// One-time sync of radii and BP constants
         Impact.StartRadius = Area.StartRadius;
         Impact.EndRadius = Area.EndRadius;
         Impact.BaseRadius = Area.BaseRadius;
@@ -698,7 +699,7 @@ void UUnitActorToFragmentSyncProcessor::SyncEffectArea(const AEffectArea& Area, 
         if (CombatStats)
         {
             CombatStats->TeamId = Area.TeamId;
-            // Hinweis: Health wird NICHT synchronisiert, da dies bereits in InitStats geschah
+            // Note: health is NOT synced since that already happened in InitStats
         }
 
         if (TransformFragment)
@@ -713,11 +714,11 @@ void UUnitActorToFragmentSyncProcessor::SyncEffectArea(const AEffectArea& Area, 
 
     if (!Area.HasAuthority())
     {
-        // Ãœbertrage den replizierten Status vom Actor in das Fragment
+        // Transfer the replicated status from the actor into the fragment
         Impact.bIsScalingAfterImpact = Area.bIsScalingAfterImpact;
         Impact.bImpactScaleTriggered = Area.bImpactScaleTriggered;
         
-        // Falls die Skalierung auf dem Client gerade erst durch Replikation gestartet wurde
+        // If the scaling has only just started on the client through replication
         if (Impact.bIsScalingAfterImpact && Impact.ImpactScalingElapsedTime == 0.f)
         {
             Impact.RadiusAtImpactStart = Area.RadiusAtImpactStart;

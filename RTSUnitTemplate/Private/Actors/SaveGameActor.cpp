@@ -49,7 +49,7 @@ void ASaveGameActor::OnOverlapBegin(UPrimitiveComponent* OverlappedComp, AActor*
         return;
     }
 
-    // Nur anzeigen, wenn die Unit dem lokalen Team gehört
+    // Only show if the unit belongs to the local team
     if (Unit->TeamId == CustomPC->SelectableTeamId)
     {
         if (WidgetCloseTimerHandle.IsValid())
@@ -88,7 +88,7 @@ void ASaveGameActor::OnOverlapEnd(UPrimitiveComponent* OverlappedComp, AActor* O
         return;
     }
 
-    // Nur schließen, wenn die verlassende Unit dem lokalen Team gehört
+    // Only close if the leaving unit belongs to the local team
     if (Unit->TeamId == CustomPC->SelectableTeamId)
     {
         if (ActiveWidget)

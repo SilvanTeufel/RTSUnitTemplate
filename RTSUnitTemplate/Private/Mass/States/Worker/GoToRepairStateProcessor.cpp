@@ -140,7 +140,7 @@ void UGoToRepairStateProcessor::InitializeInternal(UObject& Owner, const TShared
 void UGoToRepairStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UGoToRepairStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UGoToRepairStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UGoToRepairStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -293,13 +293,13 @@ void UGoToRepairStateProcessor::ExecuteServer(FMassEntityManager& EntityManager,
                 FriendlyRadius = FriendlyChar->CapsuleRadius;
             }
 
-            // Reichweite aus RepairDistance, NICHT mehr aus FollowRadius.
+            // Range from RepairDistance, NOT from FollowRadius anymore.
             //
-            // Anmarsch und Reparatur rechneten vorher mit verschiedenen Groessen: hier
-            // FollowRadius, in SyncRepairTime dagegen RepairDistance. War FollowRadius klein,
-            // musste der Arbeiter viel naeher heran, als das Reparieren spaeter verlangte - und
-            // kam wegen Ausweichen und Kollision oft nie an. Das war "faengt manchmal nicht an
-            // zu reparieren". Beide Seiten benutzen jetzt denselben Wert.
+            // Approach and repair used to compute with different values: here
+            // FollowRadius, in SyncRepairTime RepairDistance. If FollowRadius was small,
+            // the worker had to get much closer than repairing later required - and
+            // often never arrived due to avoidance and collision. That was "sometimes does not start
+            // repairing". Both sides now use the same value.
             const float FollowRadius = FMath::Max(0.f, WorkerStats.RepairDistance);
             
             float AttackerRadius = CharFrag.CapsuleRadius;

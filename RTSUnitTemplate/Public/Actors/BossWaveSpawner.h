@@ -8,11 +8,11 @@
 class AUnitBase;
 
 /**
- * Setzt in festen Abstaenden einen Boss in die Welt und macht ihn mit jeder Welle
- * staerker. Gedacht fuer Endlos-Survival: das Spiel endet nicht an einer Wellenzahl,
- * sondern daran, dass die Bosse irgendwann zu stark werden.
+ * Places a boss into the world at fixed intervals and makes it stronger
+ * with every wave. Meant for endless survival: the game does not end at a wave number
+ * but because the bosses become too strong at some point.
  *
- * Der Spawner laeuft nur auf dem Server; die Einheiten replizieren sich von selbst.
+ * The spawner runs only on the server; the units replicate by themselves.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API ABossWaveSpawner : public AActor
@@ -23,92 +23,92 @@ public:
 	ABossWaveSpawner();
 
 	/**
-	 * Bossklassen. Mit bRandomBossOrder kommt jeder Boss einmal pro Durchgang, in zufaelliger
-	 * Reihenfolge (je Durchgang neu gemischt); ohne geht es der Reihe nach durch die Liste.
+	 * Boss classes. With bRandomBossOrder each boss appears once per round, in random
+	 * order (reshuffled each round); without it the list is gone through in order.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	TArray<TSubclassOf<AUnitBase>> BossClasses;
 
-	/** Abstand zwischen zwei Bossen in Sekunden. */
+	/** Distance between two bosses in seconds. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	float IntervalSeconds = 300.f;
 
-	/** Wartezeit bis zum ersten Boss. */
+	/** Waiting time until the first boss. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	float FirstWaveDelay = 300.f;
 
-	/** Stufe des ersten Bosses. */
+	/** Level of the first boss. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 StartLevel = 5;
 
-	/** Um so viele Stufen waechst jeder weitere Boss. */
+	/** Each further boss grows by this many levels. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 LevelPerWave = 3;
 
-	/** Obergrenze, damit die Werte nicht ins Unendliche laufen. */
+	/** Upper limit so the values do not run to infinity. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 MaxLevel = 200;
 
-	/** Team der Bosse. */
+	/** Team of the bosses. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 TeamId = 2;
 
-	/** Wie viele Bosse pro Welle. Waechst nicht - die Staerke kommt ueber die Stufe. */
+	/** How many bosses per wave. Does not grow - the strength comes via the level. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 BossesPerWave = 1;
 
 	/**
-	 * Begleiteinheiten, die mit jeder Bosswelle kommen.
+	 * Escort units that come with every boss wave.
 	 *
-	 * Leer gelassen aendert sich nichts - der Spawner setzt dann nur Bosse wie bisher. Gedacht
-	 * gegen das gemeldete Abflauen: nach dem ersten Boss kamen kaum noch Gegner, weil die
-	 * Wellentabellen des GameMode durchgelaufen waren und nur noch der Boss nachkam.
+	 * Left empty nothing changes - the spawner then only places bosses as before. Meant
+	 * against the reported lull: after the first boss hardly any enemies came because the
+	 * GameMode's wave tables had run through and only the boss kept coming.
 	 *
-	 * Die Begleiter bekommen dieselbe Stufe wie der Boss der Welle, werden also mit ihr staerker.
+	 * The escorts get the same level as the wave's boss, so they grow stronger with it.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	TArray<TSubclassOf<AUnitBase>> EscortClasses;
 
-	/** Begleiter in der ERSTEN Bosswelle. 0 = keine. */
+	/** Escorts in the FIRST boss wave. 0 = none. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 EscortsPerWave = 0;
 
-	/** Wieviele Begleiter je weiterer Welle dazukommen. 0 = die Zahl bleibt gleich. */
+	/** How many escorts are added per further wave. 0 = the number stays the same. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 EscortsAddedPerWave = 0;
 
-	/** Obergrenze, damit eine lange Partie nicht in der Einheitenzahl erstickt. */
+	/** Upper limit so a long match does not choke on the number of units. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	int32 MaxEscortsPerWave = 40;
 
-	/** Streuung um den Spawner herum (uu). */
+	/** Scatter around the spawner (uu). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	float SpawnRadius = 800.f;
 
-	/** Wegpunkt-Kennzeichen, das die Bosse bekommen (leer = keins). */
+	/** Waypoint tag the bosses get (empty = none). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	FString WaypointTag;
 
 	/**
-	 * Zufaellige Bossreihenfolge (02.11.2026). Vorher war der erste Boss immer Listeneintrag 0 -
-	 * gemeldet: "bei Minute 10 kam immer der Krakenboss".
+	 * Random boss order (02.11.2026). Before, the first boss was always list entry 0 -
+	 * reported: "at minute 10 it was always the kraken boss".
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	bool bRandomBossOrder = true;
 
-	/** Abschalten, ohne den Aktor zu entfernen. */
+	/** Disable without removing the actor. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|BossWave")
 	bool bEnabled = true;
 
-	/** Bisher gestartete Wellen. */
+	/** Waves started so far. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "RTSUnitTemplate|BossWave")
 	int32 WaveIndex = 0;
 
-	/** Stufe der naechsten Welle - fuer Anzeigen im HUD. */
+	/** Level of the next wave - for HUD displays. */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|BossWave")
 	int32 GetNextWaveLevel() const;
 
-	/** Startet die naechste Welle sofort, unabhaengig vom Zeitgeber. */
+	/** Starts the next wave immediately, independent of the timer. */
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "RTSUnitTemplate|BossWave")
 	void SpawnWaveNow();
 
@@ -145,5 +145,5 @@ private:
 	TArray<int32> BossOrder;
 	int32 LastBossIndex = INDEX_NONE;
 
-	void HebeAufStufe(AUnitBase* Einheit, int32 Zielstufe) const;
+	void RaiseToLevel(AUnitBase* UnitActor, int32 TargetLevel) const;
 };

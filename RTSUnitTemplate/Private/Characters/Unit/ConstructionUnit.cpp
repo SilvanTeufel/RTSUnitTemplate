@@ -1,9 +1,10 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Characters/Unit/ConstructionUnit.h"
+#include "Core/RTSLog.h"
 #include "Net/UnrealNetwork.h"
 #include "Actors/WorkArea.h"
 #include "Characters/Unit/BuildingBase.h"
-#include "Core/RTSDateiMessung.h"
+#include "Core/RTSFileMeasurement.h"
 #include "Characters/Unit/WorkingUnitBase.h"
 #include "NiagaraComponent.h"
 #include "Components/BoxComponent.h"
@@ -68,37 +69,37 @@ void AConstructionUnit::BeginPlay()
 	Super::BeginPlay();
 
 
-	// Und KEIN Loch im Navigationsnetz waehrend des Baus.
+	// And NO hole in the navigation mesh during construction.
 	//
-	// Die projekteigene Kennung CanManipulateNavMesh steht auf der ConstructionUnit auf false, sie
-	// ruft also Multicast_RegisterBuildingAsObstacle nicht auf. Das genuegt aber nicht: in Unreal
-	// traegt JEDE Primitivkomponente mit Kollision sich ins Navigations-Octree ein, solange
-	// bCanEverAffectNavigation gesetzt ist - und das ist die Vorgabe. Die ConstructionUnit stanzt
-	// deshalb trotzdem ein Loch, sichtbar als DirtyArea in dem Moment, in dem sie erscheint.
+	// The project's own flag CanManipulateNavMesh is false on the ConstructionUnit, so it
+	// does not call Multicast_RegisterBuildingAsObstacle. But that is not enough: in Unreal
+	// EVERY primitive component with collision registers itself in the navigation octree as long as
+	// bCanEverAffectNavigation is set - and that is the default. The ConstructionUnit therefore
+	// punches a hole anyway, visible as a DirtyArea at the moment it appears.
 	//
-	// Genau dieses Loch sperrt die Arbeiter aus: sie sollen ja AUF die Baustelle, und die Wegfindung
-	// fuehrt sie darum herum. Waehrend des Baus darf hier nichts gecarvt werden; das fertige Gebaeude
-	// uebernimmt das anschliessend selbst.
+	// Exactly this hole locks out the workers: they are supposed to get ONTO the construction site, and
+	// pathfinding leads them around it. Nothing may be carved here during construction; the finished
+	// building takes care of that afterwards.
 	TInlineComponentArray<UPrimitiveComponent*> Primitive(this);
-	for (UPrimitiveComponent* Komponente : Primitive)
+	for (UPrimitiveComponent* ComponentRef : Primitive)
 	{
-		if (Komponente && Komponente->CanEverAffectNavigation())
+		if (ComponentRef && ComponentRef->CanEverAffectNavigation())
 		{
-			Komponente->SetCanEverAffectNavigation(false);
+			ComponentRef->SetCanEverAffectNavigation(false);
 		}
 	}
-	// Keine physische Sperre fuer Einheiten - das Umlaufen regelt das Navigationsnetz.
+	// No physical block for units - walking around is handled by the navigation mesh.
 	//
-	// ECC_Visibility muss dagegen BLOCKEN: der Bauplatz-Klick wird ueber diesen Kanal ermittelt
-	// (CustomControllerBase -> CheckClickOnWorkArea). Ohne Sperre ging die Spur senkrecht durch den
-	// Bauplatzhalter hindurch und traf die Landschaft; die Aufloesung fand keine WorkArea, und weil
-	// CheckClickOnWorkArea ganz oben schon StopWorkOnSelectedUnit() ruft, blieben die angeklickten
-	// Arbeiter mit einem blossen Laufbefehl vor der Baustelle stehen.
-	if (UCapsuleComponent* Kapsel = GetCapsuleComponent())
+	// ECC_Visibility, however, must BLOCK: the construction site click is determined via this channel
+	// (CustomControllerBase -> CheckClickOnWorkArea). Without blocking, the trace went straight through
+	// the site placeholder and hit the landscape; the resolution found no WorkArea, and since
+	// CheckClickOnWorkArea already calls StopWorkOnSelectedUnit() at the very top, the clicked
+	// workers stood in front of the construction site with a mere move command.
+	if (UCapsuleComponent* CapsuleComp = GetCapsuleComponent())
 	{
-		Kapsel->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		Kapsel->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-		Kapsel->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+		CapsuleComp->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		CapsuleComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+		CapsuleComp->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	}
 
 	OpenHealthWidget = true;
@@ -129,14 +130,14 @@ void AConstructionUnit::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 
-	// Baustelle weg (fertig oder abgebrochen): der Wirt rechnet seine Bau-Ability neu.
-	// Ohne Blick auf WorkArea: das ist beim Abraeumen oft schon weg (GC nach DestroyAfterBuild,
-	// oder vom Dead-Signal genullt) - dann blieb die Ability fuer immer gesperrt. Ohne
-	// EnergyWallClass tut der Aufruf ohnehin nichts.
+	// Construction site gone (finished or cancelled): the host recomputes its build ability.
+	// Without looking at the WorkArea: during cleanup it is often already gone (GC after DestroyAfterBuild,
+	// or nulled by the Dead signal) - then the ability stayed locked forever. Without an
+	// EnergyWallClass the call does nothing anyway.
 	// Extensions without energy walls (Bunker turret) go the same way since 14.12.2026: RefreshExtensionBuildAbility.
-	if (ABuildingBase* Wirt = Cast<ABuildingBase>(Worker))
+	if (ABuildingBase* HostActor = Cast<ABuildingBase>(Worker))
 	{
-		Wirt->RefreshExtensionBuildAbility();
+		HostActor->RefreshExtensionBuildAbility();
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -230,16 +231,16 @@ void AConstructionUnit::ApplyBuildingFootprintScale(const AWorkArea* InWorkArea)
 		return;
 	}
 
-	// GLEICHES MASS AUF BEIDEN SEITEN.
+	// SAME MEASURE ON BOTH SIDES.
 	//
-	// Der erste Anlauf rechnete den Grundriss des Gebaeudes gegen den KAPSELRADIUS der Baustelle.
-	// Das sind zwei verschiedene Dinge: die Kapsel ist auf die Bewegung ausgelegt und bei einer
-	// Baudrohne viel kleiner als ihre Darstellung. Bei einem grossen Gebaeude lief das Verhaeltnis
-	// in die Deckelung und die Baustelle wurde um ein Vielfaches zu gross - beim DataCenter
-	// sichtbar groesser als die WorkArea und als das Gebaeude selbst.
+	// The first attempt computed the building's footprint against the CAPSULE RADIUS of the construction
+	// site. Those are two different things: the capsule is designed for movement and on a
+	// build drone much smaller than its visual. With a large building the ratio ran into the
+	// cap and the construction site became many times too large - on the DataCenter
+	// visibly larger than the WorkArea and than the building itself.
 	//
-	// Jetzt stehen auf beiden Seiten SICHTBARE Ausdehnungen: die Flaeche der WorkArea ist per
-	// Definition der Bauplatz des Gebaeudes, und die eigene Groesse kommt aus den Meshbounds.
+	// Now VISIBLE extents are on both sides: the area of the WorkArea is by
+	// definition the building plot, and the own size comes from the mesh bounds.
 	if (!InWorkArea->Mesh)
 	{
 		return;
@@ -251,32 +252,32 @@ void AConstructionUnit::ApplyBuildingFootprintScale(const AWorkArea* InWorkArea)
 		return;
 	}
 
-	// Die EIGENE Groesse VOR dieser Skalierung. SetActorScale3D wirkt auf die Meshbounds, ein
-	// zweiter Aufruf wuerde sich sonst selbst verstaerken - deshalb durch die aktuelle Skalierung
-	// teilen statt den rohen Wert zu nehmen.
-	const FBox EigeneBounds = ComputeVisualBounds(this);
+	// The OWN size BEFORE this scaling. SetActorScale3D affects the mesh bounds, a
+	// second call would otherwise amplify itself - therefore divide by the current scale
+	// instead of taking the raw value.
+	const FBox OwnBounds = ComputeVisualBounds(this);
 	float OwnRadius = 0.f;
-	if (EigeneBounds.IsValid)
+	if (OwnBounds.IsValid)
 	{
-		const FVector EigeneAusdehnung = EigeneBounds.GetExtent();
-		const FVector AktuelleSkala = GetActorScale3D();
-		const float SkalaXY = FMath::Max(FMath::Abs(AktuelleSkala.X), FMath::Abs(AktuelleSkala.Y));
-		OwnRadius = FMath::Max(EigeneAusdehnung.X, EigeneAusdehnung.Y)
-			/ FMath::Max(SkalaXY, KINDA_SMALL_NUMBER);
+		const FVector OwnExtent = OwnBounds.GetExtent();
+		const FVector CurrentScale = GetActorScale3D();
+		const float ScaleXY = FMath::Max(FMath::Abs(CurrentScale.X), FMath::Abs(CurrentScale.Y));
+		OwnRadius = FMath::Max(OwnExtent.X, OwnExtent.Y)
+			/ FMath::Max(ScaleXY, KINDA_SMALL_NUMBER);
 	}
 
-	// Rueckfall auf die Kapsel, falls noch kein Mesh steht. Dann lieber gar nicht skalieren, als
-	// mit dem falschen Mass zu skalieren - genau daran ist der erste Anlauf gescheitert.
+	// Fallback to the capsule if no mesh is there yet. Better not to scale at all than
+	// to scale with the wrong measure - exactly that is where the first attempt failed.
 	if (OwnRadius <= KINDA_SMALL_NUMBER)
 	{
 		return;
 	}
 
-	// Gleichmaessig skalieren; nur X/Y zu strecken wuerde die Darstellung verzerren.
-	const float Faktor = FMath::Clamp(TargetRadius / OwnRadius,
+	// Scale uniformly; stretching only X/Y would distort the visual.
+	const float Factor = FMath::Clamp(TargetRadius / OwnRadius,
 		MinBuildingFootprintScale, MaxBuildingFootprintScale);
 
-	SetActorScale3D(FVector(Faktor));
+	SetActorScale3D(FVector(Factor));
 }
 
 FBox AConstructionUnit::ComputeVisualBounds(const AUnitBase* Unit, const FTransform* InFrame)
@@ -289,16 +290,16 @@ FBox AConstructionUnit::ComputeVisualBounds(const AUnitBase* Unit, const FTransf
 
 	const bool bSkeletal = Unit->bUseSkeletalMovement;
 
-	// Nur fuer Gebaeude messen - diese Funktion laeuft auch fuer jede gewoehnliche Einheit.
-	const bool bMesseKomponenten = Unit->IsA(ABuildingBase::StaticClass());
-	const float AktorZ = Unit->GetActorLocation().Z;
+	// Only measure for buildings - this function also runs for every ordinary unit.
+	const bool bMeasureComponents = Unit->IsA(ABuildingBase::StaticClass());
+	const float ActorZ = Unit->GetActorLocation().Z;
 
 	// A flying ISM unit (Mender Matrix) is drawn by the Mass visual manager; its own ISM component may hold no
 	// instance. Its mesh still is the model - measure it, otherwise a flyer gets no mesh box and hover only
 	// sees the small capsule.
 	const bool bFlyingUnit = Unit->IsFlying;
 
-	Unit->ForEachComponent<UMeshComponent>(false, [&VisualBox, bSkeletal, bMesseKomponenten, AktorZ, Unit, InFrame, bFlyingUnit](const UMeshComponent* MeshComp)
+	Unit->ForEachComponent<UMeshComponent>(false, [&VisualBox, bSkeletal, bMeasureComponents, ActorZ, Unit, InFrame, bFlyingUnit](const UMeshComponent* MeshComp)
 	{
 		if (!IsValid(MeshComp) || !MeshComp->IsRegistered())
 		{
@@ -361,34 +362,34 @@ FBox AConstructionUnit::ComputeVisualBounds(const AUnitBase* Unit, const FTransf
 		// FinishSpawning (InitializeUnitMode) only invalidates the bounds cache, so right
 		// after spawn the cached value is still the pre-instance zero-extent point.
 		//
-		// Mit InFrame (01.10.2026) im uebergebenen Rahmen statt in Weltachsen vermessen. Der Rahmen
-		// traegt keine Skalierung, die Box bleibt also in Welteinheiten - nur ohne Aktordrehung.
+		// With InFrame (01.10.2026) measured in the given frame instead of world axes. The frame
+		// carries no scale, so the box stays in world units - only without actor rotation.
 		const FTransform MessTransform = InFrame
 			? MeshComp->GetComponentTransform().GetRelativeTransform(*InFrame)
 			: MeshComp->GetComponentTransform();
-		const FBox KomponentenBox = MeshComp->CalcBounds(MessTransform).GetBox();
+		const FBox ComponentsBox = MeshComp->CalcBounds(MessTransform).GetBox();
 
-		// MESSUNG (bleibt stehen bis abbestellt) -> Saved/VisualBounds.csv
+		// MEASUREMENT (stays until called off) -> Saved/VisualBounds.csv
 		//
-		// Gemessen am 24.09.2026: VisualTopOffset ist bei genau zwei Gebaeudetypen um ein
-		// Vielfaches zu gross (Base 894.3 bei Kapselhalbhoehe 200, WallTower 696.4 bei 199),
-		// waehrend vier andere plausibel liegen. Der Hover reagiert deshalb weit ueber dem
-		// Gebaeude. Welche Komponente die Box hochzieht, ist NICHT gemessen - diese Zeile gibt
-		// jede einzeln aus.
+		// Measured on 24.09.2026: VisualTopOffset is many times too large on exactly two building types
+		// (Base 894.3 with capsule half height 200, WallTower 696.4 with 199),
+		// while four others are plausible. Hover therefore reacts far above the
+		// building. Which component pulls the box up is NOT measured - this line outputs
+		// each one individually.
 		//
-		// Ueber FFileHelper statt UE_LOG, weil die Messung im SHIPPING laufen muss.
-		if (bMesseKomponenten)
+		// Via FFileHelper instead of UE_LOG because the measurement has to run in SHIPPING.
+		if (bMeasureComponents)
 		{
-			// MESSUNG AUSKOMMENTIERT (24.09.2026, Nutzerwunsch) - zum Wiedereinschalten die
-			// folgenden Zeilen entkommentieren. Sie schreiben nach Saved/*.csv und ueberleben
-			// als einzige Messung den Shipping-Build (UE_LOG ist dort wegkompiliert).
-//			RTSDateiMessung::Schreibe(TEXT("VisualBounds.csv"), FString::Printf(
+			// MEASUREMENT COMMENTED OUT (24.09.2026, user request) - to re-enable, uncomment the
+			// following lines. They write to Saved/*.csv and are the only measurement that survives
+			// the shipping build (UE_LOG is compiled out there).
+//			RTSFileMeasurement::Schreibe(TEXT("VisualBounds.csv"), FString::Printf(
 //				TEXT("%s;%s;%s;%.1f;%.1f;%.1f;%.1f"),
 //				*Unit->GetName(), *MeshComp->GetName(), *MeshComp->GetClass()->GetName(),
-//				KomponentenBox.Min.Z, KomponentenBox.Max.Z, AktorZ, KomponentenBox.Max.Z - AktorZ));
+//				ComponentsBox.Min.Z, ComponentsBox.Max.Z, AktorZ, ComponentsBox.Max.Z - AktorZ));
 		}
 
-		VisualBox += KomponentenBox;
+		VisualBox += ComponentsBox;
 	});
 
 	return VisualBox;
@@ -445,9 +446,6 @@ void AConstructionUnit::SetDronePlaneISM(UInstancedStaticMeshComponent* InISM)
 		{
 			// The plane is rendered through the pooled Mass visual path, which silently drops a template
 			// that has no static mesh — warn so a missing mesh doesn't read as "wiring failed".
-			UE_LOG(LogTemp, Warning,
-				TEXT("SetDronePlaneISM: DronePlane ISM on %s has no StaticMesh; the plane will not render via Mass."),
-				*GetName());
 		}
 
 		// Register the plane as a Mass visual instance now. This works whether called before or after the

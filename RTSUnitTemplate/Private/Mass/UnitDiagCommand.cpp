@@ -1,11 +1,12 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 //
-// DIAGNOSE (10.12.2026, bleibt bis abbestellt): "RTS.Diag.Unit <Namensteil>" schreibt den Mass-Zustand aller
-// passenden Einheiten ins Log - Zustands-Tags, SwitchingState, Bewegungsziel, Tempo, Patrouille, Ziel.
-// Anlass: der ScytheWarden-Boss stand im Survive in PatrolRandom still, und weder Python noch die
-// Aktor-Felder zeigen, was die Mass-Seite gerade glaubt. Liest nur, aendert nichts.
+// DIAGNOSTIC (10.12.2026, stays until cancelled): "RTS.Diag.Unit <name part>" writes the Mass state of all
+// matching units to the log - state tags, SwitchingState, movement target, speed, patrol, target.
+// Reason: the ScytheWarden boss stood still in PatrolRandom in Survive, and neither Python nor the
+// actor fields show what the Mass side currently believes. Read-only, changes nothing.
 
 #include "CoreMinimal.h"
+#include "Core/RTSLog.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -58,7 +59,6 @@ namespace UnitDiag
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("[UnitDiag] Aufruf: RTS.Diag.Unit <Namensteil>"));
 			return;
 		}
 		UMassEntitySubsystem* MassSubsystem = World->GetSubsystem<UMassEntitySubsystem>();
@@ -79,7 +79,6 @@ namespace UnitDiag
 			const FMassEntityHandle Entity = Unit->MassActorBindingComponent->GetMassEntityHandle();
 			if (!EM.IsEntityValid(Entity))
 			{
-				UE_LOG(LogTemp, Warning, TEXT("[UnitDiag] %s: keine gueltige Mass-Entity"), *Unit->GetName());
 				continue;
 			}
 			++Found;
@@ -92,34 +91,11 @@ namespace UnitDiag
 			const FMassAITargetFragment* Target = EM.GetFragmentDataPtr<FMassAITargetFragment>(Entity);
 
 			const FVector Pos = Transform ? Transform->GetTransform().GetLocation() : FVector::ZeroVector;
-			UE_LOG(LogTemp, Warning,
-				TEXT("[UnitDiag] %s Tags=%s Pos=(%.0f,%.0f,%.0f) Switching=%d Timer=%.1f Stored=(%.0f,%.0f) Placeholder=%s"),
-				*Unit->GetName(), *CollectStateTags(EM, Entity), Pos.X, Pos.Y, Pos.Z,
-				State ? (State->SwitchingState ? 1 : 0) : -1, State ? State->StateTimer : -1.f,
-				State ? State->StoredLocation.X : 0.f, State ? State->StoredLocation.Y : 0.f,
-				State ? *State->PlaceholderSignal.ToString() : TEXT("-"));
-			UE_LOG(LogTemp, Warning,
-				TEXT("[UnitDiag] %s Move: Ziel=(%.0f,%.0f) Abstand=%.0f Aktion=%d Wunschtempo=%.0f Slack=%.0f Tempo=%.0f | Patrol WP=(%.0f,%.0f) Radius=%.0f | Ziel gueltig=%d"),
-				*Unit->GetName(),
-				Move ? Move->Center.X : 0.f, Move ? Move->Center.Y : 0.f,
-				Move ? FVector::Dist2D(Pos, Move->Center) : -1.f,
-				Move ? static_cast<int32>(Move->GetCurrentAction()) : -1,
-				Move ? Move->DesiredSpeed.Get() : -1.f, Move ? Move->SlackRadius : -1.f,
-				Velocity ? Velocity->Value.Size2D() : -1.f,
-				Patrol ? Patrol->TargetWaypointLocation.X : 0.f, Patrol ? Patrol->TargetWaypointLocation.Y : 0.f,
-				Patrol ? Patrol->RandomPatrolRadius : -1.f,
-				Target ? (Target->bHasValidTarget ? 1 : 0) : -1);
 			if (const FUnitAnimationFragment* Anim = EM.GetFragmentDataPtr<FUnitAnimationFragment>(Entity))
 			{
 				const float Now = Unit->GetWorld() ? Unit->GetWorld()->GetTimeSeconds() : 0.f;
-				UE_LOG(LogTemp, Warning,
-					TEXT("[UnitDiag] %s Anim: Zustand=%d Clipwert=%.0f Frames %.0f-%.0f Rate=%.3f seit %.2f s | Prev Clipwert=%.0f Frames %.0f-%.0f | Blend=%.2f"),
-					*Unit->GetName(), static_cast<int32>(Anim->LastProcessedState), Anim->TargetStateCustomDataValue,
-					Anim->CurrentStartFrame, Anim->CurrentEndFrame, Anim->CurrentPlayRate, Now - Anim->CurrentStartTime,
-					Anim->PrevTargetStateCustomDataValue, Anim->PrevStartFrame, Anim->PrevEndFrame, Anim->BlendAlpha);
 			}
 		}
-		UE_LOG(LogTemp, Warning, TEXT("[UnitDiag] '%s': %d Einheit(en)"), *Args[0], Found);
 	}
 
 	static FAutoConsoleCommandWithWorldAndArgs DiagUnitCommand(

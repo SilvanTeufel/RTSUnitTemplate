@@ -1,12 +1,7 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-/*
-#if RTSUNITTEMPLATE_NO_LOGS
-#undef UE_LOG
-#define UE_LOG(CategoryName, Verbosity, Format, ...) ((void)0)
-#endif
-*/
 #include "Mass/Replication/UnitRegistryReplicator.h"
+#include "Core/RTSLog.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -67,7 +62,7 @@ void AUnitRegistryReplicator::BeginPlay()
 		}
 		if (RegLogLevel() >= 1)
 		{
-			//UE_LOG(LogTemp, Log, TEXT("[RTS.Registry] Reset NetID counter to 1 (world=%s)"), *GetWorld()->GetName());
+			//UE_LOG(LogRTSMass, Log, TEXT("[RTS.Registry] Reset NetID counter to 1 (world=%s)"), *GetWorld()->GetName());
 		}
 	}
 }
@@ -117,7 +112,7 @@ void AUnitRegistryReplicator::QuarantineNetID(uint32 NetID)
 	
 	if (RegLogLevel() >= 2)
 	{
-		//UE_LOG(LogTemp, Log, TEXT("[RTS.Registry] Quarantined NetID %u for %.1fs"), NetID, NetIDQuarantineTime);
+		//UE_LOG(LogRTSMass, Log, TEXT("[RTS.Registry] Quarantined NetID %u for %.1fs"), NetID, NetIDQuarantineTime);
 	}
 }
 
@@ -160,7 +155,6 @@ void AUnitRegistryReplicator::OnRep_Registry()
 			{
 				if (RegLogLevel() >= 2)
 				{
-					UE_LOG(LogTemp, Verbose, TEXT("[RTS.Registry] Client in grace period (%.1fs < %.1fs), skipping zombie cleanup."), WorldTime, GracePeriod);
 				}
 			}
 			else
@@ -191,8 +185,6 @@ void AUnitRegistryReplicator::OnRep_Registry()
 						// If it's not dead but also not in registry, it's definitely a ghost.
 						if (RegLogLevel() >= 1)
 						{
-							UE_LOG(LogTemp, Warning, TEXT("[RTS.Registry] Client reconcile destroying zombie Unit %s (Index=%d, HasBinding=%d)"), 
-								*Unit->GetName(), Unit->UnitIndex, bHasValidBinding ? 1 : 0);
 						}
 						Unit->Destroy();
 						++Cleaned;
@@ -202,7 +194,7 @@ void AUnitRegistryReplicator::OnRep_Registry()
 				{
 					if (RegLogLevel() >= 1)
 					{
-						//UE_LOG(LogTemp, Warning, TEXT("[RTS.Registry] Client reconcile destroyed %d zombie Units after registry update."), Cleaned);
+						//UE_LOG(LogRTSMass, Warning, TEXT("[RTS.Registry] Client reconcile destroyed %d zombie Units after registry update."), Cleaned);
 					}
 				}
 			}
@@ -230,7 +222,6 @@ void AUnitRegistryReplicator::OnRep_Registry()
 				{
 					if (RegLogLevel() >= 1)
 					{
-						UE_LOG(LogTemp, Warning, TEXT("[RTS.Replication] Client trimmed %d stale NetIDs from UnitReplicationCache after registry update."), Trimmed);
 					}
 				}
 			}
@@ -329,26 +320,24 @@ static void RunDiagnosticsForWorld(UWorld& World, const FUnitRegistryArray& Regi
 		if (RegLogLevel() >= 1)
 		{
 			/*
-			UE_LOG(LogTemp, Warning, TEXT("[RTS.Replication] DIAG[%s|%s]: LiveUnits=%d, Registry=%d, Missing(Index)=%d, Missing(Owner)=%d, Stale(Index)=%d, Stale(Owner)=%d"),
-				Context, ModeStr, LiveUnits, RegCount, MissingByIndex.Num(), MissingByOwner.Num(), StaleByIndex.Num(), StaleByOwner.Num());
 			*/
 			if (RegLogLevel() >= 2)
 			{
 				if (MissingByIndex.Num() > 0)
 				{
-					//UE_LOG(LogTemp, Warning, TEXT("  Missing UnitIndex -> Not in Registry: [%s]"), *JoinInts(MissingByIndex));
+					//UE_LOG(LogRTSMass, Warning, TEXT("  Missing UnitIndex -> Not in Registry: [%s]"), *JoinInts(MissingByIndex));
 				}
 				if (MissingByOwner.Num() > 0)
 				{
-					//UE_LOG(LogTemp, Warning, TEXT("  Missing OwnerName -> Not in Registry: [%s]"), *JoinNames(MissingByOwner));
+					//UE_LOG(LogRTSMass, Warning, TEXT("  Missing OwnerName -> Not in Registry: [%s]"), *JoinNames(MissingByOwner));
 				}
 				if (StaleByIndex.Num() > 0)
 				{
-					//UE_LOG(LogTemp, Warning, TEXT("  Stale Registry UnitIndex -> No longer in world: [%s]"), *JoinInts(StaleByIndex));
+					//UE_LOG(LogRTSMass, Warning, TEXT("  Stale Registry UnitIndex -> No longer in world: [%s]"), *JoinInts(StaleByIndex));
 				}
 				if (StaleByOwner.Num() > 0)
 				{
-					//UE_LOG(LogTemp, Warning, TEXT("  Stale Registry OwnerName -> No longer in world: [%s]"), *JoinNames(StaleByOwner));
+					//UE_LOG(LogRTSMass, Warning, TEXT("  Stale Registry OwnerName -> No longer in world: [%s]"), *JoinNames(StaleByOwner));
 				}
 			}
 		}
@@ -358,7 +347,7 @@ static void RunDiagnosticsForWorld(UWorld& World, const FUnitRegistryArray& Regi
 		// Low verbosity success summary
 		if (RegLogLevel() >= 2)
 		{
-			//UE_LOG(LogTemp, Verbose, TEXT("[RTS.Replication] DIAG[%s|%s]: OK LiveUnits=%d Registry=%d"), Context, ModeStr, LiveUnits, RegCount);
+			//UE_LOG(LogRTSMass, Verbose, TEXT("[RTS.Replication] DIAG[%s|%s]: OK LiveUnits=%d Registry=%d"), Context, ModeStr, LiveUnits, RegCount);
 		}
 	}
 }
@@ -487,11 +476,11 @@ void AUnitRegistryReplicator::ServerDiagnosticsTick()
 				Registry.MarkArrayDirty();
 				if (Removed > 0)
 				{
-					//UE_LOG(LogTemp, Warning, TEXT("[RTS.Replication] Server pruned %d stale entries from Unit Registry."), Removed);
+					//UE_LOG(LogRTSMass, Warning, TEXT("[RTS.Replication] Server pruned %d stale entries from Unit Registry."), Removed);
 				}
 				if (Inserted > 0)
 				{
-					//UE_LOG(LogTemp, Warning, TEXT("[RTS.Replication] Server inserted %d missing live Units into Unit Registry."), Inserted);
+					//UE_LOG(LogRTSMass, Warning, TEXT("[RTS.Replication] Server inserted %d missing live Units into Unit Registry."), Inserted);
 				}
 			}
 		}

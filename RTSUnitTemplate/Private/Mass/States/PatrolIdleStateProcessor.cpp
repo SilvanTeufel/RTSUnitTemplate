@@ -1,9 +1,9 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/States/PatrolIdleStateProcessor.h" // Passe Pfad an
+#include "Mass/States/PatrolIdleStateProcessor.h" // Adjust path
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
 
-// Fragmente und Tags
+// Fragments and tags
 #include "MassActorSubsystem.h"
 #include "MassMovementFragments.h"
 #include "MassSignalSubsystem.h"
@@ -29,8 +29,8 @@ void UPatrolIdleStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityMan
 
     EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
-    EntityQuery.AddRequirement<FMassPatrolFragment>(EMassFragmentAccess::ReadWrite); // Idle-Zeiten lesen
-    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite); // Velocity auf 0
+    EntityQuery.AddRequirement<FMassPatrolFragment>(EMassFragmentAccess::ReadWrite); // Read idle times
+    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite); // Velocity to 0
     EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
@@ -54,7 +54,7 @@ void UPatrolIdleStateProcessor::InitializeInternal(UObject& Owner, const TShared
 void UPatrolIdleStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UPatrolIdleStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UPatrolIdleStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UPatrolIdleStateProcessor);
 
     // --- Throttling Check ---

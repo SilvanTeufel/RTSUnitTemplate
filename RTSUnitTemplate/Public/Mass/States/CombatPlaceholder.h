@@ -84,4 +84,38 @@ namespace RTSUnitUtils
 				: UnitData::Idle;
 		}
 	}
+	/**
+	 * CLIENT ONLY: does the server still hold this unit in combat?
+	 *
+	 * Attack, Pause and Chase have no replication bit, so the client decides them itself from its own
+	 * distance check - without the server's hysteresis (the client's Attack left for Chase as soon as the
+	 * target was a hair outside AttackRange). Measured 23.12.2026 (listen server + client, Arena): the
+	 * client showed Chase for a quarter of all frames in which the server attacked, single units for 7 s
+	 * on end - the run animation during the attack, and the client's chase steering turned standing
+	 * vehicles back and forth against the server's facing (142 yaw reversals in 8 s against 0 on the
+	 * server). The replicated StoredUnitState carries the server's state and was right in ~95 % of
+	 * those frames. A fresh player command (CommandPredictTime within FreshCommandSeconds) wins.
+	 */
+	inline bool ClientServerHoldsCombat(const FMassEntityManager& EntityManager, const FMassEntityHandle Entity, const AActor* Actor, const float FreshCommandSeconds = 1.0f)
+	{
+		const AUnitBase* Unit = Cast<AUnitBase>(Actor);
+		if (!Unit || Unit->GetNetMode() != NM_Client)
+		{
+			return false;
+		}
+		if (Unit->StoredUnitState != UnitData::Attack && Unit->StoredUnitState != UnitData::Pause)
+		{
+			return false;
+		}
+		if (const FMassClientPredictionFragment* Pred = EntityManager.GetFragmentDataPtr<FMassClientPredictionFragment>(Entity))
+		{
+			const UWorld* World = Unit->GetWorld();
+			const float Now = World ? World->GetTimeSeconds() : 0.f;
+			if (Pred->CommandPredictTime >= 0.f && (Now - Pred->CommandPredictTime) < FreshCommandSeconds)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 }

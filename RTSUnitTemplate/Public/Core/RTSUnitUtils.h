@@ -119,13 +119,13 @@ namespace RTSUnitUtils
 		if (!NavSys) return TargetPos;
 
 		FNavLocation ProjectedLocation;
-		// 1. Prüfen, ob der Punkt bereits auf dem NavMesh liegt (kleiner Radius)
+		// 1. Check whether the point is already on the NavMesh (small radius)
 		if (NavSys->ProjectPointToNavigation(TargetPos, ProjectedLocation, FVector(20.f, 20.f, 200.f)))
 		{
 			return ProjectedLocation.Location;
 		}
 
-		// 2. Wenn nicht, suche in einem größeren Umkreis
+		// 2. If not, search in a larger radius
 		if (NavSys->ProjectPointToNavigation(TargetPos, ProjectedLocation, FVector(500.f, 500.f, 500.f)))
 		{
 			FVector Dir = (ProjectedLocation.Location - Center);
@@ -133,7 +133,7 @@ namespace RTSUnitUtils
 			if (!Dir.IsNearlyZero())
 			{
 				Dir.Normalize();
-				// 3. Auf den Rand zurückprojizieren
+				// 3. Project back onto the edge
 				return Center + Dir * TotalRadius;
 			}
 			return ProjectedLocation.Location;
@@ -145,30 +145,30 @@ namespace RTSUnitUtils
 	/**
 	 * Is the target up on a cliff (or down below one) with the terrain in between?
 	 *
-	 * WARUM (08.11.): Die Reichweite wird in 2D gemessen. Steht ein Ziel oben auf einem Plateau (eine Basis, die
-	 * WallTowers und Energiewaende zur Netzinsel machen), war es vom Klippenfuss aus "in Reichweite": die Xenos
-	 * blieben unten stehen, wechselten zwischen Pause und Attack und trafen nur die Klippe - statt den Hang hinauf zu
-	 * gehen. Nachgestellt in PIE: Skitterling am Klippenfuss 1068 vom Reactor, Pause/Attack im Wechsel, 0 Schaden.
+	 * WHY (08.11.): range is measured in 2D. If a target stands up on a plateau (a base that
+	 * WallTowers and energy walls turn into a net island), it was "in range" from the foot of the cliff: the Xenos
+	 * stayed below, switched between Pause and Attack and only hit the cliff - instead of walking up
+	 * the slope. Reproduced in PIE: Skitterling at the cliff foot 1068 from the Reactor, alternating Pause/Attack, 0 damage.
 	 *
-	 * Nur bei deutlichem Hoehenunterschied (sonst keine Abfrage): ein Strahl gegen statische Welt (Landschaft,
-	 * Felsen, Klippen) vom Angreifer zum Ziel; trifft er weit vor dem Ziel auf, steht Gelaende dazwischen.
-	 * Fliegende Angreifer sind ausgenommen.
+	 * Only with a clear height difference (otherwise no query): one ray against static world (landscape,
+	 * rocks, cliffs) from attacker to target; if it hits well before the target, terrain is in between.
+	 * Flying attackers are exempt.
 	 *
-	 * WARUM (10.11.): Gebaeude wurden "unsterblich" - WallTowers und Gebaeude an manchen Stellen nahm niemand mehr
-	 * an, Nahkaempfer standen direkt darauf (gleiche XY) und schlugen nie zu. Drei Luecken:
-	 *  - Der Strahl traf die Darstellung von Einheiten (Visual-Manager-ISMs, eine Klasse AActor), Energiewaende und
-	 *    das Wirtsgebaeude eines erhoehten Turms - all das zaehlt nicht als Gelaende.
-	 *  - Der Ausnahmeabstand "Treffer am Ziel selbst" war 3D: von unten/oben (gleiche XY) liegt der Treffer am
-	 *    Boden/Dach des Gebaeudes, also eine Kapselhoehe vom Mittelpunkt weg - immer "dahinter". Jetzt 2D.
-	 *  - Steht der Angreifer innerhalb der Grundflaeche des Ziels, liegt kein Gelaende dazwischen.
-	 * Weil Chase die Einheit bei "dahinter" zum Zielmittelpunkt schickt, landete sie genau dort und blieb haengen.
+	 * WHY (10.11.): buildings became "immortal" - nobody attacked WallTowers and buildings in some places,
+	 * melee units stood right on them (same XY) and never struck. Three gaps:
+	 *  - The ray hit the visuals of units (visual manager ISMs, a class AActor), energy walls and
+	 *    the host building of a raised tower - none of that counts as terrain.
+	 *  - The exemption distance "hit on the target itself" was 3D: from below/above (same XY) the hit is at the
+	 *    floor/roof of the building, i.e. a capsule height away from the center - always "behind". Now 2D.
+	 *  - If the attacker stands within the footprint of the target, there is no terrain in between.
+	 * Because Chase sends the unit to the target center on "behind", it ended up exactly there and got stuck.
 	 */
 	inline bool IsTerrainHit(const FHitResult& Hit)
 	{
 		const AActor* HitActor = Hit.GetActor();
 		if (!HitActor)
 		{
-			return true;   // Landschaft ohne Actor-Bezug, BSP
+			return true;   // Landscape without actor reference, BSP
 		}
 		return !HitActor->IsA<APawn>() && !HitActor->IsA<AEnergyWall>() && HitActor->GetClass() != AActor::StaticClass();
 	}
@@ -189,8 +189,8 @@ namespace RTSUnitUtils
 		FCollisionQueryParams Params(TraceTag, false);
 		const FVector From = AttackerLocation + FVector(0.f, 0.f, 50.f);
 		const FVector To = TargetLocation + FVector(0.f, 0.f, 50.f);
-		// Einheiten, Waende und Darstellungen ueberspringen: neu werfen und den Actor dabei auslassen.
-		for (int32 Versuch = 0; Versuch < 4; ++Versuch)
+		// Skip units, walls and visuals: cast again and leave out the actor.
+		for (int32 AttemptIndex = 0; AttemptIndex < 4; ++AttemptIndex)
 		{
 			FHitResult Hit;
 			if (!World->LineTraceSingleByObjectType(Hit, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params))
@@ -228,11 +228,11 @@ namespace RTSUnitUtils
                 
 					if (TargetTransform)
 					{
-						// Nicht unter dem Kapselradius des Ziels: der traegt bei Gebaeuden den
-						// AdditionalCapsuleRadius, um den die Ausweichsteuerung Angreifer fernhaelt.
-						// Allein ueber die Box endete die Reichweite an einer flachen Seite VOR dieser
-						// Grenze - Nahkaempfer (Kraken am DataCenter, 02.11.2026) standen davor
-						// und griffen nie an.
+						// Not below the capsule radius of the target: for buildings it carries the
+						// AdditionalCapsuleRadius by which the avoidance steering keeps attackers away.
+						// Via the box alone the range ended on a flat side BEFORE this
+						// limit - melee units (Kraken at the DataCenter, 02.11.2026) stood in front
+						// and never attacked.
 						TargetRadius = FMath::Max(TargetChar->GetRadiusInDirection(-Dir, TargetTransform->GetRotation().Rotator()),
 							TargetChar->bUseBoxComponent ? TargetChar->CapsuleRadius : 0.f);
 					}
@@ -307,7 +307,7 @@ namespace RTSUnitUtils
 			DesiredPos.Z = FriendlyLoc.Z;
 		}
 
-		// Ensure DesiredPos is not in a dirty area (Flieger: egal - sie fliegen darueber, 10.11.2026)
+		// Ensure DesiredPos is not in a dirty area (flyers: irrelevant - they fly over it, 10.11.2026)
 		if (CharacteristicsFrag && CharacteristicsFrag->bIsFlying)
 		{
 			return DesiredPos;
@@ -362,11 +362,11 @@ namespace RTSUnitUtils
 	constexpr float FollowLeashReturnFraction = 0.5f;
 
 	/**
-	 * Darf eine folgende Einheit gerade Gegner angreifen? Jede folgende Einheit kaempft, solange sie innerhalb der
-	 * Leine um den Anfuehrer bleibt: Folgen mit Angriffsbefehl (Beschwoerungen) FollowEngageLeash, normales Folgen
-	 * PassiveFollowEngageLeash. Mit Hysterese (bFollowLeashBroken): wer die Leine reisst, kaempft erst wieder nahe
-	 * beim Anfuehrer - sonst kippt die Einheit an der Grenze jeden Tick zwischen Kampf und Folgen.
-	 * Gemessen wird zum Anfuehrer, nicht zum Folgeplatz (der dreht sich mit dem Anfuehrer).
+	 * May a following unit currently attack enemies? Every following unit fights as long as it stays within the
+	 * leash around the leader: follow with attack order (summons) FollowEngageLeash, normal follow
+	 * PassiveFollowEngageLeash. With hysteresis (bFollowLeashBroken): once the leash is broken, it only fights again
+	 * close to the leader - otherwise the unit flips between combat and following every tick at the boundary.
+	 * Measured to the leader, not to the follow slot (which rotates with the leader).
 	 */
 	inline bool FollowerMayEngage(FMassEntityManager& EntityManager, const FMassAITargetFragment& TargetFrag, const FVector& CurrentLocation)
 	{
@@ -404,7 +404,7 @@ namespace RTSUnitUtils
 			return true;
 		}
 
-		// Im Kampf nicht zum Folgeplatz zurueckreissen, solange die Leine zum Anfuehrer reicht (siehe FollowerMayEngage).
+		// In combat do not yank back to the follow slot while the leash to the leader suffices (see FollowerMayEngage).
 		if (FollowerMayEngage(EntityManager, TargetFrag, CurrentLocation))
 		{
 			return true;
@@ -424,20 +424,20 @@ namespace RTSUnitUtils
 	}
 
 	/**
-	 * Loest ein haengengebliebenes SwitchingState nach TimeoutSeconds wieder.
+	 * Releases a stuck SwitchingState again after TimeoutSeconds.
 	 *
-	 * SwitchingState bedeutet "Zustandswechsel unterwegs" und wird normalerweise vom
-	 * Signal-Handler geloescht, sobald der Wechsel vollzogen ist. Kommt das Signal nicht
-	 * an oder steigt der Handler vorher aus, bleibt das Flag gesetzt. Da JEDER Ausgang aus
-	 * Pause, Attack und Chase auf !SwitchingState prueft - auch der Ausgang "Ziel
-	 * verloren" -, steht die Einheit dann fuer den Rest ihres Lebens still: sie wechselt
-	 * den Zustand nicht mehr, bewegt sich nicht und greift nicht an.
+	 * SwitchingState means "state change in progress" and is normally cleared by the
+	 * signal handler as soon as the change is done. If the signal does not arrive
+	 * or the handler exits early, the flag stays set. Since EVERY exit from
+	 * Pause, Attack and Chase checks !SwitchingState - including the exit "target
+	 * lost" -, the unit then stands still for the rest of its life: it no longer changes
+	 * state, does not move and does not attack.
 	 *
-	 * Ein Wechsel ist innerhalb eines oder zweier Ticks vollzogen; eine Sekunde ist also
-	 * grosszuegig und trifft nur echte Haenger. Aufzurufen zu Beginn der serverseitigen
-	 * Auswertung eines Zustands, bevor die Ausgaenge geprueft werden.
+	 * A change is done within one or two ticks; one second is therefore
+	 * generous and only hits real hangs. Call at the start of the server-side
+	 * evaluation of a state, before the exits are checked.
 	 *
-	 * @return true, wenn ein Haenger geloest wurde (nur fuer Diagnosezwecke interessant).
+	 * @return true if a hang was released (only of interest for diagnostics).
 	 */
 	inline bool TickSwitchingStateWatchdog(FMassAIStateFragment& StateFrag, float DeltaSeconds,
 		float TimeoutSeconds = 1.0f)

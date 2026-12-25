@@ -43,44 +43,44 @@ public:
 	float VisualISMActorSyncTime = 0.f;
 
 	/**
-	 * Adaptive Taktung der Aktor-Synchronisierung: ab welcher Einheitenzahl gedrosselt wird.
+	 * Adaptive cadence of actor synchronization: from which unit count throttling applies.
 	 *
-	 * WOFUER: DispatchPendingUpdates ruft Actor->SetActorTransform je Bild fuer jede bewegte
-	 * Einheit. Gemessen am 18.09.2026 auf LevelSix mit 510 Einheiten: 2,385 ms bei 509 Uebertraegen,
-	 * also 61 % der 3,773 ms des Prozessors. Mit 0,5 s Taktung fallen die Uebertraege auf 18 je
-	 * Bild und der Posten auf 0,088 ms - der Prozessor insgesamt auf 1,402 ms. Ersparnis 2,37 ms
-	 * von 21,1 ms Bildzeit, gut 11 %.
+	 * WHAT FOR: DispatchPendingUpdates calls Actor->SetActorTransform every frame for every moved
+	 * unit. Measured on 18.09.2026 on LevelSix with 510 units: 2.385 ms at 509 transfers,
+	 * i.e. 61 % of the processor's 3.773 ms. With a 0.5 s cadence the transfers drop to 18 per
+	 * frame and the item to 0.088 ms - the processor as a whole to 1.402 ms. Saving 2.37 ms
+	 * of 21.1 ms frame time, a good 11 %.
 	 *
-	 * WARUM NACH EINHEITENZAHL UND NICHT NACH BILDRATE: die Taktung beeinflusst die Bildrate, die
-	 * sie steuern soll - eine Regelung darauf schwingt (bei 45 fps drosseln, dadurch 60 fps,
-	 * dadurch entdrosseln, dadurch wieder 45). Genau dieser Fehler steckte schon einmal in der
-	 * Abstandsbremse der Client-Vorhersage. Die Einheitenzahl ist vorhersagend statt reagierend:
-	 * gedrosselt wird, BEVOR die Bildrate einbricht.
+	 * WHY BY UNIT COUNT AND NOT BY FRAME RATE: the cadence affects the frame rate it
+	 * is supposed to control - a regulation on it oscillates (throttle at 45 fps, thus 60 fps,
+	 * thus unthrottle, thus 45 again). Exactly this bug was once already in the
+	 * distance brake of the client prediction. The unit count is predictive instead of reactive:
+	 * throttling happens BEFORE the frame rate collapses.
 	 *
-	 * Unterhalb dieser Zahl bleibt es bei VisualISMActorSyncTime (Vorgabe 0 = jedes Bild).
+	 * Below this number VisualISMActorSyncTime applies (default 0 = every frame).
 	 *
-	 * 21.09.2026: von 150 auf 300 angehoben - die Drosselung setzte zu frueh ein und war schon
-	 * bei mittleren Gefechten sichtbar. Zur Laufzeit ueber RTS.ActorSync.StartUnits und
-	 * RTS.ActorSync.FullUnits ueberschreibbar, ohne neu zu bauen.
+	 * 21.09.2026: raised from 150 to 300 - throttling started too early and was already visible
+	 * in medium-sized fights. Overridable at runtime via RTS.ActorSync.StartUnits and
+	 * RTS.ActorSync.FullUnits without rebuilding.
 	 */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Performance")
 	int32 ActorSyncScaleStartUnits = 300;
 
-	/** Ab dieser Einheitenzahl gilt die volle Taktung ActorSyncMaxInterval. */
+	/** From this unit count on the full cadence ActorSyncMaxInterval applies. */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Performance")
 	int32 ActorSyncScaleFullUnits = 500;
 
-	/** Groesste Taktung (s). Dazwischen wird linear interpoliert. 0 schaltet die Anpassung ab. */
+	/** Largest cadence (s). Linearly interpolated in between. 0 disables the adaptation. */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Performance")
 	float ActorSyncMaxInterval = 0.5f;
 
-	/** Einheitenzahl des letzten Durchgangs - Grundlage der Anpassung. */
+	/** Unit count of the last pass - basis of the adaptation. */
 	int32 LastFrameUnitCount = 0;
 
-	/** Liefert die aktuell gueltige Taktung. Siehe ActorSyncScaleStartUnits. */
+	/** Returns the currently valid cadence. See ActorSyncScaleStartUnits. */
 	float CalculateActorSyncInterval() const;
 	
-	/** Minimale Distanz, die sich die Einheit bewegen muss, damit eine neue Rotation berechnet wird (verhindert Jitter bei Stillstand). */
+	/** Minimum distance the unit must move for a new rotation to be computed (prevents jitter at standstill). */
 	UPROPERTY(EditDefaultsOnly, Category = RTSUnitTemplate)
 	float MinMovementDistanceForRotation = 1.0f;
 
@@ -91,28 +91,28 @@ public:
 	float MaxTickInterval = 0.5f; // Slowest update rate (e.g., at low FPS)
 
 	// ============================================================================================
-	// LUX-ANPASSUNG (28.08.2026) - Rettung, wenn eine Einheit durch die Map faellt.
-	// Muss beim Uebernehmen ins Original-Template mitwandern. Siehe REAPPLY_AFTER_PLUGIN_SWAP.md.
+	// LUX-ANPASSUNG (28.08.2026) - rescue when a unit falls through the map.
+	// Must move along when porting into the original template. See REAPPLY_AFTER_PLUGIN_SWAP.md.
 	// ============================================================================================
 
 	/**
-	 * Sekunden ohne Boden unter der Einheit, nach denen sie an die letzte sichere Position
-	 * zurueckgesetzt wird. 0 = Rettung aus.
+	 * Seconds without ground under the unit after which it is reset to the last safe position.
+	 * 0 = rescue off.
 	 *
-	 * Nicht kleiner als etwa 0,5 waehlen: kurze bodenlose Momente sind normal (Kante, Rampe,
-	 * Luecke zwischen zwei Meshes) und sollen NICHT zu einem Sprung fuehren.
+	 * Do not choose smaller than about 0.5: short groundless moments are normal (edge, ramp,
+	 * gap between two meshes) and should NOT lead to a jump.
 	 */
-	// Config: UMassProcessor ist UCLASS(config = Mass, defaultconfig) - mit dem Config-Specifier
-	// stehen diese beiden Werte in Config/DefaultMass.ini unter
-	// [/Script/RTSUnitTemplate.ActorTransformSyncProcessor] und lassen sich ohne Neubau aendern,
-	// genau wie ExecutionOrder und ProcessingPhase daneben. Ohne Config greift eine Aenderung am
-	// Klassen-Default nicht: die laufenden Prozessor-Instanzen lesen ihn nicht neu ein.
+	// Config: UMassProcessor is UCLASS(config = Mass, defaultconfig) - with the Config specifier
+	// these two values are in Config/DefaultMass.ini under
+	// [/Script/RTSUnitTemplate.ActorTransformSyncProcessor] and can be changed without a rebuild,
+	// just like ExecutionOrder and ProcessingPhase next to them. Without Config a change to the
+	// class default does not apply: the running processor instances do not re-read it.
 	UPROPERTY(config, EditAnywhere, Category = "RTSUnitTemplate|Absturz-Rettung", meta = (ClampMin = "0.0", UIMin = "0.0", UIMax = "10.0"))
 	float FallRescueAfterSeconds = 1.0f;
 
 	/**
-	 * Absolute Hoehe, unter der sofort gerettet wird - ohne auf FallRescueAfterSeconds zu warten.
-	 * Wer so tief ist, kommt nicht mehr von allein zurueck.
+	 * Absolute height below which the rescue happens immediately - without waiting for FallRescueAfterSeconds.
+	 * Whoever is that deep does not come back on their own.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "RTSUnitTemplate|Absturz-Rettung")
 	float FallRescueBelowZ = -3000.f;

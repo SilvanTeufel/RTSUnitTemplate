@@ -1,7 +1,8 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/States/IdleStateProcessor.h" // Dein Prozessor-Header
+#include "Mass/States/IdleStateProcessor.h" // Your processor header
+#include "Core/RTSLog.h"
 
-// Andere notwendige Includes...
+// Other required includes...
 #include "MassActorSubsystem.h"
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
@@ -19,8 +20,8 @@
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "Core/RTSUnitUtils.h"
 
-// [IdleDiag] Warum wechselt eine Einheit mit Ziel nicht aus Idle in Chase? (10.11.2026, KrakenBoss stand
-// minutenlang in Idle neben Gebaeuden und nahm Schaden.) 1 = alle 3 s je haengender Einheit eine Zeile.
+// [IdleDiag] Why does a unit with a target not switch from Idle to Chase? (10.11.2026, KrakenBoss stood
+// in Idle next to buildings for minutes taking damage.) 1 = one line every 3 s per stuck unit.
 static TAutoConsoleVariable<int32> CVarRTS_IdleDiag(
 	TEXT("RTS.IdleDiag"), 0,
 	TEXT("1 = loggt Einheiten, die mit Ziel in Idle bleiben, samt der blockierenden Bedingung."));
@@ -91,7 +92,7 @@ void UIdleStateProcessor::InitializeInternal(UObject& Owner, const TSharedRef<FM
 void UIdleStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UIdleStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UIdleStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UIdleStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -168,7 +169,7 @@ void UIdleStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMass
             
             const bool bIsFriendlyActive = EntityManager.IsEntityValid(TargetFrag.FriendlyTargetEntity) && EntityManager.IsEntityActive(TargetFrag.FriendlyTargetEntity);
   
-            // Folgende Einheiten: ein Gegner geht vor dem Nachlaufen, solange die Leine reicht (FollowerMayEngage).
+            // Following units: an enemy takes priority over catching up, as long as the leash suffices (FollowerMayEngage).
             const bool bFollowerEngages = bIsFriendlyActive && TargetFrag.bHasValidTarget && bIsTargetActive
                 && RTSUnitUtils::FollowerMayEngage(EntityManager, TargetFrag, Transform.GetLocation());
 
@@ -237,9 +238,9 @@ void UIdleStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMass
             {
                 const float Dist2D = FVector::Dist2D(Transform.GetLocation(), StateFrag.StoredLocation);
                 const FMassMoveTargetFragment& MoveTarget = MoveTargetList[i];
-                // Hysterese: die Rueckkehr kostet mehr Abstand als das Ankommen (siehe
-                // IdleReturnHysteresis). Ohne sie schiebt die Vermeidung die ruhende Einheit
-                // ueber dieselbe Schwelle, die sie zum Zurueck laufen bringt - und wieder.
+                // Hysteresis: returning costs more distance than arriving (see
+                // IdleReturnHysteresis). Without it avoidance pushes the resting unit
+                // over the same threshold that makes it run back - and again.
                 const float Threshold = MoveTarget.SlackRadius * TresholdAcceptanceMultiplier * IdleReturnHysteresis;
 
                 if (Dist2D > Threshold)
@@ -334,27 +335,13 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
             const bool bShouldIgnoreEnemies = bPathActive && !PathFrag->bAttackToggled;
             const bool bIsTargetActive = EntityManager.IsEntityValid(TargetFrag.TargetEntity) && EntityManager.IsEntityActive(TargetFrag.TargetEntity) && EntityManager.IsEntityBuilt(TargetFrag.TargetEntity);
 
-            // Haengengebliebenes SwitchingState loesen - derselbe Wachhund wie in Attack/Chase/Pause. Ohne ihn
-            // uebersprang Idle die Einheit fuer immer: kein Chase, kein Zurueck-Laufen.
+            // Release a stuck SwitchingState - the same watchdog as in Attack/Chase/Pause. Without it
+            // Idle skipped the unit forever: no Chase, no running back.
             if (RTSUnitUtils::TickSwitchingStateWatchdog(StateFrag, ExecutionInterval))
             {
-                UE_LOG(LogTemp, Warning, TEXT("[IdleDiag] SwitchingState in Idle haengengeblieben - geloest (Entity %d)"), Entity.Index);
             }
             if (StateFrag.SwitchingState) continue;
 
-            if (CVarRTS_IdleDiag.GetValueOnGameThread() > 0 && TargetFrag.TargetEntity.IsSet()
-                && FMath::Fmod(StateFrag.StateTimer, 3.f) < ExecutionInterval)
-            {
-                UE_LOG(LogTemp, Warning,
-                    TEXT("[IdleDiag] Entity %d Team %d: Ziel gueltig=%d aktiv=%d Hold=%d IgnoriereGegner=%d Folgt=%d Detect=%d CanAttack=%d Init=%d Abstand=%.0f Reichweite=%.0f Timer=%.1f"),
-                    Entity.Index, StatsFrag.TeamId, TargetFrag.bHasValidTarget ? 1 : 0, bIsTargetActive ? 1 : 0,
-                    StateFrag.HoldPosition ? 1 : 0, bShouldIgnoreEnemies ? 1 : 0,
-                    (EntityManager.IsEntityValid(TargetFrag.FriendlyTargetEntity) && EntityManager.IsEntityActive(TargetFrag.FriendlyTargetEntity)) ? 1 : 0,
-                    DoesEntityHaveTag(EntityManager, Entity, FMassStateDetectTag::StaticStruct()) ? 1 : 0,
-                    StateFrag.CanAttack ? 1 : 0, StateFrag.IsInitialized ? 1 : 0,
-                    FVector::Dist2D(Transform.GetLocation(), TargetFrag.LastKnownLocation), StatsFrag.AttackRange,
-                    StateFrag.StateTimer);
-            }
 
             const bool bIsFriendlyActive = EntityManager.IsEntityValid(TargetFrag.FriendlyTargetEntity) && EntityManager.IsEntityActive(TargetFrag.FriendlyTargetEntity) && EntityManager.IsEntityBuilt(TargetFrag.FriendlyTargetEntity);
             /*
@@ -393,7 +380,7 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
                 StateFrag.StoredLocation = RTSUnitUtils::CalculateFollowPosition(EntityManager, Entity, TargetFrag, CharFrag, Transform.GetLocation(), FriendlyLoc, World);
             }
             
-            // Folgende Einheiten verfolgen Gegner wie freie Einheiten, solange die Leine reicht (FollowerMayEngage).
+            // Following units pursue enemies like free units, as long as the leash suffices (FollowerMayEngage).
             const bool bFollowerEngages = bIsFriendlyActive
                 && RTSUnitUtils::FollowerMayEngage(EntityManager, TargetFrag, Transform.GetLocation());
             if (TargetFrag.bHasValidTarget && bIsTargetActive && !StateFrag.HoldPosition && !bShouldIgnoreEnemies && (!bIsFriendlyActive || bFollowerEngages))
@@ -432,9 +419,9 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
             if (PatrolFrag)
             {
                 bool bHasPatrolRoute = PatrolFrag->CurrentWaypointIndex != INDEX_NONE;
-                bool bIsOnPlattform = false;
+                bool bIsOnPlatform = false;
             
-                if (!bIsOnPlattform && PatrolFrag->bSetUnitsBackToPatrol && bHasPatrolRoute && StateFrag.StateTimer >= PatrolFrag->SetUnitsBackToPatrolTime)
+                if (!bIsOnPlatform && PatrolFrag->bSetUnitsBackToPatrol && bHasPatrolRoute && StateFrag.StateTimer >= PatrolFrag->SetUnitsBackToPatrolTime)
                 {
                     SwitchToPatrolRandomState(EntityManager, ChunkContext, Entity, StateFrag);
                     continue;
@@ -450,9 +437,9 @@ void UIdleStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMass
             {
                 const float Dist2D = FVector::Dist2D(Transform.GetLocation(), StateFrag.StoredLocation);
                 const FMassMoveTargetFragment& MoveTarget = MoveTargetList[i];
-                // Hysterese: die Rueckkehr kostet mehr Abstand als das Ankommen (siehe
-                // IdleReturnHysteresis). Ohne sie schiebt die Vermeidung die ruhende Einheit
-                // ueber dieselbe Schwelle, die sie zum Zurueck laufen bringt - und wieder.
+                // Hysteresis: returning costs more distance than arriving (see
+                // IdleReturnHysteresis). Without it avoidance pushes the resting unit
+                // over the same threshold that makes it run back - and again.
                 // Followers return to their slot sooner after a fight (FollowReturnHysteresis), else they stayed standing
                 // up to 15 x SlackRadius away from the leader.
                 const float Threshold = MoveTarget.SlackRadius * TresholdAcceptanceMultiplier * (bIsFriendlyActive ? FollowReturnHysteresis : IdleReturnHysteresis);

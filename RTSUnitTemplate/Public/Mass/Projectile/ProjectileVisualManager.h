@@ -6,7 +6,7 @@
 #include "MassEntityTypes.h"
 #include "MassEntityManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Subsystems/ResourceVisualManager.h" // For FMeshMaterialKey
+#include "System/ResourceVisualManager.h" // For FMeshMaterialKey
 #include "Actors/Projectile.h"
 #include "ProjectileVisualManager.generated.h"
 
@@ -33,9 +33,9 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
-	// Zaehler fuer [TrailDiag]. Bewusst KEIN static (Begruendung siehe
-	// MassProjectileMovementProcessor.h): als Member des Weltsubsystems beginnt er mit jeder
-	// PIE-Sitzung neu, statt bis zum Editor-Neustart zu schweigen.
+	// Counter for [TrailDiag]. Deliberately NOT static (reasoning see
+	// MassProjectileMovementProcessor.h): as a member of the world subsystem it starts fresh with every
+	// PIE session instead of staying silent until the editor restarts.
 	int32 TrailDiagSpawnCount = 0;
 
 	/** Get or create ISM for a projectile class */

@@ -26,7 +26,7 @@ class AUnitBase;
 class AWinLoseConfigActor;
 class ULoadingWidget;
 
-/** Feuert, wenn der Ladebildschirm abgelaufen ist und das Match sichtbar beginnt. */
+/** Fires when the loading screen has finished and the match visibly begins. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FRTSOnLoadingScreenFinished);
 
 USTRUCT(BlueprintType)
@@ -82,20 +82,20 @@ public:
 	virtual void StartPlay() override;
 
 	/**
-	 * NUR FUER MESSLAEUFE. 0 = aus, jede Partie laeuft mit echtem Zufall wie im Spiel.
-	 * Ein Wert != 0 setzt den globalen Zufall bei JEDEM Partiestart auf diesen Startwert.
+	 * ONLY FOR MEASUREMENT RUNS. 0 = off, every match runs with real randomness as in game.
+	 * A value != 0 sets the global randomness to this seed on EVERY match start.
 	 *
-	 * Warum das noetig ist: die Engine ruft RandInit/SRandInit genau EINMAL beim
-	 * Prozessstart (LaunchEngineLoop.cpp, FEngineLoop::PreInit). `-FixedSeed` macht
-	 * damit den PROZESS reproduzierbar, aber der zweite PIE-Lauf im selben Editor
-	 * laeuft im Zufallsstrom einfach weiter - zwei Laeufe sind nie vergleichbar.
-	 * Erst ein Startwert pro Partie erlaubt den gepaarten Vergleich: dieselbe Partie
-	 * einmal mit und einmal ohne die zu pruefende Aenderung.
+	 * Why this is needed: the engine calls RandInit/SRandInit exactly ONCE at
+	 * process start (LaunchEngineLoop.cpp, FEngineLoop::PreInit). `-FixedSeed` thus makes
+	 * the PROCESS reproducible, but the second PIE run in the same editor
+	 * simply continues in the random stream - two runs are never comparable.
+	 * Only a seed per match allows the paired comparison: the same match
+	 * once with and once without the change under test.
 	 *
-	 * Standard 0, damit das im Spiel garantiert nichts aendert.
+	 * Default 0, so this is guaranteed to change nothing in game.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Messung")
-	int32 FesterZufallsStartwert = 0;
+	int32 FixedRandomStartValue = 0;
 
 	// Pawn class to use when spawning AI players for AI PlayerStarts
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RTSUnitTemplate|AI")
@@ -210,27 +210,27 @@ public:
 	void TriggerWinLoseForPlayer(ACameraControllerBase* PC, bool bWon, AWinLoseConfigActor* Config);
 
 	/**
-	 * Ist ausser diesem Spieler noch jemand in der Partie, fuer den Sieg oder Niederlage noch NICHT
-	 * gefallen ist?
+	 * Is there anyone besides this player in the match for whom victory or defeat has NOT yet
+	 * been decided?
 	 *
-	 * Genau die Bedingung, unter der Zuschauen ueberhaupt Sinn ergibt: laeuft fuer niemanden mehr
-	 * ein Spiel, gibt es auch nichts zu sehen. Nur serverseitig sinnvoll - ein Client kennt die
-	 * fremden PlayerController nicht.
+	 * Exactly the condition under which spectating makes sense at all: if no game is running for anyone
+	 * any more, there is nothing to see either. Only meaningful server side - a client does not know the
+	 * other PlayerControllers.
 	 *
-	 * @param Ausser  Der Spieler, der fragt; er selbst zaehlt nicht mit.
+	 * @param Ausser  The player asking; he does not count himself.
 	 */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Spectator")
-	bool AreOtherPlayersStillPlaying(ACameraControllerBase* Ausser) const;
+	bool AreOtherPlayersStillPlaying(ACameraControllerBase* Except) const;
 
 	/**
-	 * Loest Sieg oder Niederlage fuer ein ganzes Team von aussen aus.
+	 * Triggers victory or defeat for a whole team from outside.
 	 *
-	 * Gedacht fuer Siegbedingungen, die sich nicht ueber die Aufzaehlung EWinLoseCondition
-	 * abbilden lassen - etwa "einen bestimmten Punkt der Karte erreichen". Ein Auslaeser im
-	 * Level ruft das hier auf, statt dass die Aufzaehlung fuer jeden Sonderfall waechst.
+	 * Intended for win conditions that cannot be expressed via the EWinLoseCondition
+	 * enum - e.g. "reach a certain point on the map". A trigger in the
+	 * level calls this, instead of the enum growing for every special case.
 	 *
-	 * @param TeamId  Das Team, fuer das gewertet wird.
-	 * @param bWon    true = Sieg, false = Niederlage.
+	 * @param TeamId  The team being scored.
+	 * @param bWon    true = victory, false = defeat.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|WinLose")
 	void TriggerWinLoseForTeam(int32 TeamId, bool bWon);
@@ -239,8 +239,8 @@ public:
 	 *  (Surrender - the player asked for it, nothing is left to watch first). */
 	bool bNextWinLoseImmediate = false;
 
-	/** Traegt die ueberlebte Zeit in die Survival-Bestenliste ein (nur Endlos-Karten). */
-	void MeldeSurvivalZeit(ACameraControllerBase* PC);
+	/** Records the survived time in the survival leaderboard (endless maps only). */
+	void ReportSurvivalTime(ACameraControllerBase* PC);
 
 	// Enter read-only spectate for the given controller (called on the defeat branch of TriggerWinLoseForPlayer).
 	// Base implementation is an intentional no-op so all existing games are unaffected;
@@ -282,34 +282,34 @@ public:
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void SetTeamIdsAndWaypoints();
 
-	/** True, sobald SetTeamIdsAndWaypoints gelaufen ist. Wer danach joint, wird einzeln eingerichtet. */
+	/** True once SetTeamIdsAndWaypoints has run. Whoever joins afterwards is set up individually. */
 	UPROPERTY(BlueprintReadOnly, Category = RTSUnitTemplate)
 	bool bControllersGathered = false;
 
-	/** Spieler, die nach GatherControllerTimer joinen, automatisch einrichten (PostLogin). Aus fuer GameModes mit eigener Team-Logik. */
+	/** Automatically set up players who join after GatherControllerTimer (PostLogin). Off for GameModes with their own team logic. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bInitializeLateJoiners = true;
 
 	/**
-	 * Richtet einen Spieler ein, der erst nach GatherControllerTimer verbunden wurde (PostLogin / Seamless Travel):
-	 * Team, PlayerStart, Kamera, HUD, Fog, Minimap, WinLose - dieselbe Kette wie in SetTeamIdsAndWaypoints.
-	 * Tut nichts, wenn der Controller schon eingerichtet ist (bRTSPlayerInitialized).
+	 * Sets up a player who connected only after GatherControllerTimer (PostLogin / Seamless Travel):
+	 * team, PlayerStart, camera, HUD, fog, minimap, WinLose - the same chain as in SetTeamIdsAndWaypoints.
+	 * Does nothing if the controller is already set up (bRTSPlayerInitialized).
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	bool InitializeLateJoiningPlayer(ACameraControllerBase* CameraControllerBase);
 
 protected:
-	/** Pro-Spieler-Teil von SetTeamIdsAndWaypoints. Entfernt den gewaehlten Start aus PlayerStarts und zaehlt PlayerIndex hoch. */
+	/** Per-player part of SetTeamIdsAndWaypoints. Removes the chosen start from PlayerStarts and increments PlayerIndex. */
 	bool SetupHumanController(ACameraControllerBase* CameraControllerBase, TArray<APlayerStartBase*>& PlayerStarts, class UPlayerTeamSubsystem* TeamSubsystem, int32& PlayerIndex);
 
-	/** Wartet nach PostLogin, bis der Spieler Kamera-Pawn und PlayerState hat, und richtet ihn dann ein. */
+	/** Waits after PostLogin until the player has camera pawn and PlayerState, then sets him up. */
 	void TryInitializeLateJoiner(TWeakObjectPtr<ACameraControllerBase> CameraControllerBase, int32 Attempt);
 
-	/** Nicht-KI-Starts, die beim Sammeln frei geblieben sind - fuer spaeter joinende Spieler. */
+	/** Non-AI starts left free during gathering - for players joining later. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<APlayerStartBase>> FreePlayerStarts;
 
-	/** Naechster Index fuer Character.CameraUnit.N und die Start-Rueckfallwahl. */
+	/** Next index for Character.CameraUnit.N and the start fallback choice. */
 	int32 NextPlayerIndex = 0;
 
 public:

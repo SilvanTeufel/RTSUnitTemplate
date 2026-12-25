@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h" // Or Engine minimal header
+#include "Core/RTSLog.h"
 #include "MassActorSubsystem.h"
 #include "Mass/UnitMassTag.h"
 #include "MySignals.generated.h"
@@ -212,7 +213,6 @@ namespace UE::Mass::Debug // Optional: Use a namespace for organization
     {
         if (!Entity.IsValid() || !EntityManager.IsEntityValid(Entity))
         {
-            UE_LOG(LogTemp, Warning, TEXT("LogEntityTags: Entity [%d:%d] is not valid!"), Entity.Index, Entity.SerialNumber);
             return;
         }
 
@@ -223,8 +223,7 @@ namespace UE::Mass::Debug // Optional: Use a namespace for organization
         const FMassArchetypeHandle ArchetypeHandle = EntityManager.GetArchetypeForEntityUnsafe(Entity);
         if (!ArchetypeHandle.IsValid())
         {
-            // Use default LogTemp or context-specific log category if owner provided
-            UE_LOG(LogTemp, Warning, TEXT("Entity [%d:%d] has invalid archetype handle! Cannot log tags."), Entity.Index, Entity.SerialNumber);
+            // Use default LogRTSMass or context-specific log category if owner provided
             return;
         }
 
@@ -286,14 +285,11 @@ namespace UE::Mass::Debug // Optional: Use a namespace for organization
         if (!bFoundTags) { PresentTags += TEXT(" [None Found]"); }
 
         // --- Log the result ---
-        // Use a specific log category if desired, otherwise LogTemp is fine for debugging.
+        // Use a specific log category if desired, otherwise LogRTSMass is fine for debugging.
         // Using LogOwner allows associating the log with a specific processor/object if needed.
-        UE_LOG(LogTemp, Log, TEXT("Entity [%d:%d] %s"), // Using LogMass category example
-             Entity.Index, Entity.SerialNumber,
-             *PresentTags);
     	
-        // Alternatively, stick to LogTemp if preferred:
-        // UE_LOG(LogTemp, Log, TEXT("Entity [%d:%d] Archetype [%s] %s"), ... );
+        // Alternatively, stick to LogRTSMass if preferred:
+        // UE_LOG(LogRTSMass, Log, TEXT("Entity [%d:%d] Archetype [%s] %s"), ... );
     }
 
 } // End namespace UE::Mass::Debug (or anonymous namespace if preferred)

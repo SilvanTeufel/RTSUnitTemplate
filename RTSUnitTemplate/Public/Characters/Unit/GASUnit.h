@@ -111,11 +111,11 @@ public:
 	void ClearStaleActivatedAbility();
 
 	/**
-	 * Prueft zwei Zusicherungen, die der Nutzer als Regel gesetzt hat, und stellt sie wieder her:
-	 *   1. Laeuft eine Ability mit bUseCastingFallbackProcessor, MUSS die Einheit casten.
-	 *   2. Ist keine Ability aktiv (beendet oder abgebrochen), darf sie NICHT im Casting bleiben.
-	 * Ein Verstoss muss zwei Durchlaeufe ueberdauern, damit kurze Umschaltfenster nicht anschlagen.
-	 */
+	  * Checks two guarantees the user has set as rules and restores them:
+	  *   1. If an ability with bUseCastingFallbackProcessor is running, the unit MUST be casting.
+	  *   2. If no ability is active (finished or cancelled), it must NOT remain in casting.
+	  * A violation must persist over two passes so that short switching windows do not trigger.
+	  */
 	void EnforceCastingInvariant();
 
 	virtual void BeginPlay() override;
@@ -253,14 +253,14 @@ public:
 	/** See bActivatingStartAbility. Returns true when the slot was released. */
 	bool ReleaseStrandedStartAbility(bool bPlayerWaiting);
 
-	// Taktgeber und Ausdauerzaehler fuer EnforceCastingInvariant.
+	// Clock and persistence counter for EnforceCastingInvariant.
 	float CastInvariantTimer = 0.f;
 	int32 CastInvariantStrikes = 0;
 
-	// Kein eigener public/private-Abschnitt hier: der umgebende Bereich ist bereits oeffentlich, und
-	// ein eingeschobenes 'private:' hat beim ersten Versuch alles Nachfolgende mit abgeriegelt
-	// (LastMouseHitRequestTime, AbilityReactivationThrottle und weitere - 10 Zugriffsfehler).
-	/** Verwirft angesammelte Treffer des Cast-Waechters - siehe UGameplayAbilityBase::AddCastingFallback. */
+	// No own public/private section here: the surrounding area is already public, and
+	// an inserted 'private:' on the first attempt locked away everything following it too
+	// (LastMouseHitRequestTime, AbilityReactivationThrottle and others - 10 access errors).
+	/** Discards accumulated hits of the cast guard - see UGameplayAbilityBase::AddCastingFallback. */
 	void ResetCastInvariantStrikes() { CastInvariantStrikes = 0; }
 
 	UPROPERTY()

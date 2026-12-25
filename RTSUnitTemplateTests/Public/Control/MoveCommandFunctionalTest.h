@@ -11,7 +11,7 @@ class ACustomControllerBase;
 class UMassEntitySubsystem;
 
 /**
- * Funktionaler Test für Bewegungsbefehle und Command Queuing.
+ * Functional test for move commands and command queuing.
  */
 UCLASS()
 class RTSUNITTEMPLATETESTS_API AMoveCommandFunctionalTest : public AFunctionalTest

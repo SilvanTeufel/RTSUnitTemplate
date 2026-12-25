@@ -58,7 +58,7 @@ void UMassRotateToMouseProcessor::HandleMouseUpdateSignal(FName SignalName, TCon
 void UMassRotateToMouseProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassRotateToMouseProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMassRotateToMouseProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassRotateToMouseProcessor);
 
 	if (EntityQuery.GetNumMatchingEntities() == 0)
@@ -105,12 +105,12 @@ void UMassRotateToMouseProcessor::Execute(FMassEntityManager& EntityManager, FMa
 		}
 	}
 
-	// Throttling for Server (LastServerTickTime ist jetzt ein MEMBER, siehe Header)
+	// Throttling for Server (LastServerTickTime is now a MEMBER, see header)
 	const float CurrentTime = World->GetTimeSeconds();
 
-	// Sicherheitsnetz gegen eine Zeit, die rueckwaerts laeuft (neue Welt, Seamless Travel):
-	// ohne das bliebe die Drosselung dauerhaft geschlossen, weil sie sich nur im Zweig unten
-	// erholen kann. Genau dieser Zustand war der gemeldete Aussetzer.
+	// Safety net against a time running backwards (new world, seamless travel):
+	// without it the throttle would stay closed permanently, because it can only recover in the branch
+	// below. Exactly this state was the reported dropout.
 	if (CurrentTime < LastServerTickTime)
 	{
 		LastServerTickTime = 0.f;
@@ -173,17 +173,17 @@ void UMassRotateToMouseProcessor::Execute(FMassEntityManager& EntityManager, FMa
 
 
 			// ============================================================================================
-			// DIAGNOSE [RotDiag] (17.08.2026) - Gegenstueck zur Zeile im ClientReplicationProcessor.
-			// Hier steht, WER die Einheit dreht und WOHIN. Zwei Zeilen (SRV und CLI) nebeneinander
-			// zeigen sofort, ob beide Seiten denselben Punkt anpeilen (dann ist es ein Takt-Problem)
-			// oder verschiedene (dann stimmt die uebertragene Mausposition nicht).
-			// Zweig: 1 = lokale Maus, 2 = Server aus ReplicatedMouseLocation, 3 = fremder Spieler
-			// ueber die Bubble, 0 = KEINE Quelle gefunden (dann dreht diese Seite gar nicht).
+			// DIAGNOSTIC [RotDiag] (17.08.2026) - counterpart to the line in ClientReplicationProcessor.
+			// This shows WHO turns the unit and WHERE TO. Two lines (SRV and CLI) side by side
+			// immediately show whether both sides aim at the same point (then it is a tick problem)
+			// or different ones (then the transmitted mouse position is wrong).
+			// Branch: 1 = local mouse, 2 = server from ReplicatedMouseLocation, 3 = other player
+			// via the bubble, 0 = NO source found (then this side does not rotate at all).
 			// ============================================================================================
-			if (World->GetTimeSeconds() - LetzteRotDiagZeit > 0.25f)
+			if (World->GetTimeSeconds() - LastRotDiagTime > 0.25f)
 			{
-				LetzteRotDiagZeit = World->GetTimeSeconds();
-				const int32 Zweig = !bFoundTarget ? 0
+				LastRotDiagTime = World->GetTimeSeconds();
+				const int32 Branch = !bFoundTarget ? 0
 					: ((RotatorId == LocalPlayerId && bIsLocalUpdateNeeded) ? 1 : (bHasAuthority ? 2 : 3));
 				const FTransform& XfDiag = Transforms[i].GetTransform();
 				FVector DirDiag = TargetLocation - XfDiag.GetLocation();

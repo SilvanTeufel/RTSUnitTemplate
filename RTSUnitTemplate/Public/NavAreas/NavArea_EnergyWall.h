@@ -6,7 +6,7 @@
 #include "NavArea_EnergyWall.generated.h"
 
 /**
- * Spezifische NavArea für undurchdringliche Energy Walls.
+ * Specific NavArea for impenetrable energy walls.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UNavArea_EnergyWall : public UNavArea_Obstacle

@@ -28,20 +28,20 @@
  * live grid for the query-bounds math.
  */
 /**
- * Alles, was die Ausweichlogik von einem NACHBARN liest - als reiner Wertetyp.
- *
- * WOFUER: UUnitMovingAvoidanceProcessor las diese Angaben je Nachbar und je Bild direkt aus
- * dessen Fragmenten (FMassEntityView / GetFragmentDataChecked). Das sind Fremd-Entitaetszugriffe,
- * und genau sie sind der Grund, warum der Prozessor auf dem Spielthread festgenagelt ist: ein
- * paralleler Lauf liess den CurrentArchetype-Wettlauf auftreten, weil GetFragmentDataPtr den
- * Archetyp der ANDEREN Entitaet anfasst, waehrend ein anderer Thread sie verschieben kann.
- *
- * Mit dieser Tabelle liest die AvoidanceLoop nur noch (a) die Fragmente des eigenen Chunks und
- * (b) eine unveraenderliche Kopie. Das ist das Kriterium fuer ParallelForEachEntityChunk.
- *
- * Das Gitter allein reichte dafuer nicht: es liefert nur, WELCHE Entitaet in der Naehe ist, nicht
- * ihre Lage, Geschwindigkeit oder Ausdehnung.
- */
+  * Everything the avoidance logic reads from a NEIGHBOUR - as a pure value type.
+  *
+  * WHAT FOR: UUnitMovingAvoidanceProcessor read this data per neighbour and per frame directly from
+  * its fragments (FMassEntityView / GetFragmentDataChecked). These are foreign entity accesses,
+  * and exactly they are why the processor is pinned to the game thread: a
+  * parallel run provoked the CurrentArchetype race, because GetFragmentDataPtr touches the
+  * archetype of the OTHER entity while another thread may move it.
+  *
+  * With this table the AvoidanceLoop only reads (a) the fragments of its own chunk and
+  * (b) an immutable copy. That is the criterion for ParallelForEachEntityChunk.
+  *
+  * The grid alone was not enough for that: it only delivers WHICH entity is nearby, not
+  * its position, velocity or extent.
+  */
 struct FUnitObstacleAgentSnapshot
 {
 	FVector Location = FVector::ZeroVector;
@@ -55,10 +55,10 @@ struct FUnitObstacleAgentSnapshot
 	/** FMassAgentCharacteristicsFragment::GetPushWeight (1 without the fragment). */
 	float PushWeight = 1.f;
 
-	/** Gueltigkeitsmarke: ersetzt EntityManager.IsEntityValid, ohne den EntityManager anzufassen. */
+	/** Validity mark: replaces EntityManager.IsEntityValid without touching the EntityManager. */
 	int32 SerialNumber = 0;
 
-	/** 0 = Kreis, 1 = Pille. Als uint8 statt EMassColliderType, damit der Header leicht bleibt. */
+	/** 0 = circle, 1 = pill. uint8 instead of EMassColliderType so the header stays light. */
 	uint8 ColliderType = 0;
 
 	bool bOccupied = false;
@@ -80,17 +80,17 @@ public:
 	/** Copy the grid's mutable state. Game thread only. */
 	void Rebuild(const FNavigationObstacleHashGrid2D& Grid);
 
-	/** Tabelle der Nachbardaten leeren. Spielthread. */
+	/** Empty the neighbour data table. Game thread. */
 	void ResetAgents();
 
-	/** Einen Nachbarn eintragen. Spielthread, waehrend des Schnappschusses. */
+	/** Enter a neighbour. Game thread, during the snapshot. */
 	void AddAgent(const FMassEntityHandle Entity, const FUnitObstacleAgentSnapshot& Data);
 
 	/**
-	 * Nachbardaten nachschlagen. Von JEDEM Thread sicher, sobald der Schnappschuss steht.
-	 * Liefert nullptr, wenn die Entitaet beim Schnappschuss nicht vorhanden war - der Aufrufer
-	 * behandelt das wie das frueher vorangestellte IsEntityValid == false.
-	 */
+	  * Look up neighbour data. Safe from ANY thread once the snapshot is in place.
+	  * Returns nullptr if the entity did not exist at snapshot time - the caller
+	  * treats that like the formerly preceding IsEntityValid == false.
+	  */
 	FORCEINLINE const FUnitObstacleAgentSnapshot* FindAgent(const FMassEntityHandle Entity) const
 	{
 		if (!Agents.IsValidIndex(Entity.Index))
@@ -98,13 +98,13 @@ public:
 			return nullptr;
 		}
 		const FUnitObstacleAgentSnapshot& Entry = Agents[Entity.Index];
-		// Der Seriennummernvergleich faengt den Fall ab, dass der Index seit dem Schnappschuss an
-		// eine ANDERE Entitaet vergeben wurde. Ohne ihn wuerde ein Nachbar mit den Daten eines
-		// laengst zerstoerten Vorgaengers ausweichen.
+		// The serial number comparison catches the case that the index was given to
+		// a DIFFERENT entity since the snapshot. Without it a neighbour would avoid with the data of a
+		// long destroyed predecessor.
 		return (Entry.bOccupied && Entry.SerialNumber == Entity.SerialNumber) ? &Entry : nullptr;
 	}
 
-	/** Falsch, solange die Tabelle noch nie gefuellt wurde. */
+	/** False as long as the table has never been filled. */
 	FORCEINLINE bool HasAgentTable() const { return bAgentsBuilt; }
 
 	/** Cell lookup against the snapshot, mirroring FHierarchicalHashGrid2D::FindCell. */
@@ -124,10 +124,10 @@ private:
 	bool bBuilt = false;
 
 	/**
-	 * Indiziert ueber FMassEntityHandle::Index statt als TMap: ein Feldzugriff statt eines
-	 * Hashlaufs. Die Schleife schlaegt bis zu MaxObstacleResults Nachbarn je Einheit und Bild
-	 * nach - bei 510 Einheiten sind das Zehntausende Zugriffe, da zaehlt der Unterschied.
-	 */
+	  * Indexed via FMassEntityHandle::Index instead of as a TMap: one array access instead of a
+	  * hash lookup. The loop looks up up to MaxObstacleResults neighbours per unit and frame
+	  * - with 510 units that is tens of thousands of accesses, there the difference counts.
+	  */
 	TArray<FUnitObstacleAgentSnapshot> Agents;
 	bool bAgentsBuilt = false;
 };

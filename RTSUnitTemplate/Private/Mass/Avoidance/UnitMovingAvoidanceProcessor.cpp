@@ -2,6 +2,7 @@
 
 
 #include "Mass/Avoidance/UnitMovingAvoidanceProcessor.h"
+#include "Core/RTSLog.h"
 #include "Mass/Avoidance/UnitObstacleSnapshotSubsystem.h"
 #include "Avoidance/MassAvoidanceProcessors.h"
 #include "Avoidance/MassAvoidanceFragments.h"
@@ -438,7 +439,7 @@ UUnitMovingAvoidanceProcessor::UUnitMovingAvoidanceProcessor(): EntityQuery()
 	// Runs on Server + Client + Standalone (same as default)
 	ExecutionFlags = static_cast<uint8>(EProcessorExecutionFlags::Standalone | EProcessorExecutionFlags::Server | EProcessorExecutionFlags::Client);
 
-	// FRUEHER: bRequiresGameThreadExecution = true, mit dieser Begruendung -
+	// EARLIER: bRequiresGameThreadExecution = true, with this reasoning -
 	//   "Builds FMassEntityView over neighbouring obstacle entities and reads their velocity,
 	//    move-target and collider fragments - a cross-entity read like the state processors.
 	//    This was deliberately set to false once for throughput; that removed a de-facto
@@ -446,21 +447,21 @@ UUnitMovingAvoidanceProcessor::UUnitMovingAvoidanceProcessor(): EntityQuery()
 	//    combat. Correctness wins here; if the throughput is needed back, the obstacle data has
 	//    to come from the snapshot subsystem instead of live entity views."
 	//
-	// GENAU DAS ist jetzt geschehen (18.09.2026). UUnitObstacleSnapshotProcessor sammelt Lage,
-	// Blickrichtung, Geschwindigkeit, Bewegungszustand, Collider und Radius aller Hindernisse
-	// einmal je Bild auf dem Spielthread in FUnitObstacleAgentSnapshot. Die Schleife hier baut
-	// keine EntityView mehr ueber fremde Entitaeten und fasst den EntityManager nicht mehr an -
-	// damit ist die Ursache des CurrentArchetype-Wettlaufs beseitigt, nicht nur verdeckt.
+	// EXACTLY THAT has now happened (18.09.2026). UUnitObstacleSnapshotProcessor collects position,
+	// view direction, velocity, movement state, collider and radius of all obstacles
+	// once per frame on the game thread into FUnitObstacleAgentSnapshot. The loop here no longer builds
+	// an EntityView over foreign entities and no longer touches the EntityManager -
+	// so the cause of the CurrentArchetype race is eliminated, not just masked.
 	//
-	// SO WIRD ES RUECKGAENGIG GEMACHT: RTS.Avoidance.Parallel auf 0 setzen und neu starten.
-	// Das stellt den alten Zustand her, ohne den Schnappschuss abzubauen.
+	// HOW TO REVERT IT: set RTS.Avoidance.Parallel to 0 and restart.
+	// That restores the old state without dismantling the snapshot.
 	//
-	// Debugzeichnen erzwingt seriellen Lauf: DrawDebugLine ist nicht threadsicher. Der Schalter
-	// ist ECVF_Cheat und im Normalfall aus, die Abfrage kostet also nichts.
-	// Der Prozessorrumpf ist jetzt threadsicher, deshalb steht das hier fest auf false. Die
-	// Entscheidung parallel/seriell faellt dagegen JE DURCHLAUF in Execute - der Konstruktor laeuft
-	// beim Laden des Moduls, also bevor -ExecCmds oder die Konsole ueberhaupt gelesen werden, und
-	// ein dort gelesener Schalter waere nicht messbar.
+	// Debug drawing forces a serial run: DrawDebugLine is not thread safe. The switch
+	// is ECVF_Cheat and off in the normal case, so the query costs nothing.
+	// The processor body is now thread safe, so this is fixed at false here. The
+	// parallel/serial decision is instead made PER PASS in Execute - the constructor runs
+	// when the module loads, i.e. before -ExecCmds or the console are read at all, and
+	// a switch read there could not be measured.
 	bRequiresGameThreadExecution = false;
 }
 
@@ -513,7 +514,7 @@ void UUnitMovingAvoidanceProcessor::InitializeInternal(UObject& Owner, const TSh
 
 void UUnitMovingAvoidanceProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitMovingAvoidanceProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UUnitMovingAvoidanceProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitMovingAvoidanceProcessor);
 
 
@@ -534,22 +535,22 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 		return;
 	}
 
-	// DIE NACHBARTABELLE IST EINE ZWEITE, GETRENNTE BEDINGUNG.
+	// THE NEIGHBOUR TABLE IS A SECOND, SEPARATE CONDITION.
 	//
-	// IsValidSnapshot() prueft nur das GITTER. Die Fragmentdaten der Nachbarn stehen in einer
-	// eigenen Tabelle, die derselbe Prozessor fuellt. Faellt die aus - weil die Reihenfolge kippt,
-	// die Abfrage nichts mehr trifft oder der Prozessor nicht laeuft - liefert FindAgent fuer JEDEN
-	// Nachbarn nullptr. Die Ausweichrechnung haette dann schlicht KEINE Hindernisse mehr: die
-	// Einheiten liefen durcheinander, nichts wuerde abstuerzen, und im Profil saehe es wie ein
-	// weiterer Performancegewinn aus. Genau diese Sorte stiller Fehler hat heute schon dreimal
-	// Zeit gekostet, deshalb sagt sie hier einmal Bescheid.
+	// IsValidSnapshot() only checks the GRID. The neighbours' fragment data lives in an
+	// own table filled by the same processor. If that fails - because the order flips,
+	// the query no longer matches anything or the processor does not run - FindAgent returns nullptr
+	// for EVERY neighbour. The avoidance computation would then simply have NO obstacles: the
+	// units would run into each other, nothing would crash, and in the profile it would look like another
+	// performance gain. Exactly this kind of silent bug has cost time three times today,
+	// so it reports here once.
 	if (!ObstacleSnapshot->HasAgentTable())
 	{
-		static bool bSchonGemeldet = false;
-		if (!bSchonGemeldet)
+		static bool bAlreadyReported = false;
+		if (!bAlreadyReported)
 		{
-			bSchonGemeldet = true;
-			UE_LOG(LogTemp, Error,
+			bAlreadyReported = true;
+			UE_LOG(LogRTSMass, Error,
 				TEXT("[Avoidance] Nachbartabelle fehlt - UUnitObstacleSnapshotProcessor hat sie nicht ")
 				TEXT("gefuellt. Es wird NICHT ausgewichen. Reihenfolge und Abfrage dieses Prozessors pruefen."));
 		}
@@ -561,8 +562,8 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 		return;
 	}
 
-	// Der Rumpf steht EINMAL da und wird je nach Schalter parallel oder seriell ausgefuehrt.
-	// Zwei Kopien waeren 760 Zeilen Doppelung und damit die naechste Fehlerquelle.
+	// The body exists ONCE and is run parallel or serial depending on the switch.
+	// Two copies would be 760 lines of duplication and thus the next source of bugs.
 	auto AvoidanceLoop = [this, &EntityManager, ContextNavSubsystem, ObstacleSnapshot](FMassExecutionContext& Context)
 	{
 		const float DeltaTime = Context.GetDeltaTimeSeconds();
@@ -577,7 +578,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 		const TConstArrayView<FMassAvoidanceEntitiesToIgnoreFragment> EntitiesToIgnoreList = Context.GetFragmentView<FMassAvoidanceEntitiesToIgnoreFragment>();
 		const TConstArrayView<FMassMoveTargetFragment> MoveTargetList = Context.GetFragmentView<FMassMoveTargetFragment>();
 		const TConstArrayView<FMassCombatStatsFragment> CombatList = Context.GetFragmentView<FMassCombatStatsFragment>();
-		const TConstArrayView<FMassAgentCharacteristicsFragment> FlugCharList = Context.GetFragmentView<FMassAgentCharacteristicsFragment>();
+		const TConstArrayView<FMassAgentCharacteristicsFragment> FlightCharList = Context.GetFragmentView<FMassAgentCharacteristicsFragment>();
 		
 		const FMassMovingAvoidanceParameters* MovingAvoidanceParamsPtr = Context.GetConstSharedFragmentPtr<FMassMovingAvoidanceParameters>();
 		const FMassMovementParameters* MovementParamsPtr = Context.GetConstSharedFragmentPtr<FMassMovementParameters>();
@@ -602,8 +603,8 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			FVector Forward;
 			FMassNavigationObstacleItem ObstacleItem;
 			FVector::FReal SqDist;
-			// Zeigt in die unveraenderliche Schnappschusstabelle. Einmal nachgeschlagen statt
-			// zweimal: der Eintrag wird beim Aussortieren gebraucht UND beim Fuellen der Collider.
+			// Points into the immutable snapshot table. Looked up once instead of
+			// twice: the entry is needed when sorting out AND when filling the colliders.
 			const FUnitObstacleAgentSnapshot* Agent = nullptr;
 		};
 		TArray<FSortedObstacle, TFixedAllocator<UE::UnitMassAvoidance::MaxObstacleResults>> ClosestObstacles;
@@ -647,17 +648,17 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			const bool bHasAttack = DoesEntityHaveTag(EntityManager, Context.GetEntity(EntityIt), FMassStateAttackTag::StaticStruct());
 			const bool bIsStationaryAttack = bHasAttack && CombatList.IsValidIndex(EntityIt) && !CombatList[EntityIt].bCanMoveWhileAttacking;
 
-			// Im Leerlauf und schon am Ziel heisst stehen, auch wenn die Aktion noch auf Move steht -
-			// so beginnen im Level platzierte Einheiten (Ziel = eigener Standort). Ohne diese Pruefung
-			// wichen sie beim Spielstart einander aus und rutschten wackelnd auseinander, bis ein
-			// erster Befehl kam. Laeuft eine Leerlauf-Einheit zu ihrem Platz zurueck, ist sie nicht
-			// am Ziel und weicht weiter aus. Ueberlappungen loest weiterhin der UUnitSeparationProcessor.
-			const bool bStehtMitMoveAktion = bChunkIdle
+			// Idle and already at the target means standing, even if the action is still Move -
+			// this is how units placed in the level start (target = own location). Without this check
+			// they avoided each other at game start and slid apart wobbling until a
+			// first order came. If an idle unit walks back to its spot, it is not
+			// at the target and keeps avoiding. Overlaps are still resolved by UUnitSeparationProcessor.
+			const bool bIdleWithMoveAction = bChunkIdle
 				&& MoveTarget.GetCurrentAction() == EMassMovementAction::Move
 				&& FVector::DistSquared2D(MoveTarget.Center, LocationList[EntityIt].GetTransform().GetLocation())
 					<= FMath::Square(FMath::Max(MoveTarget.SlackRadius, 50.f));
 
-			if (MoveTarget.GetCurrentAction() == EMassMovementAction::Animate || MoveTarget.GetCurrentAction() == EMassMovementAction::Stand || bIsStationaryAttack || bStehtMitMoveAktion)
+			if (MoveTarget.GetCurrentAction() == EMassMovementAction::Animate || MoveTarget.GetCurrentAction() == EMassMovementAction::Stand || bIsStationaryAttack || bIdleWithMoveAction)
 			{
 				continue;
 			}
@@ -682,10 +683,10 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 
 			const FVector AgentLocation = Location.GetTransform().GetTranslation();
 
-			// Flieger weichen Gebaeuden, WallTowers und Bodeneinheiten nicht aus (10.11.2026): sie fliegen
-			// darueber. Tief fliegende Einheiten lagen innerhalb der Projektionshoehe und wurden an
-			// Turmringen und Gebaeuden zurueckgedrueckt. Untereinander trennt sie der UnitSeparationProcessor.
-			if (FlugCharList.Num() > 0 && FlugCharList[EntityIt].bIsFlying)
+			// Fliers do not avoid buildings, WallTowers and ground units (10.11.2026): they fly
+			// over them. Low-flying units were within the projection height and got pushed back at
+			// tower rings and buildings. Among themselves UnitSeparationProcessor separates them.
+			if (FlightCharList.Num() > 0 && FlightCharList[EntityIt].bIsFlying)
 			{
 				continue;
 			}
@@ -708,10 +709,10 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			// Vehicles (tagged BoxCollision) get the 19.12.2026 avoidance changes (real goal distance, clearance steering);
 			// infantry keeps its old crowd behaviour - with them on for everybody, marching groups wobbled (yaw reversals x3).
 			// "Vehicle" = big unit: a tagged box, or at least twice a soldier's push weight (robots without a box).
-			const bool bSelfHasBox = FlugCharList.Num() > 0 && FlugCharList[EntityIt].bUseBoxComponent
-				&& FlugCharList[EntityIt].BoxExtent.X > KINDA_SMALL_NUMBER && FlugCharList[EntityIt].BoxExtent.Y > KINDA_SMALL_NUMBER;
+			const bool bSelfHasBox = FlightCharList.Num() > 0 && FlightCharList[EntityIt].bUseBoxComponent
+				&& FlightCharList[EntityIt].BoxExtent.X > KINDA_SMALL_NUMBER && FlightCharList[EntityIt].BoxExtent.Y > KINDA_SMALL_NUMBER;
 			const bool bSelfIsVehicle = bSelfHasBox
-				|| (FlugCharList.Num() > 0 && FlugCharList[EntityIt].GetPushWeight() >= RTSPushWeight::HeavyRatio);
+				|| (FlightCharList.Num() > 0 && FlightCharList[EntityIt].GetPushWeight() >= RTSPushWeight::HeavyRatio);
 			// Clearance steering, added after the start/end-of-path scaling (see RTS.Avoid.ClearanceGain).
 			FVector ClearanceForce = FVector::ZeroVector;
 
@@ -1058,7 +1059,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 			FVector::FReal SelfAvoidRadius = RadiusFragment.Radius;
 			if (CVarRTS_AvoidUseBoxRadius.GetValueOnAnyThread() != 0 && bSelfHasBox)
 			{
-				const FVector& Box = FlugCharList[EntityIt].BoxExtent;
+				const FVector& Box = FlightCharList[EntityIt].BoxExtent;
 				if (Box.X > KINDA_SMALL_NUMBER && Box.Y > KINDA_SMALL_NUMBER)
 				{
 					SelfAvoidRadius = FMath::Max<FVector::FReal>(SelfAvoidRadius, 0.5 * (Box.X + Box.Y));
@@ -1090,14 +1091,13 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 					continue;
 				}
 
-				// Nachbardaten aus dem Schnappschuss statt aus der lebenden Entitaet. Ein
-				// fehlender Eintrag bedeutet dasselbe wie frueher IsEntityValid == false: die
-				// Entitaet war zum Zeitpunkt des Schnappschusses nicht da (oder der Index wurde
-				// inzwischen neu vergeben, was die Seriennummer abfaengt).
+				// Neighbour data from the snapshot instead of the live entity. A
+				// missing entry means the same as IsEntityValid == false used to: the
+				// entity was not there at snapshot time (or the index has since been
+				// reassigned, which the serial number catches).
 				const FUnitObstacleAgentSnapshot* OtherAgent = ObstacleSnapshot->FindAgent(OtherEntity.Entity);
 				if (OtherAgent == nullptr)
 				{
-					UE_LOG(LogAvoidanceObstacles, VeryVerbose, TEXT("Close entity is invalid, skipped."));
 					continue;
 				}
 
@@ -1151,7 +1151,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 
 			// Fill collider list from close agents
 			Colliders.Reset();
-			const float SelfPushWeight = FlugCharList.Num() > 0 ? FlugCharList[EntityIt].GetPushWeight() : 1.f;
+			const float SelfPushWeight = FlightCharList.Num() > 0 ? FlightCharList[EntityIt].GetPushWeight() : 1.f;
 			const float HeavyMinPredictiveShare = FMath::Clamp(CVarRTS_HeavyMinPredictiveAvoidShare.GetValueOnAnyThread(), 0.f, 1.f);
 			for (int32 Index = 0; Index < ClosestObstacles.Num(); Index++)
 			{
@@ -1163,10 +1163,10 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 
 				FSortedObstacle& Obstacle = ClosestObstacles[Index];
 
-				// Alles aus dem Schnappschuss - der Zeiger steht seit dem Aussortieren fest und
-				// wurde dort bereits auf Gueltigkeit geprueft. Frueher stand hier eine
-				// FMassEntityView ueber eine FREMDE Entitaet, und genau die hat diesen Prozessor
-				// auf dem Spielthread festgehalten.
+				// Everything from the snapshot - the pointer is fixed since sorting out and
+				// was already checked for validity there. This used to be an
+				// FMassEntityView over a FOREIGN entity, and exactly that kept this processor
+				// on the game thread.
 				const FUnitObstacleAgentSnapshot& Other = *Obstacle.Agent;
 				const int32 FirstNewCollider = Colliders.Num();
 				const FVector OtherVelocity = Other.Velocity;
@@ -1178,7 +1178,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				{
 					if (Other.bHasCollider)
 					{
-						if (Other.ColliderType == 0) // Kreis
+						if (Other.ColliderType == 0) // Circle
 						{
 							FCollider& Collider = Colliders.Add_GetRef(FCollider{});
 							Collider.Velocity = OtherVelocity;
@@ -1187,7 +1187,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 							Collider.Radius = Other.ColliderRadius;
 							Collider.Location = Obstacle.LocationCached;
 						}
-						else // Pille
+						else // Pill
 						{
 							FCollider& Collider = Colliders.Add_GetRef(FCollider{});
 							Collider.Velocity = OtherVelocity;
@@ -1414,13 +1414,10 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 				? CVarRTS_ClientMovingAvoidanceForceScale.GetValueOnAnyThread() : 1.f;
 			Force.Value = UE::MassNavigation::ClampVector(SteeringForce, MaxSteerAccel) * ClientMoveAvoidScale; // Assume unit mass
 
-			if (CVarRTS_AvoidDiag.GetValueOnAnyThread() != 0 && FlugCharList.Num() > 0 && FlugCharList[EntityIt].bUseBoxComponent
+			if (CVarRTS_AvoidDiag.GetValueOnAnyThread() != 0 && FlightCharList.Num() > 0 && FlightCharList[EntityIt].bUseBoxComponent
 				&& FMath::Fmod(CurrentTime, 0.25) < DeltaTime)
 			{
 				const FVector AgentPart = SteeringForce - OldSteeringForce;
-				UE_LOG(LogTemp, Warning, TEXT("[AvoidDiag] raw=%d e=%d speed=%.0f desVel=%.0f maxAcc=%.0f radius=%.0f reach=%.0f close=%d colliders=%d agentForce=(%.0f,%.0f) final=(%.0f,%.0f) startScale=%.2f endScale=%.2f"),
-					CloseEntities.Num(), Entity.Index, AgentVelocity.Size2D(), DesVel.Size2D(), MaxSteerAccel, SelfAvoidRadius, DetectionDistance,
-					ClosestObstacles.Num(), Colliders.Num(), AgentPart.X, AgentPart.Y, Force.Value.X, Force.Value.Y, NearStartScaling, NearEndScaling);
 			}
 
 #if WITH_MASSGAMEPLAY_DEBUG
@@ -1447,8 +1444,8 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 		}
 	};
 
-	// Debugzeichnen erzwingt den seriellen Weg: DrawDebugLine ist nicht threadsicher.
-	// Der Schalter ist ECVF_Cheat und im Normalfall aus, die Abfrage kostet nichts.
+	// Debug drawing forces the serial path: DrawDebugLine is not thread safe.
+	// The switch is ECVF_Cheat and off in the normal case, the query costs nothing.
 	const bool bParallel = CVarRTS_AvoidanceParallel.GetValueOnAnyThread() != 0
 		&& !UE::UnitMassAvoidance::Tweakables::bUseDrawDebugHelpers;
 
@@ -1458,7 +1455,7 @@ QUICK_SCOPE_CYCLE_COUNTER(UMassMovingAvoidanceProcessor);
 	}
 	else
 	{
-		// Seriell: RTS.Avoidance.Parallel 0 oder ai.mass.avoidance.UseDrawDebugHelpers an.
+		// Serial: RTS.Avoidance.Parallel 0 or ai.mass.avoidance.UseDrawDebugHelpers on.
 		EntityQuery.ForEachEntityChunk(Context, AvoidanceLoop);
 	}
 }

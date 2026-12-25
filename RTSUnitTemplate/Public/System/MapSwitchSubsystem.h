@@ -6,8 +6,8 @@
 #include "MapSwitchSubsystem.generated.h"
 
 /**
- * Subsystem zur Verwaltung aktivierter MapSwitch-Tags pro Map.
- * Persistiert während der laufenden Session über Level-Travels hinweg.
+ * Subsystem for managing activated MapSwitch tags per map.
+ * Persists during the running session across level travels.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UMapSwitchSubsystem : public UGameInstanceSubsystem
@@ -21,17 +21,17 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Map Switch")
     bool IsSwitchEnabledForMap(const FString& MapLongPackageName, FName SwitchTag) const;
 
-    // Export für SaveGame: kopiert internen Zustand in serialisierbare Map
+    // Export for SaveGame: copies internal state into a serializable map
     void ExportStateForSave(TMap<FString, TArray<FName>>& OutMap) const;
 
-    // Import aus SaveGame: setzt internen Zustand
+    // Import from SaveGame: sets internal state
     void ImportStateFromSave(const TMap<FString, TArray<FName>>& InMap);
 
 private:
-    // Map-Key wird intern normalisiert (Asset-Name ohne PIE-Präfix)
+    // The map key is normalized internally (asset name without PIE prefix)
     FString NormalizeMapKey(const FString& MapIdentifier) const;
 
-    // Key: normalisierter Mapname (z.B. "LevelFive"), Value: aktivierte Switch-Tags
-    // Kein UPROPERTY, da verschachtelte Container von UHT nicht unterstützt werden und keine GC/Reflection nötig ist.
+    // Key: normalized map name (e.g. "LevelFive"), Value: activated switch tags
+    // No UPROPERTY, because nested containers are not supported by UHT and no GC/reflection is needed.
     TMap<FString, TSet<FName>> EnabledSwitchTagsByMap;
 };

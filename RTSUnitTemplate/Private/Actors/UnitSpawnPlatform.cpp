@@ -120,7 +120,7 @@ void AUnitSpawnPlatform::UpdateUnitPositions()
 	for (int i = 0; i < SpawnedUnits.Num(); ++i)
 	{
 		AUnitBase* Unit = SpawnedUnits[i];
-		if (Unit && Unit->IsOnPlattform && !Unit->IsDragged)
+		if (Unit && Unit->IsOnPlatform && !Unit->IsDragged)
 		{
 			FVector Offset = FVector(0.0f, UnitSpacing * i, 0.0f);
 			FVector RotatedOffset = QuatRotation.RotateVector(Offset);
@@ -152,7 +152,7 @@ void AUnitSpawnPlatform::ReSpawnUnits()
 		for (int Index = 0; Index < NumUnits; ++Index)
 		{
 			AUnitBase* Unit = SpawnedUnits[Index];
-			if (Unit && !Unit->IsOnPlattform)
+			if (Unit && !Unit->IsOnPlatform)
 			{
 				FVector Offset = FVector(0.0f, UnitSpacing * Index, 0.0f); // Offset for each unit
 				FVector RotatedOffset = QuatRotation.RotateVector(Offset); // Rotate the offset according to the platform's rotation
@@ -254,7 +254,7 @@ int NewTeamId, AWaypoint* Waypoint, int UIndex)
 		
 		UnitBase->UnitState = SpawnParameter.State;
 		UnitBase->UnitStatePlaceholder = SpawnParameter.StatePlaceholder;
-		UnitBase->IsOnPlattform = true;
+		UnitBase->IsOnPlatform = true;
 		
 		UGameplayStatics::FinishSpawningActor(
 		 Cast<AActor>(UnitBase), 

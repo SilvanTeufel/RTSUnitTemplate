@@ -6,7 +6,7 @@
 #include "GameFramework/GameState.h"
 #include "Core/WorkerData.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
-#include "GameModes/FullProceduralMapComponent.h"
+#include "Procedural/FullProceduralMapComponent.h"
 #include "ResourceGameState.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnKillCountChanged, int32, NewCount);
@@ -185,19 +185,19 @@ public:
 	FTimerHandle ProceduralDecorationTimer;
 
 	/**
-	 * Gefallene Einheiten je Team - Index ist die TeamId.
+	 * Fallen units per team - the index is the TeamId.
 	 *
-	 * Bewusst "Verluste je Team" und nicht "Abschuesse je Team": der Todespfad
-	 * (AUnitBase::DeadEffectsAndEvents -> ARTSGameModeBase::CheckWinLoseCondition) kennt nur
-	 * die sterbende Einheit, keinen Verursacher. Eine Zuordnung zum Toeter gaebe es nur mit
-	 * einer neuen Schadensquelle quer durch Projektile, Faehigkeiten und Effektflaechen.
+	 * Deliberately "losses per team" and not "kills per team": the death path
+	 * (AUnitBase::DeadEffectsAndEvents -> ARTSGameModeBase::CheckWinLoseCondition) only knows
+	 * the dying unit, no causer. An attribution to the killer would only exist with
+	 * a new damage source across projectiles, abilities and effect areas.
 	 *
-	 * Fuer die Anzeige reicht das: GetKillsForTeam() summiert die Verluste aller ANDEREN
-	 * Teams. In einem Survival mit einem Spielerteam gegen die Xeno ist das genau die Zahl,
-	 * die der Spieler als "erledigte Gegner" erwartet.
+	 * For the display this is enough: GetKillsForTeam() sums the losses of all OTHER
+	 * teams. In a survival with one player team against the Xeno this is exactly the number
+	 * the player expects as "defeated enemies".
 	 *
-	 * Liegt im GameState und nicht im GameMode, weil der GameMode auf dem Client gar nicht
-	 * existiert - die Anzeige wuerde dort sonst leer bleiben.
+	 * Lives in the GameState and not in the GameMode, because the GameMode does not exist on the client
+	 * at all - the display would otherwise stay empty there.
 	 */
 	UPROPERTY(ReplicatedUsing = OnRep_TeamUnitsLost, VisibleAnywhere, BlueprintReadOnly, Category = "RTSUnitTemplate")
 	TArray<int32> TeamUnitsLost;
@@ -205,22 +205,22 @@ public:
 	UFUNCTION()
 	void OnRep_TeamUnitsLost();
 
-	/** Feuert auf dem Server UND auf jedem Client, sobald sich die Zahl aendert. */
+	/** Fires on the server AND on every client as soon as the number changes. */
 	UPROPERTY(BlueprintAssignable, Category = "RTSUnitTemplate")
 	FOnKillCountChanged OnKillCountChanged;
 
-	/** Nur auf dem Server aufrufen - der Rest laeuft ueber die Replikation. */
+	/** Call on the server only - the rest goes via replication. */
 	void AddUnitLoss(int32 TeamId);
 
-	/** Erledigte Gegner aus Sicht von MyTeamId: die Verluste aller anderen Teams. */
+	/** Defeated enemies from MyTeamId's point of view: the losses of all other teams. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "RTSUnitTemplate")
 	int32 GetKillsForTeam(int32 MyTeamId) const;
 
-	/** Verluste des eigenen Teams - fuer eine "gefallen/erledigt"-Anzeige. */
+	/** Losses of the own team - for a "fallen/defeated" display. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "RTSUnitTemplate")
 	int32 GetLossesForTeam(int32 MyTeamId) const;
 
 private:
-	/** Merkt sich je Client die zuletzt gemeldete Zahl, damit OnRep nicht doppelt feuert. */
-	int32 ZuletztGemeldeteAbschuesse = -1;
+	/** Remembers per client the last reported number, so OnRep does not fire twice. */
+	int32 LastReportedKills = -1;
 };

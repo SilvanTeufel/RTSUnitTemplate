@@ -376,6 +376,45 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	float CollisionRadius = 0.f;
+
+	/**
+	 * Ground targets normally count as hit as soon as the shot is above them in the plane - the height is
+	 * ignored on purpose (UMassProjectileImpactProcessor, fix of 23.08.2026 for hovering shooters).
+	 * A shot fired straight down from a high flyer (Bomber Bumblebee, FlyHeight 900) then "hits" in the
+	 * very frame it spawns and is never seen. On: ground targets get the same height band as flying
+	 * targets (hit radius + body height), so the shot has to come down to them first. Off by default.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
+	bool bCheckHeightOnGroundTargets = false;
+
+	/**
+	 * Ground shock wave at the impact, drawn by a material (same decal as the buildings' death wave, e.g.
+	 * MI/M_DeathShockwave_AH) instead of a particle ring. Fired by the server on a unit hit, wall hit and ground hit
+	 * and shown on every machine that can see the spot. Several hits of one shell close together make one wave.
+	 * Empty = none.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|ImpactShockwave")
+	TObjectPtr<UMaterialInterface> ImpactShockwaveMaterial = nullptr;
+
+	/** Radius (uu) the ring runs out to. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|ImpactShockwave", meta = (ClampMin = "50.0"))
+	float ImpactShockwaveRadius = 800.f;
+
+	/** Seconds until the ring has run out. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|ImpactShockwave", meta = (ClampMin = "0.1"))
+	float ImpactShockwaveDuration = 1.2f;
+
+	/** Strength of the dust ring (material parameter Strength, 1 = a large building's death wave). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|ImpactShockwave", meta = (ClampMin = "0.0"))
+	float ImpactShockwaveStrength = 0.5f;
+
+	/** Width of the ring (material parameter RingWidth, 450 = a large building's death wave). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|ImpactShockwave", meta = (ClampMin = "10.0"))
+	float ImpactShockwaveRingWidth = 200.f;
+
+	/** Projection depth of the decal (uu, up and down from the impact). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|ImpactShockwave", meta = (ClampMin = "10.0"))
+	float ImpactShockwaveDepth = 1500.f;
 	
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate")
 	void FlyToUnitTarget(float DeltaSeconds);

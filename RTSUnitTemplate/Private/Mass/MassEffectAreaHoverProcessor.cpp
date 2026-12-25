@@ -9,7 +9,7 @@
 #include "Actors/EffectArea.h"
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Mass/Abilitys/EffectAreaVisualManager.h"
+#include "Mass/Abilities/EffectAreaVisualManager.h"
 #include "MassReplicationFragments.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 

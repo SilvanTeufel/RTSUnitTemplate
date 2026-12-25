@@ -5,9 +5,9 @@
 #include "Net/UnrealNetwork.h"
 #include "Widgets/LoadingWidget.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
-#include "GameModes/RTSProceduralTerrain.h"
+#include "Procedural/RTSProceduralTerrain.h"
 #include "TimerManager.h"
-#include "Subsystems/UnitVisualManager.h"
+#include "System/UnitVisualManager.h"
 
 const TArray<FLinearColor>& AResourceGameState::GetPlayerColorPalette()
 {
@@ -244,30 +244,30 @@ void AResourceGameState::AddUnitLoss(int32 TeamId)
 		return;
 	}
 
-	// Der Index IST die TeamId, deshalb bis dorthin auffuellen statt anzuhaengen - sonst
-	// zeigt ein spaeter auftretendes Team auf den Zaehler eines anderen.
+	// The index IS the TeamId, so fill up to there instead of appending - otherwise
+	// a team appearing later points to another one's counter.
 	if (TeamUnitsLost.Num() <= TeamId)
 	{
 		TeamUnitsLost.SetNumZeroed(TeamId + 1);
 	}
 	TeamUnitsLost[TeamId]++;
 
-	// OnRep laeuft nur auf den Clients; auf dem Server (und im Einzelspieler) muss der
-	// Aufruf von Hand kommen, sonst sieht der Host seine eigene Zahl nie.
+	// OnRep only runs on the clients; on the server (and in single player) the
+	// call has to come by hand, otherwise the host never sees his own number.
 	OnRep_TeamUnitsLost();
 }
 
 int32 AResourceGameState::GetKillsForTeam(int32 MyTeamId) const
 {
-	int32 Summe = 0;
+	int32 Sum = 0;
 	for (int32 i = 0; i < TeamUnitsLost.Num(); ++i)
 	{
 		if (i != MyTeamId)
 		{
-			Summe += TeamUnitsLost[i];
+			Sum += TeamUnitsLost[i];
 		}
 	}
-	return Summe;
+	return Sum;
 }
 
 int32 AResourceGameState::GetLossesForTeam(int32 MyTeamId) const
@@ -277,15 +277,15 @@ int32 AResourceGameState::GetLossesForTeam(int32 MyTeamId) const
 
 void AResourceGameState::OnRep_TeamUnitsLost()
 {
-	// Die Zahl haengt am Team des lokalen Spielers - ohne ihn gibt es nichts zu melden
-	// (dedizierter Server).
-	UWorld* Welt = GetWorld();
-	if (!Welt)
+	// The number depends on the local player's team - without him there is nothing to report
+	// (dedicated server).
+	UWorld* WorldPtr = GetWorld();
+	if (!WorldPtr)
 	{
 		return;
 	}
 
-	for (FConstPlayerControllerIterator It = Welt->GetPlayerControllerIterator(); It; ++It)
+	for (FConstPlayerControllerIterator It = WorldPtr->GetPlayerControllerIterator(); It; ++It)
 	{
 		ACameraControllerBase* PC = Cast<ACameraControllerBase>(It->Get());
 		if (!PC || !PC->IsLocalPlayerController())
@@ -293,11 +293,11 @@ void AResourceGameState::OnRep_TeamUnitsLost()
 			continue;
 		}
 
-		const int32 Jetzt = GetKillsForTeam(PC->SelectableTeamId);
-		if (Jetzt != ZuletztGemeldeteAbschuesse)
+		const int32 NowSeconds = GetKillsForTeam(PC->SelectableTeamId);
+		if (NowSeconds != LastReportedKills)
 		{
-			ZuletztGemeldeteAbschuesse = Jetzt;
-			OnKillCountChanged.Broadcast(Jetzt);
+			LastReportedKills = NowSeconds;
+			OnKillCountChanged.Broadcast(NowSeconds);
 		}
 		return;
 	}

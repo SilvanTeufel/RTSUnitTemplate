@@ -38,41 +38,41 @@ protected:
     FVector NavMeshProjectionExtent = FVector(100.0f, 100.0f, 500.0f);
 
     // --------------------------------------------------------------------------------------------
-    // Ankunftsschutz im Pfadmodus.
+    // Arrival protection in path mode.
     //
-    // Fuer die Spieler-Direktsteuerung gibt es diesen Schutz laengst (siehe FMassDirectControlTag
-    // weiter unten in der cpp): am Ziel wird nicht weitergelenkt, sonst schiesst die Einheit
-    // darueber hinaus, dreht um und pendelt um den Punkt. Im Pfadmodus fehlte er - dort wurde bei
-    // Ankunft nur der Pfad zurueckgesetzt, die Sollgeschwindigkeit blieb aber gesetzt und zeigte
-    // weiter auf den Punkt, auf dem die Einheit schon stand.
+    // For the player's direct control this protection has long existed (see FMassDirectControlTag
+    // further down in the cpp): at the target no further steering, otherwise the unit overshoots,
+    // turns around and oscillates around the point. In path mode it was missing - there only the path
+    // was reset on arrival, but the desired velocity stayed set and kept pointing
+    // at the point the unit was already standing on.
     //
-    // Gemessen am 29.08.2026: bei blockierten Arbeitern zeigt das Soll fast exakt entgegen der
-    // Fahrtrichtung (Kosinus -0,90) und die Beschleunigung loescht die laufende Bewegung je Takt
-    // vollstaendig aus (Aenderung 98 bei Geschwindigkeit 97).
+    // Measured on 29.08.2026: for blocked workers the desired velocity points almost exactly against the
+    // travel direction (cosine -0.90) and the acceleration cancels the current movement every tick
+    // completely (change 98 at speed 97).
     // --------------------------------------------------------------------------------------------
     UPROPERTY(EditAnywhere, Category = "Navigation|Ankunft")
     bool bArrivalGuardInPathMode = true;
 
     /**
-     * Der Ankunftsradius muss mindestens die Strecke abdecken, die eine Einheit in EINEM Takt
-     * zuruecklegt - sonst springt sie bei niedriger Bildrate darueber hinweg, ohne den Punkt je
-     * zu erreichen, und pendelt endlos. Gemessen: bei 10 FPS sind das rund 45 Einheiten, bei
-     * 52 FPS noch rund 8. Der Faktor gibt den Sicherheitsaufschlag auf diese Schrittweite.
-     */
+      * The arrival radius must cover at least the distance a unit covers in ONE tick
+      * - otherwise at a low frame rate it jumps over it without ever reaching
+      * the point and oscillates endlessly. Measured: at 10 FPS that is about 45 units, at
+      * 52 FPS still about 8. The factor gives the safety margin on this step size.
+      */
     UPROPERTY(EditAnywhere, Category = "Navigation|Ankunft", meta = (ClampMin = "1.0", UIMax = "3.0"))
     float ArrivalRadiusStepFactor = 1.5f;
     
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
     float ExecutionInterval = 0.1f;
     
-    // Zaehler fuer die Diagnose in RequestPathfindingAsync: wie oft ein brauchbarer Teilpfad
-    // verworfen wird, weil die Einheit nicht in einer Energiewand steht. Bewusst KEIN static -
-    // ein prozesslanger Zaehler ueberlebt den Wechsel der PIE-Sitzung und verfaelscht die Messung.
-    // Geteilter Zeiger, weil die Pfadsuche auf einem Hintergrund-Thread laeuft: die Lambda erfasst
-    // eine Kopie des Zeigers und haelt den Zaehler am Leben, ohne `this` einzufangen.
-    TSharedPtr<FThreadSafeCounter, ESPMode::ThreadSafe> AusweichVerwurfZaehler;
+    // Counter for the diagnostics in RequestPathfindingAsync: how often a usable partial path
+    // is discarded because the unit is not standing in an energy wall. Deliberately NOT static -
+    // a process-lifetime counter survives the change of the PIE session and distorts the measurement.
+    // Shared pointer because pathfinding runs on a background thread: the lambda captures
+    // a copy of the pointer and keeps the counter alive without capturing `this`.
+    TSharedPtr<FThreadSafeCounter, ESPMode::ThreadSafe> EvadeDiscardCounter;
 
-    void RequestPathfindingAsync(FMassEntityHandle Entity, FVector StartLocation, FVector EndLocation, bool bAutoRepath = false);
+    void RequestPathfindingAsync(FMassEntityHandle Entity, FVector StartLocation, FVector EndLocation, bool bAutoRepath = false, int32 GapPassClass = 0);
     void ResetPathfindingFlagDeferred(FMassEntityHandle Entity);
 
 private:
@@ -84,18 +84,18 @@ private:
     float PathWaypointAcceptanceRadius = 100.f; // Example value, adjust as needed
 
     /**
-     * Ab welcher Zielverschiebung ein NEUER Pfad angefordert wird.
-     *
-     * Vorher wurde exakt verglichen (`PathTargetLocation != FinalDestination`). Beim Verfolgen
-     * eines Gegners verschiebt sich das Ziel jeden Takt, der Vergleich war also praktisch immer
-     * wahr - jede Runde neue Pfadsuche, und solange die laeuft, wird die Geschwindigkeit auf null
-     * gesetzt ("kein blindes Vorwaertslaufen"). Die Einheit stand damit dauerhaft still, obwohl
-     * ihr MoveTarget volles Tempo trug: gemessen SollTempo 900 bei Versatz 0, Pfad nie ueber zwei
-     * Punkte hinaus. Das war die Ursache von "Kampfeinheiten laufen auf der Stelle".
-     *
-     * 250 ist bewusst grosszuegig: kleiner als jede sinnvolle Angriffsreichweite der Fernkaempfer
-     * und gross genug, dass ein normal laufender Gegner nicht bei jedem Schritt neu planen laesst.
-     */
+      * The target shift from which a NEW path is requested.
+      *
+      * Previously the comparison was exact (`PathTargetLocation != FinalDestination`). When chasing
+      * an enemy the target moves every tick, so the comparison was practically always
+      * true - a new path search every round, and while that runs the velocity is set to zero
+      * ("no blind forward walking"). The unit therefore stood still permanently although
+      * its MoveTarget carried full speed: measured TargetSpeed 900 at displacement 0, path never beyond two
+      * points. That was the cause of "combat units running on the spot".
+      *
+      * 250 is deliberately generous: smaller than any sensible attack range of the ranged units
+      * and large enough that a normally walking enemy does not force replanning at every step.
+      */
     UPROPERTY(EditDefaultsOnly, Category = "Movement", meta=(ClampMin="0.0"))
     float PathRetargetTolerance = 250.f;
 

@@ -158,15 +158,15 @@ void AWaypoint::OnPlayerEnter(UPrimitiveComponent* OverlapComponent,
 			ActualCharacter->UnitState != UnitData::Pause &&
 			ActualCharacter->UnitState != UnitData::Run
 			) {
-			// Nur Einheiten, die in der Spawn-Tabelle dafuer markiert sind (bPreventIdling),
-			// werden hier auf Patrouille geschickt.
+			// Only units marked for it in the spawn table (bPreventIdling)
+			// are sent on patrol here.
 			//
-			// Vorher genuegte das Betreten des Bereichs. Idle steht nicht in der Ausschlussliste
-			// oben, also wurde JEDE herumstehende Einheit im Auslösebereich nach PatrolRandom
-			// geschoben - und weil Idle-Einheiten zu StoredLocation zurücklaufen, verliessen und
-			// betraten sie den Bereich staendig neu. Es traf auch Spielereinheiten, die nur
-			// zufaellig an einem Wegpunkt vorbeiliefen. Der Haken sitzt an der Spawn-Zeile, damit
-			// pro Trupp entschieden werden kann, wer patrouillieren soll.
+			// Previously entering the area was enough. Idle is not in the exclusion list
+			// above, so EVERY unit standing around in the trigger area was pushed to PatrolRandom
+			// - and because idle units run back to StoredLocation, they constantly left and
+			// re-entered the area. It also hit player units that only
+			// happened to walk past a waypoint. The checkbox sits on the spawn row so that
+			// it can be decided per squad who should patrol.
 			if(PatrolCloseToWaypoint && ActualCharacter->bPreventIdling)
 			{
 				//SetupTimerFunction();

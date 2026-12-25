@@ -57,14 +57,14 @@ namespace
 namespace
 {
 	/**
-	 * Laeuft ueber alle PCG-Instanzen und entfernt die, fuer die Test(Ort) wahr ist.
+	 * Runs over all PCG instances and removes those for which Test(location) is true.
 	 *
-	 * Gemeinsamer Rumpf von Radius- und Box-Variante. Der Kommentar der Radius-Variante erklaert,
-	 * warum hier ueber ISM-Komponenten und nicht ueber Aktoren gelaufen wird: PCG-Partitionsaktoren
-	 * haben ueberhaupt keine Kollision, ein Physik-Overlap findet sie also nie.
+	 * Shared body of the radius and box variants. The comment of the radius variant explains
+	 * why this runs over ISM components and not over actors: PCG partition actors
+	 * have no collision at all, so a physics overlap never finds them.
 	 */
 	template <typename FTest>
-	int32 EntferneInstanzen(const UWorld* World, FTest&& Test)
+	int32 RemoveInstances(const UWorld* World, FTest&& Test)
 	{
 		int32 TotalRemoved = 0;
 		for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
@@ -79,7 +79,7 @@ namespace
 
 			const FTransform ComponentToWorld = ISM->GetComponentTransform();
 
-			// Erst sammeln, dann absteigend entfernen: RemoveInstance verschiebt die Indizes.
+			// Collect first, then remove in descending order: RemoveInstance shifts the indices.
 			TArray<int32> ToRemove;
 			const int32 InstanceCount = ISM->GetInstanceCount();
 			for (int32 Index = 0; Index < InstanceCount; ++Index)
@@ -139,18 +139,18 @@ int32 UPCGClearingBlueprintLibrary::ClearPCGInstancesInBox(
 		return 0;
 	}
 
-	// Der Test laeuft im EIGENEN Raum der Box, nicht achsenparallel in der Welt. Eine Wand liegt
-	// fast immer schraeg zwischen ihren Tuermen; eine achsenparallele Huelle darum waere bei 45
-	// Grad doppelt so breit wie die Wand und wuerde die Bepflanzung daneben mitnehmen.
+	// The test runs in the box's OWN space, not axis-aligned in the world. A wall almost always
+	// lies diagonally between its towers; an axis-aligned hull around it would be twice as wide
+	// as the wall at 45 degrees and would take the vegetation next to it along.
 	const FTransform ToLocal = BoxTransform.Inverse();
-	return EntferneInstanzen(World, [&ToLocal, &Extent, bIncludeVertical](const FVector& WeltOrt)
+	return RemoveInstances(World, [&ToLocal, &Extent, bIncludeVertical](const FVector& WorldLocation)
 	{
-		const FVector Lokal = ToLocal.TransformPosition(WeltOrt);
-		if (FMath::Abs(Lokal.X) > Extent.X || FMath::Abs(Lokal.Y) > Extent.Y)
+		const FVector Local = ToLocal.TransformPosition(WorldLocation);
+		if (FMath::Abs(Local.X) > Extent.X || FMath::Abs(Local.Y) > Extent.Y)
 		{
 			return false;
 		}
-		return !bIncludeVertical || FMath::Abs(Lokal.Z) <= Extent.Z;
+		return !bIncludeVertical || FMath::Abs(Local.Z) <= Extent.Z;
 	});
 }
 

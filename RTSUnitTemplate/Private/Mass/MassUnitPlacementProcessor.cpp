@@ -27,10 +27,10 @@ void UMassUnitPlacementProcessor::ConfigureQueries(const TSharedRef<FMassEntityM
     EntityQuery.AddRequirement<FMassVisibilityFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassRepresentationLODFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
-    // Optional, damit kein Entity aus der Abfrage faellt, dem das Fragment fehlt.
+    // Optional, so that no entity missing the fragment drops out of the query.
     EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
-    // Fuer den Abgleich unten: nur damit ein stehendes GEBAEUDE erkannt wird, das den Stop-Tag
-    // nie bekommen hat. Gemessen am 22.09.2026: WallTower-Extensions tragen ihn nicht.
+    // For the sync below: only so that a standing BUILDING that never got the stop tag
+    // is recognized. Measured on 22.09.2026: WallTower extensions do not carry it.
     EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     EntityQuery.AddTagRequirement<FMassStateStopMovementTag>(EMassFragmentPresence::Optional);
     EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::Optional);
@@ -48,7 +48,7 @@ struct FISMInstanceUpdate
 
 void UMassUnitPlacementProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassUnitPlacementProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UMassUnitPlacementProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassUnitPlacementProcessor);
 
     // Batch-Update: collect updates per ISM component instead of calling UpdateInstanceTransform individually
@@ -75,33 +75,33 @@ void UMassUnitPlacementProcessor::Execute(FMassEntityManager& EntityManager, FMa
             FMassUnitVisualFragment& VisualFrag = VisualList[i];
             FMassAgentCharacteristicsFragment& CharFrag = CharList[i];
 
-            // DAS FTransformFragment EINER STEHENDEN EINHEIT NACHFUEHREN.
+            // KEEP THE FTransformFragment OF A STANDING UNIT UP TO DATE.
             //
-            // GEMESSEN am 22.09.2026 auf Level_6_Survive: bei Gebaeuden laeuft PositionedTransform
-            // korrekt mit (daraus wird die ISM gezeichnet, und die liegt sichtbar richtig auf dem
-            // Gelaende), waehrend das FTransformFragment auf einem alten Wert STEHENBLEIBT -
-            // Xeno-Gebaeude auf konstant 11.0 bei Boden 7.0, WallTower auf dem blanken Boden
-            // (Abweichung -199.0 = genau die Kapselhalbhoehe) oder auf eingefrorenen
-            // Zwischenwerten aus dem Landeanflug (-42.2, -231.1, -320.9, -470.4).
+            // MEASURED on 22.09.2026 on Level_6_Survive: for buildings PositionedTransform moves
+            // along correctly (the ISM is drawn from it, and it visibly sits correctly on the
+            // terrain) while the FTransformFragment REMAINS STUCK on an old value -
+            // Xeno buildings at a constant 11.0 with ground 7.0, WallTower on the bare ground
+            // (deviation -199.0 = exactly the capsule half height) or on frozen
+            // intermediate values from the landing approach (-42.2, -231.1, -320.9, -470.4).
             //
-            // Es schreibt nicht etwa jemand einen falschen Wert: es schreibt NIEMAND. Belegt durch
-            // zwei Messungen mit null Treffern - [BodenZweig] (HandleGroundAndHeight laeuft fuer
-            // stehende Gebaeude gar nicht) und [TFragSchreiber] (weder LookAt noch der
-            // Bewegungsprozessor fassen sie an), waehrend im selben Lauf 4 Gebaeude abwichen.
+            // It is not that someone writes a wrong value: NOBODY writes. Proven by
+            // two measurements with zero hits - [BodenZweig] (HandleGroundAndHeight does not run
+            // for standing buildings at all) and [TFragSchreiber] (neither LookAt nor the
+            // movement processor touches it), while 4 buildings deviated in the same run.
             //
-            // GetMassActorLocation liest das FTransformFragment ZUERST. Dadurch schlug der alte
-            // Wert auf alles durch, was die Mass-Position liest: Vorschauflaeche der Extension,
-            // Hoverpunkt, EnergyWall-Sockel, BuildArea auf Highground.
+            // GetMassActorLocation reads the FTransformFragment FIRST. So the old
+            // value hit everything that reads the Mass position: extension preview area,
+            // hover point, EnergyWall socket, BuildArea on high ground.
             //
-            // NUR fuer angehaltene Einheiten. Bei einer bewegten ist das FTransformFragment der
-            // fuehrende Speicher und PositionedTransform folgt ihm - dort waere dieser Abgleich
-            // genau verkehrt herum und wuerde die Bewegung zurueckwerfen.
-            // Ein GEBAEUDE, das nicht mehr fliegt und nicht mehr fahren darf, steht - auch ohne
-            // Stop-Tag. Die WallTower-Extensions bekommen ihn nie; in der Messung vom 22.09.2026
-            // blieben deshalb 23 von 47 Gebaeuden auf dem alten Wert stehen, die Tuerme auf genau
-            // -199.0 (eine Kapselhalbhoehe). Waehrend des Landeanflugs ist CanMove noch wahr, dort
-            // fuehrt das TransformFragment - genau deshalb wird hier auf CanMove geprueft und
-            // nicht bloss auf "ist ein Gebaeude".
+            // ONLY for stopped units. For a moving one the FTransformFragment is the
+            // leading store and PositionedTransform follows it - there this sync would be
+            // exactly the wrong way round and would throw the movement back.
+            // A BUILDING that no longer flies and may no longer drive is standing - even without
+            // a stop tag. The WallTower extensions never get it; in the measurement of 22.09.2026
+            // therefore 23 of 47 buildings stayed on the old value, the towers at exactly
+            // -199.0 (one capsule half height). During the landing approach CanMove is still true, there
+            // the TransformFragment leads - exactly why CanMove is checked here and
+            // not merely "is a building".
             bool bIsSettledBuilding = false;
             if (!ActorList.IsEmpty())
             {
@@ -147,19 +147,19 @@ void UMassUnitPlacementProcessor::Execute(FMassEntityManager& EntityManager, FMa
                 continue;
             }
 
-            // Wunsch Punkt 2: Keine Casts mehr, direkt PositionedTransform (BaseTransform)
+            // Requested item 2: no more casts, PositionedTransform directly (BaseTransform)
             FTransform BaseTransform = CharFrag.PositionedTransform;
 
 
             if (bChunkIsStopped && bChunkIsDead)
             {
-                // Todes-Rotation nur für fliegende Einheiten fortführen
+                // Continue death rotation only for flying units
                 if (CharFrag.bIsFlying)
                 {
                     FVector CurrentLocation = BaseTransform.GetLocation();
                     FRotator CurrentRot = BaseTransform.GetRotation().Rotator();
                     
-                    // Ziel-Z ist der Boden (LastGroundLocation + Kapsel-Offset)
+                    // Target Z is the ground (LastGroundLocation + capsule offset)
                     float TargetZ = CharFrag.LastGroundLocation + CharFrag.CapsuleHeight;
                     bool bIsStillFalling = CurrentLocation.Z > (TargetZ + 1.f);
 
@@ -167,37 +167,37 @@ void UMassUnitPlacementProcessor::Execute(FMassEntityManager& EntityManager, FMa
                     {
                         float DeltaTime = Context.GetDeltaTimeSeconds();
 
-                        // A: Rotation (Spin) fortführen
+                        // A: continue the rotation (spin)
                         if (CharFrag.VerticalDeathRotationMultiplier > 0.f)
                         {
                             CurrentRot.Yaw += CharFrag.VerticalDeathRotationMultiplier * DeltaTime;
                         }
 
-                        // B: Sinken (Z-Bewegung) erzwingen
-                        // 500.f dient als Beispiel für die Sinkgeschwindigkeit (entspricht ca. SyncProcessor-Speed)
+                        // B: force sinking (Z movement)
+                        // 500.f serves as an example sink speed (roughly matches the SyncProcessor speed)
                         float NewZ = FMath::FInterpConstantTo(CurrentLocation.Z, TargetZ, DeltaTime, 500.f);
                         CurrentLocation.Z = NewZ;
 
-                        // C: Transformation aktualisieren
+                        // C: update the transform
                         BaseTransform.SetLocation(CurrentLocation);
                         BaseTransform.SetRotation(FRotator(0.f, CurrentRot.Yaw, 0.f).Quaternion());
 
-                        // D: Persistenz (Schreiben ins Fragment), damit der nächste Frame auf der neuen Position aufsetzt
+                        // D: persistence (write into the fragment) so the next frame starts from the new position
                         CharFrag.PositionedTransform = BaseTransform;
 
-                        // Update im nächsten Frame erzwingen, solange wir fallen/drehen
+                        // Force an update in the next frame while we are falling/rotating
                         CharFrag.bTransformDirty = true;
                     }
                     else
                     {
-                        // Am Boden angekommen: Rotation nivellieren (Pitch/Roll nullen)
+                        // Arrived on the ground: level the rotation (zero pitch/roll)
                         BaseTransform.SetRotation(FRotator(0.f, CurrentRot.Yaw, 0.f).Quaternion());
                         CharFrag.PositionedTransform.SetRotation(BaseTransform.GetRotation());
                     }
                 }
                 else 
                 {
-                    // Nicht-fliegende tote Einheiten: Nur Rotation nivellieren
+                    // Non-flying dead units: only level the rotation
                     FRotator CurrentRot = BaseTransform.GetRotation().Rotator();
                     BaseTransform.SetRotation(FRotator(0.f, CurrentRot.Yaw, 0.f).Quaternion());
                 }

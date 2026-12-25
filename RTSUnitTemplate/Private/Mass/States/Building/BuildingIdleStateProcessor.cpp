@@ -17,13 +17,13 @@ UBuildingIdleStateProcessor::UBuildingIdleStateProcessor(): EntityQuery()
 void UBuildingIdleStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
 	EntityQuery.Initialize(EntityManager);
-	EntityQuery.AddTagRequirement<FMassStateRunTag>(EMassFragmentPresence::All); // Nur Entities im Run-Zustand
+	EntityQuery.AddTagRequirement<FMassStateRunTag>(EMassFragmentPresence::All); // Only entities in the Run state
 
-	// Benötigte Fragmente:
-	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);       // Aktuelle Position lesen
-	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Ziel-Daten lesen, Stoppen erfordert Schreiben
+	// Required fragments:
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);       // Read current position
+	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Read target data, stopping requires write
 	
-	// Schließe tote Entities aus
+	// Exclude dead entities
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
 
@@ -38,7 +38,7 @@ void UBuildingIdleStateProcessor::InitializeInternal(UObject& Owner, const TShar
 
 void UBuildingIdleStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UBuildingIdleStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UBuildingIdleStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UBuildingIdleStateProcessor);
 
 

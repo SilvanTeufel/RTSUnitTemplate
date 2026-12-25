@@ -6,6 +6,13 @@
 #include "MassEntityQuery.h"
 #include "MassUnitVisualTweenProcessor.generated.h"
 
+struct FMassVisualEffectFragment;
+struct FMassUnitVisualFragment;
+struct FMassActorFragment;
+struct FMassAgentCharacteristicsFragment;
+struct FMassExecutionContext;
+struct FMassEntityManager;
+
 UCLASS()
 class RTSUNITTEMPLATE_API UMassUnitVisualTweenProcessor : public UMassProcessor {
     GENERATED_BODY()
@@ -101,5 +108,17 @@ protected:
     virtual void Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) override;
 
 private:
+	/** Execute step (moved out unchanged): Reads the VertexTurret / VertexTurrets3D / VertexAim settings from the actor once. */
+	void ReadVertexTurretSettings(FMassVisualEffectFragment& Effect, const FMassActorFragment& ActorFragment);
+	/** Execute step (moved out unchanged): Body sway: hover bob, acceleration tilt, terrain wobble, recoil, turn bank, hover pad decal. */
+	void UpdateBodySway(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, const FMassActorFragment& ActorFragment);
+	/** Execute step (moved out unchanged): Single vertex turret: yaw toward the target (or back to front). */
+	void UpdateVertexTurret(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, FMassEntityManager& EntityManager, const FMassActorFragment& ActorFragment, FMassEntityHandle TargetEntity);
+	/** Execute step (moved out unchanged): Ball turrets (VertexTurrets3D): yaw + pitch per turret toward the aim point. */
+	void UpdateVertexTurrets3D(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, FMassEntityManager& EntityManager, const FMassActorFragment& ActorFragment, FMassAgentCharacteristicsFragment& CharFragment, FMassEntityHandle TargetEntity);
+	/** Execute step (moved out unchanged): Vertex aim: weapon pitch toward the target while attacking. */
+	void UpdateVertexAim(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, FMassEntityManager& EntityManager, const FMassActorFragment& ActorFragment, FMassAgentCharacteristicsFragment& CharFragment, FMassEntityHandle TargetEntity, FMassExecutionContext& Context);
+	/** Execute step (moved out unchanged): Construction drone stages (scan, weld, orbit, despawn) of a construction unit. */
+	void UpdateConstructionDrone(FMassVisualEffectFragment& Effect, const FMassActorFragment& ActorFragment, FMassExecutionContext& Context);
     FMassEntityQuery EntityQuery;
 };

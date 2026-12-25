@@ -51,12 +51,12 @@ struct FWinConditionData
 	EWinLoseCondition Condition = EWinLoseCondition::None;
 
 	/**
-	 * Freier Beschreibungstext fuer genau dieses Ziel. Ist er gesetzt, zeigt das
-	 * WinConditionWidget ihn ANSTELLE des automatisch gebauten Satzes.
+	 * Free description text for exactly this objective. If set, the
+	 * WinConditionWidget shows it INSTEAD of the automatically built sentence.
 	 *
-	 * Gedacht fuer Ziele, die sich nicht aus Zahlen erklaeren lassen: TeamReachedLocation hatte
-	 * im Widget gar keinen Zweig und landete deshalb bei "Unknown". Leer gelassen bleibt alles
-	 * wie bisher.
+	 * Intended for objectives that cannot be explained by numbers: TeamReachedLocation had
+	 * no branch in the widget at all and therefore ended up at "Unknown". Left empty, everything stays
+	 * as before.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|WinLose", meta = (MultiLine = "true"))
 	FText CustomDescription;
@@ -73,12 +73,12 @@ struct FWinConditionData
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|WinLose")
 	TArray<FGameplayTagCount> TargetTagCounts;
 
-	/** Zielort fuer TeamReachedLocation (Weltkoordinate). */
+	/** Target location for TeamReachedLocation (world coordinate). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|WinLose")
 	FVector TargetLocation = FVector::ZeroVector;
 
-	/** Wie nah eine Einheit dem Zielort kommen muss. Gemessen wird in X/Y, damit die Hoehe
-	 *  keine Rolle spielt - sonst zaehlt ein Ziel auf einem Berg erst bei exakter Hoehe. */
+	/** How close a unit has to get to the target location. Measured in X/Y so the height
+	 *  does not matter - otherwise a target on a mountain would only count at the exact height. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|WinLose")
 	float TargetLocationRadius = 900.f;
 };
@@ -145,8 +145,8 @@ public:
 	FGameplayTagContainer WinLoseTargetTags;
 
 	/**
-	 * Traegt die ueberlebte Zeit am Spielende in die Survival-Bestenliste ein
-	 * (USurvivalScoreSubsystem). Nur fuer Endlos-Karten sinnvoll.
+	 * Records the survived time in the survival leaderboard at game end
+	 * (USurvivalScoreSubsystem). Only makes sense for endless maps.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|WinLose")
 	bool bReportSurvivalScore = false;

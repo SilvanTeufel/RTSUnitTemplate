@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Components/BuildPlacementPreviewComponent.h"
+#include "Core/RTSLog.h"
 
 #include "Actors/WorkArea.h"
 #include "Characters/Unit/UnitBase.h"
@@ -116,8 +117,6 @@ void UBuildPlacementPreviewComponent::Deactivate()
 	}
 	bPreviewActive = false;
 	bArrowActive = false;
-	UE_LOG(LogTemp, Log, TEXT("[BuildPreview] end: %d rule passes, avg %.3f ms, max %.3f ms, %d nav probes, %d uploads"),
-	       StatPasses, StatPasses > 0 ? StatTotalMs / StatPasses : 0.0, StatMaxMs, StatNavProbes, StatUploads);
 	StatPasses = 0; StatTotalMs = 0.0; StatMaxMs = 0.0; StatNavProbes = 0; StatUploads = 0;
 	HideGrid();
 	LastArea.Reset();
@@ -180,8 +179,6 @@ void UBuildPlacementPreviewComponent::TickComponent(float DeltaTime, ELevelTick 
 		NextRefreshTime = 0.0;
 		bNavComplete = false;
 		bNoGrid = false;
-		UE_LOG(LogTemp, Log, TEXT("[BuildPreview] start %s (resourceOnly=%d, extension=%d, cells=%d x %.0f)"),
-		       *Area->GetName(), Area->bPlaceOnResource ? 1 : 0, Area->IsExtensionArea ? 1 : 0, GridCells, CellSize);
 	}
 
 	// Arrow: snapping and the spacing rules move the area away from the cursor.
@@ -241,8 +238,6 @@ bool UBuildPlacementPreviewComponent::EnsureGridResources()
 		{
 			if (!bMaterialMissingLogged)
 			{
-				UE_LOG(LogTemp, Warning, TEXT("[BuildPreview] grid material missing (%s) - grid off, arrow stays."),
-				       *GridMaterial.ToString());
 				bMaterialMissingLogged = true;
 			}
 			return false;

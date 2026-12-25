@@ -1,6 +1,7 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Mass/Replication/UnitClientBubbleInfo.h"
+#include "Core/RTSLog.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "MassEntitySubsystem.h"
@@ -26,7 +27,7 @@ static TAutoConsoleVariable<float> CVarRTS_Bubble_NetUpdateHz(
 	TEXT("Replication frequency (Hz) for the unit bubble. Default 5.0f to save bandwidth."),
 	ECVF_Default);
 
-// Implementierung der Fast Array Item Callbacks
+// Implementation of the fast array item callbacks
 static FTransform BuildTransformFromItem(const FUnitReplicationItem& Item)
 {
 	const uint16 YQ = (uint16)(Item.PackedBits & 0xFFFF);
@@ -416,7 +417,7 @@ AUnitClientBubbleInfo::AUnitClientBubbleInfo(const FObjectInitializer& ObjectIni
 	: Super(ObjectInitializer)
 {
 
-	// Aktiviere Replikation für diesen Actor
+	// Activate replication for this actor
 	bReplicates = true;
 	//bAlwaysRelevant = true;
 	//NetPriority = 1.0f;
@@ -426,7 +427,7 @@ AUnitClientBubbleInfo::AUnitClientBubbleInfo(const FObjectInitializer& ObjectIni
 	float Hz = CVarRTS_Bubble_NetUpdateHz.GetValueOnGameThread();
 	SetNetUpdateFrequency(Hz);
 
-	// Setze Owner Pointer für Fast Array
+	// Set owner pointer for fast array
 	Agents.OwnerBubble = this;
 }
 
@@ -446,7 +447,7 @@ void AUnitClientBubbleInfo::OnRep_Agents()
 	if (Level >= 1)
 	{
 		const int32 Count = Agents.Items.Num();
-		//UE_LOG(LogTemp, Log, TEXT("[Bubble] OnRep_Agents: Items=%d (World=%s)"), Count, *GetWorld()->GetName());
+		//UE_LOG(LogRTSMass, Log, TEXT("[Bubble] OnRep_Agents: Items=%d (World=%s)"), Count, *GetWorld()->GetName());
 		if (Level >= 2 && Count > 0)
 		{
 			const int32 MaxLog = FMath::Min(20, Count);
@@ -456,7 +457,7 @@ void AUnitClientBubbleInfo::OnRep_Agents()
 				if (i > 0) IdList += TEXT(", ");
 				IdList += FString::Printf(TEXT("%u"), Agents.Items[i].NetID.GetValue());
 			}
-			//UE_LOG(LogTemp, Log, TEXT("[Bubble] NetIDs[%d]: %s%s"), MaxLog, *IdList, (Count > MaxLog ? TEXT(" ...") : TEXT("")));
+			//UE_LOG(LogRTSMass, Log, TEXT("[Bubble] NetIDs[%d]: %s%s"), MaxLog, *IdList, (Count > MaxLog ? TEXT(" ...") : TEXT("")));
 		}
 	}
 }
@@ -465,7 +466,7 @@ void AUnitClientBubbleInfo::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Stelle sicher dass der Owner Pointer gesetzt ist
+	// Make sure the owner pointer is set
 	Agents.OwnerBubble = this;
 
 	const int32 Level = CVarRTS_Bubble_LogLevel.GetValueOnGameThread();
@@ -473,7 +474,7 @@ void AUnitClientBubbleInfo::BeginPlay()
 	{
 		const ENetMode Mode = GetNetMode();
 		const TCHAR* ModeStr = (Mode == NM_DedicatedServer) ? TEXT("Server") : (Mode == NM_ListenServer ? TEXT("ListenServer") : (Mode == NM_Client ? TEXT("Client") : TEXT("Standalone")));
-		//UE_LOG(LogTemp, Log, TEXT("[Bubble] BeginPlay in %s world %s, NetUpdateHz=%.1f"), ModeStr, *GetWorld()->GetName(), GetNetUpdateFrequency());
+		//UE_LOG(LogRTSMass, Log, TEXT("[Bubble] BeginPlay in %s world %s, NetUpdateHz=%.1f"), ModeStr, *GetWorld()->GetName(), GetNetUpdateFrequency());
 	}
 }
 

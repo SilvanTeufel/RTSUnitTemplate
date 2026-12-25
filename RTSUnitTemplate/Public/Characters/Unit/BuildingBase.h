@@ -555,9 +555,9 @@ public:
 	 * in - not one, with the rest wandering back to the nearest ore. BuilderWorker (the one who
 	 * finished it) stays as the fallback for sites that never registered a worker list.
 	 */
-	// Ohne BlueprintReadOnly: UHT laesst TArray<TWeakObjectPtr<>> nicht ins Blueprint durch
-	// ("is not supported by blueprint"). Als reines UPROPERTY bleibt es fuer die Serialisierung
-	// sichtbar, und gebraucht wird es ohnehin nur im C++-Ladeweg.
+	// Without BlueprintReadOnly: UHT does not let TArray<TWeakObjectPtr<>> through into Blueprint
+	// ("is not supported by blueprint"). As a plain UPROPERTY it stays visible to
+	// serialization, and it is only needed in the C++ load path anyway.
 	UPROPERTY()
 	TArray<TWeakObjectPtr<AUnitBase>> BuilderWorkers;
 
@@ -619,27 +619,27 @@ public:
 	EExtensionSnapMethod ExtensionSnapMethod = EExtensionSnapMethod::Snap4Way;
 
 	/**
-	 * Eigener Grenzwert fuer den Bodenhoehenunterschied beim Ablegen eines Anbaus. Negativ = der
-	 * Wert des PlayerControllers (ExtensionGroundZThreshold) gilt.
+	 * Own threshold for the ground height difference when dropping an extension. Negative = the
+	 * value of the PlayerController (ExtensionGroundZThreshold) applies.
 	 *
-	 * WARUM je Gebaeude und nicht global: fuer die meisten Anbauten sind 10 uu richtig - sie sollen
-	 * buendig am Gebaeude sitzen. WallTower sind der Gegenfall: eine Mauer laeuft ueber Gelaende und
-	 * muss Hoehenunterschiede ueberbruecken duerfen. Ein einziger globaler Wert kann nur eines von
-	 * beidem richtig machen.
+	 * WHY per building and not global: for most extensions 10 uu is right - they should
+	 * sit flush on the building. WallTowers are the opposite case: a wall runs over terrain and
+	 * must be allowed to bridge height differences. A single global value can only get one of
+	 * the two right.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float ExtensionGroundZThresholdOverride = -1.f;
 
 	/**
-	 * Die Vorschau dieses Anbaus uebernimmt die HOEHE DES WIRTSGEBAEUDES statt sich auf den Boden
-	 * unter sich selbst zu setzen.
+	 * The preview of this extension takes over the HEIGHT OF THE HOST BUILDING instead of placing itself
+	 * on the ground below itself.
 	 *
-	 * Fuer WallTower gedacht. Gemessen am 22.09.2026: die Vorschau sass korrekt auf IHREM Boden,
-	 * der aber an Gelaendestufen konstant 51 bis 503 uu unter dem Turmsockel lag - am Schirm sah
-	 * es aus, als starte die Wand im Boden. Fuer eine Wand zaehlt der Anschluss am Turm, nicht das
-	 * Gelaende darunter; sie darf ruhig durchs Gelaende laufen.
+	 * Meant for WallTower. Measured on 22.09.2026: the preview sat correctly on ITS ground,
+	 * which at terrain steps was consistently 51 to 503 uu below the tower base - on screen
+	 * it looked as if the wall started in the ground. For a wall the connection to the tower counts, not
+	 * the terrain below it; it may well run through the terrain.
 	 *
-	 * Fuer alle anderen Anbauten bleibt es beim Bodenbezug - die sollen buendig aufsitzen.
+	 * For all other extensions the ground reference stays - they should sit flush.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bExtensionFollowsHostHeight = false;
@@ -719,25 +719,25 @@ public:
 	void SpawnEnergyWall(TSubclassOf<AEnergyWall> InEnergyWallClass, ABuildingBase* InOrigin);
 
 	/**
-	 * Wie viele EnergyWalls ein Turm hoechstens hat. Solange er weniger hat, bleibt seine
-	 * Bau-Ability (Schluessel ExtensionAbility) frei - er kann also auch nach dem ersten Turm
-	 * einen zweiten bauen. Nur fuer Gebaeude mit EnergyWallClass; 0 = Ability nicht anfassen.
+	 * How many EnergyWalls a tower has at most. While it has fewer, its build ability
+	 * (key ExtensionAbility) stays free - so it can build a second one even after the first
+	 * tower. Only for buildings with an EnergyWallClass; 0 = do not touch the ability.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	int32 MaxEnergyWalls = 2;
 
-	/** Gueltige EnergyWalls dieses Gebaeudes. */
+	/** Valid EnergyWalls of this building. */
 	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
 	int32 GetEnergyWallCount() const;
 
-	/** Extensions dieses Gebaeudes, die gerade noch gebaut werden (laufende Baustellen). */
+	/** Extensions of this building that are still being built (running construction sites). */
 	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
 	int32 GetPendingExtensionBuildCount() const;
 
 	/**
-	 * Schaltet die Bau-Ability nach der Zahl der Waende plus laufender Baustellen frei oder ab
-	 * (Server). Laeuft einen Takt verzoegert, damit es nach dem Blueprint-BeginPlay der Extension
-	 * greift, das den Wirt sperrt.
+	 * Enables or disables the build ability according to the number of walls plus running construction
+	 * sites (server). Runs one tick delayed, so it takes effect after the Blueprint BeginPlay of the
+	 * extension, which locks the host.
 	 */
 	void RefreshEnergyWallBuildAbility();
 

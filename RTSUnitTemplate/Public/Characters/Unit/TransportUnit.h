@@ -61,6 +61,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void UnloadNextUnit();
+
+	// Unloads only the first loaded unit (no follow-up timer). A flying lander touches down first.
+	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
+	void UnloadSingleUnit();
 	// Multicast to apply unload effects client-side for a unit
 	UFUNCTION(NetMulticast, Reliable, Category = RTSUnitTemplate)
 	void MulticastApplyUnloadEffects(class AUnitBase* LoadedUnit, const FVector& FinalUnloadLocation);
@@ -110,7 +114,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = Transport)
 	bool IsInsideTransport = false;
 
-	/** Fracht nimmt keine Auftraege an - siehe AAbilityUnit::IsOrderLocked. */
+	/** Cargo takes no orders - see AAbilityUnit::IsOrderLocked. */
 	virtual bool IsOrderLocked() const override { return IsInsideTransport; }
 	
 	UPROPERTY(BlueprintReadWrite, Replicated, EditAnywhere, Category = Transport)
@@ -278,6 +282,11 @@ protected:
 	bool bHeldStillForLoad = false;
 	/** UnloadAllUnits came while it was flying: it unloads once it touched down. */
 	bool bUnloadWhenLanded = false;
+	/** UnloadSingleUnit came while it was flying: only one unit comes out once it touched down. */
+	bool bUnloadOnlyOneWhenLanded = false;
+
+	/** Puts the first loaded unit on the ground next to the transporter. False if nothing is loaded. */
+	bool UnloadFrontUnit();
 
 	/** IsFlying = false, stop, gear out + dust, and the landing timer (TickLandForLoad). */
 	void StartLandingForLoad();

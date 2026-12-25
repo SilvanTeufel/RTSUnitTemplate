@@ -30,12 +30,12 @@ protected:
 private:
 	FMassEntityQuery EntityQuery;
 
-	// Eigene Abfrage fuer die Signalbehandlung.
+	// Own query for signal handling.
 	//
-	// EntityQuery schliesst NeedsInitialKick und Frozen aus - fuer den Taktbetrieb ist das
-	// richtig, fuer ein EINMALIGES Signal aber toedlich: UnitSpawned feuert genau einmal, und
-	// wer es verpasst, bekommt es nie wieder. Traegt die Entitaet in diesem Frame noch den
-	// Kick-Tag, faellt sie aus der Abfrage und bleibt auf dem Client ohne Zustand und ohne Tags.
+	// EntityQuery excludes NeedsInitialKick and Frozen - for ticked operation that is
+	// right, but fatal for a ONE-TIME signal: UnitSpawned fires exactly once, and
+	// whoever misses it never gets it again. If the entity still carries the
+	// kick tag in this frame, it drops out of the query and stays without state and without tags on the client.
 	FMassEntityQuery SpawnSignalQuery;
 	FMassEntityQuery InitialKickCleanupQuery;
 	FMassEntityQuery LoadingTagCleanupQuery;

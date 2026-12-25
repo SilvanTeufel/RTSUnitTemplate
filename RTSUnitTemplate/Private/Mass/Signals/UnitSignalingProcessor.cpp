@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Signals/UnitSignalingProcessor.h"
+#include "Core/RTSLog.h"
 #include "MassSimulationSubsystem.h" // IMPORTANT: Include for the delegate system
 #include "Mass/Signals/MassUnitSpawnerSubsystem.h"
 #include "MassExecutionContext.h"
@@ -100,7 +101,7 @@ void UUnitSignalingProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitSignalingProcessor im CSV sichtbar.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitSignalingProcessor);
 
-    //UE_LOG(LogTemp, Log, TEXT("!!!!!!!!!!!Execute!!!!!!!"));
+    //UE_LOG(LogRTSMass, Log, TEXT("!!!!!!!!!!!Execute!!!!!!!"));
     // Allow CVAR to override execution cadence for faster ramp-up
     const float DesiredInterval = FMath::Max(0.02f, CVarRTS_UnitSignaling_ExecInterval.GetValueOnGameThread());
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -196,8 +197,6 @@ void UUnitSignalingProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                 AgentsCount = BubbleDbg->Agents.Items.Num();
             }
         }
-        UE_LOG(LogTemp, Log, TEXT("[UnitSignaling] Counts: Units=%d Bound=%d Registry=%d Agents=%d (World=%s)"),
-            LiveUnits, Bound, RegistryCount, AgentsCount, *World->GetName());
     }
 
     if (bIsClient && RTSReplicationSettings::GetReplicationMode() == RTSReplicationSettings::Mass)

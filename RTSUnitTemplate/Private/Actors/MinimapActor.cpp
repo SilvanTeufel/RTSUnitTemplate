@@ -33,7 +33,7 @@ AMinimapActor::AMinimapActor()
     MapBoundsComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     MapBoundsComponent->SetBoxExtent(FVector(15000.f, 15000.f, 1000.f));
 
-    // Kein SceneCaptureComponent mehr nötig — Topographie wird per LineTrace erzeugt.
+    // No SceneCaptureComponent needed anymore — topography is generated via LineTrace.
 
     SetNetUpdateFrequency(10);
     SetMinNetUpdateFrequency(10);
@@ -208,7 +208,7 @@ void AMinimapActor::CaptureMapTopography()
 
     if (WorldExtentX <= 0.f || WorldExtentY <= 0.f) return;
 
-    // --- Pass 1: LineTraces über das gesamte Raster, Höhen und Farben sammeln ---
+    // --- Pass 1: LineTraces over the whole grid, collect heights and colors ---
     TArray<float> Heights;
     Heights.SetNumUninitialized(TexSize * TexSize);
     
@@ -227,30 +227,30 @@ void AMinimapActor::CaptureMapTopography()
     FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(MinimapTopo), true); // true = trace complex for landscapes in builds
     TraceParams.bReturnPhysicalMaterial = true;
 
-    // --- Actors ignorieren (analog zu den alten SceneCapture HiddenActors) ---
+    // --- Ignore actors (analogous to the old SceneCapture HiddenActors) ---
     {
         TArray<AActor*> ActorsToIgnore;
 
-        // Units ignorieren (AUnitBase)
+        // Ignore units (AUnitBase)
         UGameplayStatics::GetAllActorsOfClass(World, AUnitBase::StaticClass(), ActorsToIgnore);
         TraceParams.AddIgnoredActors(ActorsToIgnore);
 
-        // EffectAreas ignorieren (AEffectArea)
+        // Ignore EffectAreas (AEffectArea)
         ActorsToIgnore.Reset();
         UGameplayStatics::GetAllActorsOfClass(World, AEffectArea::StaticClass(), ActorsToIgnore);
         TraceParams.AddIgnoredActors(ActorsToIgnore);
 
-        // Visual ISM Manager der Units ignorieren
+        // Ignore the units' visual ISM managers
         ActorsToIgnore.Reset();
         UGameplayStatics::GetAllActorsWithTag(World, FName(TEXT("UnitVisualISMManager")), ActorsToIgnore);
         TraceParams.AddIgnoredActors(ActorsToIgnore);
 
-        // Pickups ignorieren (APickup)
+        // Ignore pickups (APickup)
         ActorsToIgnore.Reset();
         UGameplayStatics::GetAllActorsOfClass(World, APickup::StaticClass(), ActorsToIgnore);
         TraceParams.AddIgnoredActors(ActorsToIgnore);
 
-        // MapSwitchActors ignorieren (optional, wie im alten Code)
+        // Ignore MapSwitchActors (optional, as in the old code)
         if (bLiveUpdateMapSwitcher)
         {
             ActorsToIgnore.Reset();
@@ -258,12 +258,12 @@ void AMinimapActor::CaptureMapTopography()
             TraceParams.AddIgnoredActors(ActorsToIgnore);
         }
 
-        // WorkAreas ignorieren (werden separat in Pass 2.5 als Marker gezeichnet)
+        // Ignore WorkAreas (drawn separately as markers in pass 2.5)
         ActorsToIgnore.Reset();
         UGameplayStatics::GetAllActorsOfClass(World, AWorkArea::StaticClass(), ActorsToIgnore);
         TraceParams.AddIgnoredActors(ActorsToIgnore);
 
-        // Editierbare Ignore-Liste aus dem Detail-Panel
+        // Editable ignore list from the detail panel
         for (const TSubclassOf<AActor>& IgnoreClass : TopographyIgnoredActorClasses)
         {
             if (!IgnoreClass) continue;
@@ -322,7 +322,7 @@ void AMinimapActor::CaptureMapTopography()
         }
     }
 
-    // --- Pass 2: Höhen normalisieren und in Farben umwandeln ---
+    // --- Pass 2: normalize heights and convert to colors ---
     TArray<FColor> Pixels;
     Pixels.SetNumUninitialized(TexSize * TexSize);
 
@@ -493,7 +493,7 @@ void AMinimapActor::CaptureMapTopography()
         }
     }
 
-    // --- Pass 2.5: WorkArea-Positionen einzeichnen ---
+    // --- Pass 2.5: draw WorkArea positions ---
     {
         TArray<AActor*> WorkAreaActors;
         UGameplayStatics::GetAllActorsOfClass(World, AWorkArea::StaticClass(), WorkAreaActors);
@@ -565,8 +565,8 @@ void AMinimapActor::CaptureMapTopography()
         }
     }
 
-    // Vor dem Upload sichern: ab hier lebt Pixels nur noch auf der GPU, und das ReplayModule
-    // braucht denselben Untergrund als CPU-Daten (siehe GetTopographyPixels).
+    // Save before the upload: from here Pixels only lives on the GPU, and the ReplayModule
+    // needs the same background as CPU data (see GetTopographyPixels).
     TopographyPixels = Pixels;
 
     // --- Pass 3: Safe Texture Update (Async Copy) ---
@@ -584,7 +584,7 @@ void AMinimapActor::CaptureMapTopography()
 
     FUpdateTextureRegion2D* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, TexSize, TexSize);
     
-    // Cleanup-Funktion: Löscht die Daten erst, wenn der Render-Thread fertig ist
+    // Cleanup function: deletes the data only when the render thread is done
     auto CleanupFunction = [](uint8* SrcData, const FUpdateTextureRegion2D* Regions)
     {
         FMemory::Free(SrcData);
@@ -601,8 +601,8 @@ void AMinimapActor::CaptureMapTopography()
         CleanupFunction
     );
 
-    // Belegzeile entfernt (18.09.2026): kam im normalen Spiel viermal je 90 s und gehoerte damit
-    // zum Lograuschen. Der Vorgang selbst ist unveraendert.
+    // Evidence line removed (18.09.2026): came four times per 90 s in normal play and thus belonged
+    // to log noise. The process itself is unchanged.
 }
 
 void AMinimapActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -628,7 +628,7 @@ void AMinimapActor::InitMinimapTexture()
     // Initialize the pixel buffer.
     MinimapPixels.SetNumUninitialized(MinimapTexSize * MinimapTexSize);
 
-    // TopographyTexture wird in CaptureMapTopography() erzeugt (kein RenderTarget mehr nötig).
+    // TopographyTexture is generated in CaptureMapTopography() (no RenderTarget needed anymore).
 }
 
 void AMinimapActor::Multicast_UpdateMinimap_Implementation(

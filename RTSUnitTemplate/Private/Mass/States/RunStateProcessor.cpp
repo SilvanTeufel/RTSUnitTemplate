@@ -1,5 +1,6 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/States/RunStateProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassExecutionContext.h"
 #include "MassSignalSubsystem.h"
@@ -7,7 +8,7 @@
 #include "MassMovementFragments.h"
 #include "MassNavigationFragments.h"
 #include "Mass/UnitMassTag.h"
-#include "Mass/UnitNavigationFragments.h"  // nur fuer die Stall-Diagnose
+#include "Mass/UnitNavigationFragments.h"  // only for the stall diagnostic
 #include "NavigationSystem.h"
 #include "NavigationData.h"
 #include "Core/RTSUnitUtils.h"
@@ -40,10 +41,10 @@ void URunStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& 
 {
     EntityQuery.Initialize(EntityManager);
     
- EntityQuery.AddTagRequirement<FMassStateRunTag>(EMassFragmentPresence::All); // Tag optional auf Client prüfen
+ EntityQuery.AddTagRequirement<FMassStateRunTag>(EMassFragmentPresence::All); // Optionally check tag on the client
     
-	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);       // Aktuelle Position lesen
-	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Ziel-Daten lesen, Stoppen erfordert Schreiben
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);       // Read current position
+	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Read target data, stopping requires write
     EntityQuery.AddRequirement<FMassClientPredictionFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
     EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite);
@@ -51,7 +52,7 @@ void URunStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& 
    	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadWrite);
-    // Nur fuer die Stall-Diagnose: existiert ueberhaupt ein Navigationspfad?
+    // Only for the stall diagnostic: does a navigation path exist at all?
     EntityQuery.AddRequirement<FUnitNavigationPathFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
 
     EntityQuery.AddTagRequirement<FMassStateGoToBuildTag>(EMassFragmentPresence::None);
@@ -79,7 +80,7 @@ void URunStateProcessor::InitializeInternal(UObject& Owner, const TSharedRef<FMa
 void URunStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/URunStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/URunStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(URunStateProcessor);
 
  TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -106,14 +107,14 @@ static TAutoConsoleVariable<int32> CVarRTS_RunSettleLog(
 
 namespace
 {
-    // Wie lange nach einem Laufbefehl die Regel "nah am Ziel UND Geschwindigkeit null -> Idle" NICHT
-    // greift. Im ersten Takt eines Befehls steht jede Einheit noch (sie beschleunigt erst) - bei einem
-    // Ziel unter VelocityDistanceCheck schaltete Run dann sofort auf Idle, die Bewegung lief aber
-    // weiter: die Einheit glitt ohne Laufanimation ans Ziel (gemessen 04.11.2026 am EdgeDancer,
-    // Befehl ueber 150 uu: Zustand Idle bei bis zu 360 uu/s). Fuer wirklich festhaengende Einheiten
-    // greift die Regel nach der Frist weiter, dazu der Fortschrittswaechter (RunStallTimeout).
-    // 1 s statt knapp: die Pfadsuche laeuft asynchron, bei niedriger Bildrate stand die Einheit
-    // nach 0,7 s noch und fiel trotz Frist auf Idle.
+    // How long after a run command the rule "close to target AND velocity zero -> Idle" does NOT
+    // apply. In the first tick of a command every unit still stands (it accelerates first) - with a
+    // target below VelocityDistanceCheck, Run then immediately switched to Idle, but the movement kept
+    // going: the unit glided to the target without run animation (measured 04.11.2026 on the EdgeDancer,
+    // command over 150 uu: state Idle at up to 360 uu/s). For units that are really stuck the
+    // rule still applies after the grace period, plus the progress watchdog (RunStallTimeout).
+    // 1 s rather than tight: the path search runs asynchronously, at low frame rate the unit was
+    // still standing after 0.7 s and fell to Idle despite the grace period.
     constexpr float RunVelocityIdleGraceSeconds = 1.0f;
 }
 
@@ -206,36 +207,36 @@ void URunStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMassE
                 ? FMath::Max(PredictionList[i].PredAcceptanceRadius, MoveTarget.SlackRadius)
                 : MoveTarget.SlackRadius;
 
-            // Fortschrittswaechter - dasselbe wie im Serverzweig, das dem Client bisher fehlte.
+            // Progress watchdog - the same as in the server branch, which the client lacked so far.
             //
-            // Der Client kannte nur ZWEI Ausgaenge aus Run: "nah genug am Ziel" oder "nah genug
-            // UND Geschwindigkeit null". Haelt eine Kollision die Einheit WEIT vom Ziel fest,
-            // greift keiner von beiden - der RunTag bleibt fuer immer, die Laufanimation spielt
-            // weiter, und die Einheit bewegt sich nie wieder. Genau das passiert beim Wechsel
-            // zwischen PatrolRandom und PatrolIdle, wenn zwei Einheiten zusammenstossen.
+            // The client only knew TWO exits from Run: "close enough to target" or "close enough
+            // AND velocity zero". If a collision holds the unit FAR from the target,
+            // neither applies - the RunTag stays forever, the run animation keeps
+            // playing, and the unit never moves again. Exactly that happens when switching
+            // between PatrolRandom and PatrolIdle when two units collide.
             //
-            // Fortschritt heisst NAEHER AM ZIEL, nicht "irgendwie bewegt": wer vor einem
-            // Hindernis hin- und herzappelt, verschiebt sich jeden Takt und wuerde einen
-            // Wegstrecken-Timer dauernd zuruecksetzen.
+            // Progress means CLOSER TO THE TARGET, not "moved somehow": a unit wiggling back and forth
+            // in front of an obstacle shifts every tick and would constantly reset a
+            // distance-travelled timer.
             if (RunStallTimeout > 0.f)
             {
-                const float DistZumZiel = FVector::Dist2D(CurrentLocation, FinalDestination);
+                const float DistToTarget = FVector::Dist2D(CurrentLocation, FinalDestination);
 
                 if (FVector::Dist2D(StateFrag.BestTargetRefDestination, FinalDestination) > 250.f)
                 {
-                    // Neues Ziel - die alte Bestmarke ist bedeutungslos.
+                    // New target - the old best mark is meaningless.
                     StateFrag.BestTargetRefDestination = FinalDestination;
-                    StateFrag.BestTargetDistance = DistZumZiel;
+                    StateFrag.BestTargetDistance = DistToTarget;
                     StateFrag.LastProgressLocation = CurrentLocation;
                     StateFrag.NoProgressTimer = 0.f;
                 }
-                // Netto-Verschiebung zaehlt auch als Fortschritt - wie im Serverzweig (08.10.). Gemessen: 36
-                // Client-Ausloesungen mit Versatz 1200-4800, also Einheiten auf einem Umweg. Der Waechter
-                // loeschte ihre Vorhersage und setzte sie auf Idle - danach zog der Server sie zurecht (Snaps).
-                else if (DistZumZiel < StateFrag.BestTargetDistance - RunStallProgressDistance
+                // Net displacement also counts as progress - as in the server branch (08.10.). Measured: 36
+                // client triggers with offset 1200-4800, i.e. units on a detour. The watchdog
+                // deleted their prediction and set them to Idle - afterwards the server corrected them (snaps).
+                else if (DistToTarget < StateFrag.BestTargetDistance - RunStallProgressDistance
                     || FVector::Dist2D(CurrentLocation, StateFrag.LastProgressLocation) > 400.f)
                 {
-                    StateFrag.BestTargetDistance = FMath::Min(StateFrag.BestTargetDistance, DistZumZiel);
+                    StateFrag.BestTargetDistance = FMath::Min(StateFrag.BestTargetDistance, DistToTarget);
                     StateFrag.LastProgressLocation = CurrentLocation;
                     StateFrag.NoProgressTimer = 0.f;
                 }
@@ -245,16 +246,11 @@ void URunStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMassE
                     // Crowd settle: close to the goal and no longer getting closer counts as arrived. In a group
                     // the neighbours keep the unit from its own point and push it around, so neither the radius
                     // nor "speed ~0" fires and it ran on the spot for 1-2 s (measured most on Vector).
-                    const bool bClientAnlaufVorbei = !bHasPredList || PredictionList[i].CommandPredictTime < 0.f
+                    const bool bClientRunUpPast = !bHasPredList || PredictionList[i].CommandPredictTime < 0.f
                         || (World->GetTimeSeconds() - PredictionList[i].CommandPredictTime) >= RunVelocityIdleGraceSeconds;
-                    if (bClientAnlaufVorbei && DistZumZiel <= VelocityDistanceCheck && RunSettleSeconds > 0.f && StateFrag.NoProgressTimer >= RunSettleSeconds
+                    if (bClientRunUpPast && DistToTarget <= VelocityDistanceCheck && RunSettleSeconds > 0.f && StateFrag.NoProgressTimer >= RunSettleSeconds
                         && !StateFrag.SwitchingStateClient)
                     {
-                        if (CVarRTS_RunSettleLog.GetValueOnAnyThread())
-                        {
-                            UE_LOG(LogTemp, Log, TEXT("[RunSettle] CLIENT %s dist %.0f speed %.0f no progress %.2f s -> Idle"),
-                                ActorList[i].Get() ? *ActorList[i].Get()->GetName() : TEXT("?"), DistZumZiel, VelocityList[i].Value.Size2D(), StateFrag.NoProgressTimer);
-                        }
                         StateFrag.NoProgressTimer = 0.f;
                         if (bHasPredList)
                         {
@@ -266,20 +262,14 @@ void URunStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMassE
                     }
                     if (StateFrag.NoProgressTimer >= RunStallTimeout && !StateFrag.SwitchingStateClient)
                     {
-                        UE_LOG(LogTemp, Warning,
-                            TEXT("[RunStallClient] %s DistZiel=%.0f Versatz=%.0f Vorhersage=%d"),
-                            ActorList[i].Get() ? *ActorList[i].Get()->GetName() : TEXT("?"),
-                            DistZumZiel,
-                            FVector::Dist2D(CurrentLocation, StateFrag.LastProgressLocation),
-                            bClientPredicting ? 1 : 0);
 
                         StateFrag.NoProgressTimer = 0.f;
                         StateFrag.BestTargetDistance = TNumericLimits<float>::Max();
                         StateFrag.LastProgressLocation = CurrentLocation;
 
-                        // Die Vorhersage muss mit weg. Sie ueberstimmt im UnitMovementProcessor
-                        // das Serverziel - bleibt sie stehen, laeuft die Einheit sofort wieder
-                        // gegen denselben unerreichbaren Punkt und haengt erneut.
+                        // The prediction has to go too. In UnitMovementProcessor it overrides
+                        // the server target - if it stays, the unit immediately runs against the same
+                        // unreachable point again and gets stuck again.
                         if (bHasPredList)
                         {
                             PredictionList[i].bHasData = false;
@@ -294,11 +284,11 @@ void URunStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMassE
             // Only arrival check on client (skip if following a unit)
             const bool bHasFriendly = EntityManager.IsEntityValid(TargetFrag.FriendlyTargetEntity);
          
-            // Anlauf: kurz nach dem Befehl gilt "steht" nicht als "angekommen" (RunVelocityIdleGraceSeconds).
-            const bool bAnlaufVorbei = !bHasPredList || PredictionList[i].CommandPredictTime < 0.f
+            // Ramp-up: shortly after the command "standing" does not count as "arrived" (RunVelocityIdleGraceSeconds).
+            const bool bRunUpPast = !bHasPredList || PredictionList[i].CommandPredictTime < 0.f
                 || (World->GetTimeSeconds() - PredictionList[i].CommandPredictTime) >= RunVelocityIdleGraceSeconds;
             if (FVector::Dist2D(CurrentLocation, FinalDestination) <= AcceptanceRadius || 
-                (bAnlaufVorbei && FVector::Dist2D(CurrentLocation, FinalDestination) <= VelocityDistanceCheck && VelocityList[i].Value.IsNearlyZero(VelocityToIdle)))
+                (bRunUpPast && FVector::Dist2D(CurrentLocation, FinalDestination) <= VelocityDistanceCheck && VelocityList[i].Value.IsNearlyZero(VelocityToIdle)))
             {
                 if (!StateFrag.SwitchingStateClient)
                 {
@@ -369,7 +359,7 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
         const auto TransformList = ChunkContext.GetFragmentView<FTransformFragment>();
         auto MoveTargetList = ChunkContext.GetMutableFragmentView<FMassMoveTargetFragment>(); // Mutable for Update/Stop
         auto VelocityList = ChunkContext.GetMutableFragmentView<FMassVelocityFragment>();
-        // Diagnose + Neusuche statt Idle beim Stillstand (RunStall)
+        // Diagnostic + new search instead of Idle when standing still (RunStall)
         const auto NavPathList = ChunkContext.GetMutableFragmentView<FUnitNavigationPathFragment>();
         const bool bHasNavPathFrag = NavPathList.Num() > 0;
         const auto TargetList = ChunkContext.GetFragmentView<FMassAITargetFragment>();
@@ -437,24 +427,24 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
 
             StateFrag.StateTimer += ExecutionInterval;
 
-            // Ein Laufbefehl auf einen UNERREICHBAREN Punkt hatte bisher keinen Ausgang: beide
-            // Idle-Bedingungen weiter unten verlangen Naehe zum Ziel. Steht die Einheit weit
-            // entfernt still - blockierter Weg, Ziel hinter unpassierbarem Gelaende, oder der auf
-            // eine Klippenkante geschnappte Angriffspunkt (siehe AttackWaypointInwardPull im
-            // RuleBasedDecider) - dann ist die Entfernung gross UND die Geschwindigkeit null, also
-            // greift keine der beiden. Der RunTag blieb fuer immer haengen: die Laufanimation
-            // spielt, die Einheit bewegt sich nie wieder. Deshalb hier ein Fortschrittswaechter,
-            // und zwar VOR allen Ausstiegszweigen, damit ihn kein continue ueberspringt.
+            // A run command to an UNREACHABLE point had no exit so far: both
+            // Idle conditions further below require closeness to the target. If the unit stands still
+            // far away - blocked path, target behind impassable terrain, or the attack point snapped to a
+            // cliff edge (see AttackWaypointInwardPull in the
+            // RuleBasedDecider) - the distance is large AND the velocity zero, so
+            // neither applies. The RunTag stayed forever: the run animation
+            // plays, the unit never moves again. Hence a progress watchdog here,
+            // and BEFORE all exit branches so no continue can skip it.
             if (RunStallTimeout > 0.f)
             {
-                // FORTSCHRITT HEISST NAEHER AM ZIEL, nicht "irgendwie bewegt" - derselbe Fehler,
-                // der schon im ChaseStateProcessor stand. Wer vor einem Hindernis hin- und
-                // herzappelt, verschiebt sich jeden Takt um mehr als die Schwelle und setzte den
-                // Timer damit dauernd zurueck; der Waechter konnte nie ausloesen.
+                // PROGRESS MEANS CLOSER TO THE TARGET, not "moved somehow" - the same bug
+                // that was already in the ChaseStateProcessor. A unit wiggling back and forth in front of an
+                // obstacle shifts by more than the threshold every tick and thus kept resetting the
+                // timer; the watchdog could never trigger.
                 const float DistToDest = FVector::Dist2D(CurrentLocation, FinalDestination);
 
-                // Neues Ziel? Dann ist die alte Bestmarke bedeutungslos - neu ansetzen statt
-                // faelschlich Stillstand zu melden (siehe BestTargetRefDestination).
+                // New target? Then the old best mark is meaningless - start over instead of
+                // wrongly reporting a standstill (see BestTargetRefDestination).
                 if (FVector::Dist2D(StateFrag.BestTargetRefDestination, FinalDestination) > 250.f)
                 {
                     StateFrag.BestTargetRefDestination = FinalDestination;
@@ -463,9 +453,9 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
                     StateFrag.NoProgressTimer = 0.f;
                     if (bHasNavPathFrag) { NavPathList[i].StallRepathCount = 0; }
                 }
-                // Zweite Fortschrittsart (08.10.): ein Umweg entfernt sich in Luftlinie eine Weile vom Ziel.
-                // Gemessen: Einheit mit Vel 788, 19 Pfadpunkten und 1199 zurueckgelegt wurde als Stillstand
-                // auf Idle gesetzt. Wer sich netto so weit verschiebt, zappelt nicht - Zappeln bleibt weit darunter.
+                // Second kind of progress (08.10.): a detour moves away from the target in straight line for a while.
+                // Measured: a unit with Vel 788, 19 path points and 1199 travelled was set to Idle as a
+                // standstill. Whoever moves this far net is not wiggling - wiggling stays far below.
                 else if (DistToDest < StateFrag.BestTargetDistance - RunStallProgressDistance
                     || FVector::Dist2D(CurrentLocation, StateFrag.LastProgressLocation) > 400.f)
                 {
@@ -482,11 +472,6 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
                         && (World->GetTimeSeconds() - MoveTarget.GetCurrentActionStartTime()) >= RunVelocityIdleGraceSeconds
                         && !(bHasNavPathFrag && NavPathList[i].bIsPathfindingInProgress))
                     {
-                        if (CVarRTS_RunSettleLog.GetValueOnAnyThread())
-                        {
-                            UE_LOG(LogTemp, Log, TEXT("[RunSettle] SERVER %s dist %.0f speed %.0f no progress %.2f s -> Idle"),
-                                ActorList[i].Get() ? *ActorList[i].Get()->GetName() : TEXT("?"), DistToDest, VelocityList[i].Value.Size2D(), StateFrag.NoProgressTimer);
-                        }
                         StateFrag.NoProgressTimer = 0.f;
                         StopMovement(MoveTarget, World);
                         VelocityList[i].Value = FVector::ZeroVector;
@@ -495,38 +480,38 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
                     }
                     if (StateFrag.NoProgressTimer >= RunStallTimeout)
                     {
-                        // Gleiche Triage wie bei [ChaseStall]: trennt "kein Befehl" von
-                        // "Befehl da, aber blockiert" von "bewegt sich ohne Fortschritt", und
-                        // zeigt die Navigationslage dazu.
-                        int32 PfadPunkte = -1, PfadIndex = -1, SuchtGerade = -1;
-                        float NaechsterWP = -1.f;
+                        // Same triage as for [ChaseStall]: separates "no command" from
+                        // "command there, but blocked" from "moves without progress", and
+                        // shows the navigation situation too.
+                        int32 PathPoints = -1, PathIndex = -1, SearchesStraight = -1;
+                        float NextWP = -1.f;
                         if (bHasNavPathFrag)
                         {
                             const FUnitNavigationPathFragment& Nav = NavPathList[i];
-                            SuchtGerade = Nav.bIsPathfindingInProgress ? 1 : 0;
-                            PfadIndex = Nav.CurrentPathPointIndex;
+                            SearchesStraight = Nav.bIsPathfindingInProgress ? 1 : 0;
+                            PathIndex = Nav.CurrentPathPointIndex;
                             if (Nav.CurrentPath.IsValid())
                             {
-                                const TArray<FNavPathPoint>& Punkte = Nav.CurrentPath->GetPathPoints();
-                                PfadPunkte = Punkte.Num();
-                                if (Punkte.IsValidIndex(Nav.CurrentPathPointIndex))
+                                const TArray<FNavPathPoint>& PointList = Nav.CurrentPath->GetPathPoints();
+                                PathPoints = PointList.Num();
+                                if (PointList.IsValidIndex(Nav.CurrentPathPointIndex))
                                 {
-                                    NaechsterWP = FVector::Dist2D(CurrentLocation, Punkte[Nav.CurrentPathPointIndex].Location);
+                                    NextWP = FVector::Dist2D(CurrentLocation, PointList[Nav.CurrentPathPointIndex].Location);
                                 }
                             }
-                            else { PfadPunkte = 0; }
+                            else { PathPoints = 0; }
                         }
-                        UE_LOG(LogTemp, Warning,
+                        UE_LOG(LogRTSMass, Warning,
                             TEXT("[RunStall] Team=%d bei (%.0f, %.0f) DistZiel=%.0f SollTempo=%.0f Versatz=%.0f Pfadpunkte=%d Index=%d NaechsterWP=%.0f Sucht=%d"),
                             Stats.TeamId, CurrentLocation.X, CurrentLocation.Y, DistToDest,
                             MoveTarget.DesiredSpeed.Get(),
                             FVector::Dist2D(CurrentLocation, StateFrag.LastProgressLocation),
-                            PfadPunkte, PfadIndex, NaechsterWP, SuchtGerade);
+                            PathPoints, PathIndex, NextWP, SearchesStraight);
 
-                        // Erst neu planen, dann aufgeben (08.10.): ein erreichbares Ziel mit einem Pfad, der an
-                        // einer Kante haengt, endete hier im Idle - die Einheit stand bis zum naechsten Befehl.
-                        // Zwei frische Suchen ab der jetzigen Position (mit sicherer Weiterschaltung); erst wer
-                        // danach immer noch nicht vorankommt, gilt als unerreichbar.
+                        // Replan first, then give up (08.10.): a reachable target with a path that snags on an
+                        // edge ended in Idle here - the unit stood until the next command.
+                        // Two fresh searches from the current position (with safe advancing); only if it
+                        // still makes no headway afterwards does it count as unreachable.
                         if (bHasNavPathFrag && NavPathList[i].StallRepathCount < 2)
                         {
                             FUnitNavigationPathFragment& Nav = NavPathList[i];
@@ -549,8 +534,8 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
                             StateFrag.StoredLocation = CurrentLocation;
                             VelocityList[i].Value = FVector::ZeroVector;
                             StopMovement(MoveTargetList[i], World);
-                            // Idle setzt den Detect-Tag wieder, die Einheit kann also sofort neu
-                            // erfassen und neue Befehle annehmen, statt blockiert zu bleiben.
+                            // Idle sets the detect tag again, so the unit can immediately acquire
+                            // again and accept new commands instead of staying blocked.
                             SwitchToIdleState(EntityManager, ChunkContext, Entity, StateFrag, ActorList[i].GetMutable());
                             continue;
                         }
@@ -568,20 +553,20 @@ void URunStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FMassE
             }
             else if (FVector::Dist2D(CurrentLocation, FinalDestination) <= AcceptanceRadius || 
                      ((World->GetTimeSeconds() - MoveTarget.GetCurrentActionStartTime()) >= RunVelocityIdleGraceSeconds
-                      // Waehrend einer Pfadsuche lenkt der Mover bewusst auf null (FIX A im
-                      // UnitMovementProcessor) - "steht" heisst dann "wartet auf den Pfad", nicht
-                      // "angekommen". Sonst fiel die Einheit hier auf Idle und lief mit dem
-                      // eintreffenden Pfad ohne Laufanimation weiter.
+                      // During a path search the mover deliberately steers to zero (FIX A in
+                      // UnitMovementProcessor) - "standing" then means "waiting for the path", not
+                      // "arrived". Otherwise the unit fell to Idle here and kept moving without run animation
+                      // once the path arrived.
                       && !(bHasNavPathFrag && NavPathList[i].bIsPathfindingInProgress)
                       && FVector::Dist2D(CurrentLocation, FinalDestination) <= VelocityDistanceCheck && VelocityList[i].Value.IsNearlyZero(VelocityToIdle)))
             {
-                // Idle heisst STEHEN - das Marschziel muss mit weg.
+                // Idle means STANDING - the march target has to go too.
                 //
-                // Vorher blieb das MoveTarget mit vollem Tempo stehen. Der UnitMovementProcessor
-                // bewegt auch Einheiten im Zustand Idle, solange ihr MoveTarget ein Tempo traegt -
-                // die Einheit glitt also im Idle-Zustand weiter ans Ziel, ohne Laufanimation
-                // (gemeldet 04.11.2026: "Einheiten sliden"). Die Zweige fuer Stillstand und
-                // Neusuche weiter oben halten die Einheit hier ebenfalls an.
+                // Previously the MoveTarget stayed at full speed. The UnitMovementProcessor
+                // also moves units in state Idle as long as their MoveTarget carries a speed -
+                // so the unit kept gliding to the target in Idle state, without run animation
+                // (reported 04.11.2026: "units slide"). The branches for standstill and
+                // new search further above also stop the unit here.
                 StopMovement(MoveTarget, World);
                 VelocityList[i].Value = FVector::ZeroVector;
                 SwitchToIdleState(EntityManager, ChunkContext, Entity, StateFrag, ActorList[i].GetMutable());

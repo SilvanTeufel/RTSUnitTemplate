@@ -118,12 +118,12 @@ void UMapSwitchWidget::NativeConstruct()
 
 void UMapSwitchWidget::OnYesClicked()
 {
-    // Freischaltungen ueber den Aktor setzen, nicht hier von Hand.
+    // Set unlocks via the actor, not by hand here.
     //
-    // Hier stand bis zum 25.09.2026 nur MarkSwitchEnabledForMap fuer die ZIELkarte. UnlockOnMap
-    // - die Freischaltung auf einer ANDEREN Karte - fehlte, und gespeichert wurde gar nichts.
-    // Dieser Weg laeuft immer dann, wenn ein Aktor nur EIN Ziel hat (der Hoehleneingang auf
-    // Level_3a zum Beispiel), also genau dort, wo die zweite Freischaltung gebraucht wird.
+    // Until 25.09.2026 there was only MarkSwitchEnabledForMap for the TARGET map here. UnlockOnMap
+    // - the unlock on a DIFFERENT map - was missing, and nothing was saved at all.
+    // This path always runs when an actor has only ONE target (the cave entrance on
+    // Level_3a for example), i.e. exactly where the second unlock is needed.
     if (OwningActor)
     {
         OwningActor->ApplyTravelUnlocks(TargetMapName, OwningActor->GetDestinationSwitchTagToEnable());

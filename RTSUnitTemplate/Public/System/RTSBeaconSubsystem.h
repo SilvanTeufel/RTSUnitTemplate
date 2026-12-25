@@ -35,10 +35,10 @@ public:
 	bool IsLocationInBeaconRange(const FVector& Location) const;
 
 	/**
-	 * Position und Reichweite des naechstgelegenen Beacons. Fuer die KI-Platzierung: eine Flaeche mit
-	 * NeedsBeacon wird abgewiesen, wenn kein Beacon in Reichweite ist, und die Umkreissuche der KI
-	 * kreist um den urspruenglichen Punkt - liegt dort keines, scheitert jeder Kandidat. Mit dieser
-	 * Abfrage kann die Suche stattdessen um das Beacon kreisen.
+	 * Position and range of the nearest beacon. For AI placement: an area with
+	 * NeedsBeacon is rejected if no beacon is in range, and the AI's surrounding search
+	 * circles around the original point - if there is none there, every candidate fails. With this
+	 * query the search can instead circle around the beacon.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTS|Beacon")
 	bool GetNearestBeacon(const FVector& Location, FVector& OutBeaconLocation, float& OutRange) const;

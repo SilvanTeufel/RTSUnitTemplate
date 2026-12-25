@@ -20,17 +20,17 @@ private:
 	FMassEntityQuery EntityQuery;
 
 	// ================================================================================================
-	// LUX-ANPASSUNG (17.08.2026) - war ein "static" in Execute() und damit die Ursache dafuer, dass
-	// der Server die Client-Rotation manchmal gar nicht mehr uebernahm (Abhilfe war ein
-	// Editor-Neustart). Ein static lebt so lange wie der PROZESS, die Weltzeit dagegen beginnt bei
-	// jedem PIE-Start wieder bei 0. Nach einer laengeren Sitzung stand hier also eine Zeit in der
-	// Zukunft, die Drosselung "CurrentTime - LastServerTickTime > 0.05" wurde nie wieder wahr, und
-	// weil der Wert NUR in diesem Zweig aktualisiert wird, konnte er sich auch nicht mehr erholen.
-	// Zusaetzlich teilten sich Server- und Clientwelt im PIE denselben static.
-	// Als Member gehoert er jetzt zur jeweiligen Welt und startet mit ihr neu.
+	// LUX-ANPASSUNG (17.08.2026) - was a "static" in Execute() and therefore the reason why
+	// the server sometimes no longer adopted the client rotation at all (the workaround was an
+	// editor restart). A static lives as long as the PROCESS, while world time starts at 0 again
+	// on every PIE start. After a longer session there was thus a time in the
+	// future here, the throttle "CurrentTime - LastServerTickTime > 0.05" never became true again, and
+	// because the value is ONLY updated in this branch, it could not recover either.
+	// In addition, server and client world shared the same static in PIE.
+	// As a member it now belongs to its respective world and restarts with it.
 	// ================================================================================================
 	float LastServerTickTime = 0.f;
 
-	// DIAGNOSE [RotDiag] - Drosselung, ebenfalls Member (siehe oben).
-	float LetzteRotDiagZeit = 0.f;
+	// DIAGNOSTICS [RotDiag] - throttle, also a member (see above).
+	float LastRotDiagTime = 0.f;
 };

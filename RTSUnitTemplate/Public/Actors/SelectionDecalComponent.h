@@ -20,28 +20,28 @@ protected:
 	virtual void BeginPlay() override;
 
 public:
-	// Das Decal-Material, das im Blueprint zugewiesen wird. 
-	// Dies sollte ein Material sein, dessen Domain auf "Deferred Decal" eingestellt ist.
+	// The decal material assigned in the Blueprint. 
+	// This should be a material whose domain is set to "Deferred Decal".
 	//UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Selection Decal")
 	//UMaterialInterface* DecalMaterial;
 
-	// Funktion, um das Decal anzuzeigen (z.B. mit einer bestimmten Farbe).
+	// Function to show the decal (e.g. with a certain colour).
 	UPROPERTY(EditAnywhere, Category = "Selection Decal")
 	FLinearColor SelectionColor = FLinearColor::Green;
 	
 	UFUNCTION(BlueprintCallable, Category = "Selection Decal")
 	void ShowSelection();
 
-	// Funktion, um das Decal auszublenden.
+	// Function to hide the decal.
 	UFUNCTION(BlueprintCallable, Category = "Selection Decal")
 	void HideSelection();
 
 private:
-	// Die eigentliche Decal-Komponente, die den Selektionskreis projiziert.
+	// The actual decal component projecting the selection circle.
 	//UPROPERTY(VisibleAnywhere, Category = "Selection Decal")
 	//UDecalComponent* SelectionDecal;
 
-	// Eine dynamische Instanz des Materials, um zur Laufzeit Parameter wie die Farbe zu ändern.
+	// A dynamic instance of the material to change parameters like colour at runtime.
 	UPROPERTY()
 	UMaterialInstanceDynamic* DynamicDecalMaterial;
 };

@@ -12,26 +12,26 @@
 /**
  * Formation keeping while marching (AoE4 style), driven ONLY through speed.
  *
- * Idee: jede Einheit laeuft weiter ihren eigenen Pfad zu ihrem eigenen Formationsziel - das haelt
- * die Formation seitlich schon weitgehend zusammen. Auseinander zieht sich der Block nur in
- * Marschrichtung (unterschiedliche Tempi, Umwege um Hindernisse). Genau das regeln wir hier:
+ * Idea: every unit keeps walking its own path to its own formation target - that already
+ * holds the formation together sideways largely. The block only stretches apart in
+ * marching direction (different speeds, detours around obstacles). Exactly that is regulated here:
  *
- *   Soll-Platz   = Schwerpunkt der Gruppe + Formationsversatz (Ziel - Zielschwerpunkt)
- *   Laengsfehler = Abstand zum Soll-Platz entlang der Marschrichtung (positiv = zurueck)
- *   Tempo        = Gruppentempo (Langsamster) * clamp(1 + Fehler/Korrekturweg, MinSlow, MaxBoost)
+ *   Target slot  = group centroid + formation offset (target - target centroid)
+ *   Lengthwise error = distance to the target slot along the marching direction (positive = behind)
+ *   Speed        = group speed (slowest) * clamp(1 + error/correction distance, MinSlow, MaxBoost)
  *
- * MoveTarget.Center wird NIE angefasst. Ein verschobenes Ziel loest im UnitMovementProcessor eine
- * neue Pfadsuche aus, und waehrend der steht die Einheit (DesiredVelocity = 0) - das war der
- * Grundfehler des Kundenansatzes in TemplateLab, der Slot-Ziele 1-2x je Sekunde neu verschickte.
+ * MoveTarget.Center is NEVER touched. A shifted target triggers a new path search in the
+ * UnitMovementProcessor, and during it the unit stands (DesiredVelocity = 0) - that was the
+ * fundamental flaw of the customer approach in TemplateLab, which resent slot targets 1-2x per second.
  *
- * Ablauf je Bild:
- *   1. ExecuteBatchMove (Spielthread) legt Gruppen an -> Warteschlange (kritischer Abschnitt),
- *      weil der Befehl zeitgleich mit den Mass-Phasen laufen kann.
- *   2. UUnitFormationGatherProcessor (seriell, GameThread): Warteschlange einarbeiten,
- *      Schwerpunkt/Tempo je Gruppe aufsummieren, Seitenlenkung gegen das Navmesh pruefen.
- *   3. UUnitFormationSteerProcessor (ParallelForEachEntityChunk): liest eigene Fragmente plus die
- *      in Schritt 2 fertige Gruppentabelle und skaliert Steering.DesiredVelocity.
- * Keine Fremd-Entitaetszugriffe in der Parallelschleife -> kein CurrentArchetype-Wettlauf.
+ * Flow per frame:
+ *   1. ExecuteBatchMove (game thread) creates groups -> queue (critical section),
+ *      because the order can run concurrently with the Mass phases.
+ *   2. UUnitFormationGatherProcessor (serial, GameThread): work in the queue,
+ *      sum up centroid/speed per group, check lateral steering against the navmesh.
+ *   3. UUnitFormationSteerProcessor (ParallelForEachEntityChunk): reads its own fragments plus the
+ *      group table finished in step 2 and scales Steering.DesiredVelocity.
+ * No foreign entity accesses in the parallel loop -> no CurrentArchetype race.
  */
 
 /** Marks a unit that is currently marching as part of a formation group. */

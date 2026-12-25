@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/MainMenuWidget.h"
+#include "Core/RTSLog.h"
 
 #include "Controller/PlayerController/CameraControllerBase.h"
 #include "Engine/GameInstance.h"
@@ -739,7 +740,6 @@ void UMainMenuWidget::OpenMap(const FMainMenuEntry& Entry)
 	const FString MapName = Entry.TargetMap.ToSoftObjectPath().GetLongPackageName();
 	if (MapName.IsEmpty())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[MainMenu] '%s' has no target map."), *Entry.Label.ToString());
 		return;
 	}
 

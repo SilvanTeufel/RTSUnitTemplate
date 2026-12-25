@@ -71,29 +71,29 @@ public:
 	FVector ScaleConstructionUnit = FVector(1.f, 1.f, 1.f);
 
 	/**
-	 * Verkleinert die BLOCKIERENDE Kapsel der ConstructionUnit, ohne ihr Modell zu verkleinern.
+	 * Shrinks the BLOCKING capsule of the ConstructionUnit without shrinking its model.
 	 *
-	 * Die ConstructionUnit wird auf die Grundflaeche der Baustelle skaliert (Faktor bis ueber 7),
-	 * ihre Kapsel waechst dabei mit: aus Radius 50 werden schnell 350 und mehr. Der Ankunftsabstand
-	 * beim Bauen ist dagegen ein fester Wert (5 x MovementAcceptanceRadius, also 250 bei Vorgabe) -
-	 * ist die Kapsel groesser als dieser Abstand, kommt der Arbeiter nie nah genug heran und bleibt
-	 * davor stehen. Genau das Bild "laeuft hin, kann aber nicht".
+	 * The ConstructionUnit is scaled to the footprint of the building site (factor up to over 7),
+	 * its capsule grows with it: radius 50 quickly becomes 350 and more. The arrival distance
+	 * when building, however, is a fixed value (5 x MovementAcceptanceRadius, i.e. 250 by default) -
+	 * if the capsule is larger than this distance, the worker never gets close enough and stops
+	 * in front of it. Exactly the picture "walks there but cannot".
 	 *
-	 * 1.0 laesst alles wie bisher. Kleinere Werte schrumpfen nur die Kollision, nicht die Optik.
+	 * 1.0 leaves everything as before. Smaller values only shrink the collision, not the visuals.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float ConstructionUnitCollisionScale = 0.25f;
 
 	/**
-	 * Wie stark die Ausdehnung dessen, was auf der Baustelle steht, den Ankunftsabstand vergroessert.
+	 * How much the extent of what stands on the building site increases the arrival distance.
 	 *
-	 * Beim Reparieren zaehlen die Kapselradien beider Seiten mit, beim Bauen bisher nicht - deshalb
-	 * gilt dort ein fester Abstand zur MITTE, unabhaengig davon wie gross das Ziel ist. 1.0 rechnet
-	 * den Radius der ConstructionUnit voll dazu, 0 stellt das alte Verhalten wieder her.
+	 * When repairing, the capsule radii of both sides count, when building so far not - so
+	 * there a fixed distance to the CENTER applies, regardless of how large the target is. 1.0 adds
+	 * the radius of the ConstructionUnit fully, 0 restores the old behavior.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.0", ClampMax = "2.0"))
-	// 0 = altes Verhalten: der Arbeiter laeuft bis auf BuildAreaArrivalDistance an den Mittelpunkt.
-	// Hochdrehen laesst ihn frueher stehenbleiben, skaliert mit der Grundflaeche der Baustelle.
+	// 0 = old behavior: the worker walks up to BuildAreaArrivalDistance from the center.
+	// Turning it up lets it stop earlier, scaled with the footprint of the building site.
 	float ConstructionUnitReachFactor = 0.f;
 
 	// --- Per-build-site vertical tuning for DroneBehavior construction sites ---
@@ -139,51 +139,51 @@ public:
 	bool IsNoBuildZone = false;
 
 	/**
-	 * Der Arbeiter uebergibt den Bau bei ANKUNFT an die ConstructionUnit und stirbt dabei.
+	 * The worker hands over construction to the ConstructionUnit on ARRIVAL and dies doing so.
 	 *
-	 * Warum das ueberhaupt: bei einer gewoehnlichen Baustelle treibt der ARBEITER den Fortschritt
-	 * (sein UnitControlTimer wandert in CurrentBuildTime). Wird er unterwegs weggeschickt oder
-	 * stirbt er, steht der Zaehler, und die Aufraeumfristen reissen die Flaeche mitsamt Fortschritt
-	 * wieder ab. Gemessen: Arbeiter werden rund 500 Mal je Partie aus ihrer Arbeit in den
-	 * Laufzustand gerissen - jeder davon ist ein moeglicher Bauabbruch.
+	 * Why at all: on an ordinary building site the WORKER drives the progress
+	 * (its UnitControlTimer goes into CurrentBuildTime). If it is sent away on the way or
+	 * dies, the counter stops, and the cleanup deadlines tear down the area together with the
+	 * progress. Measured: workers are torn out of their work into the movement state around
+	 * 500 times per match - each of those is a possible construction abort.
 	 *
-	 * Mit diesem Schalter uebernimmt stattdessen die ConstructionUnit, genau wie bei den
-	 * Extensions (IsExtensionArea). Der Bau kann dann durch nichts mehr unterbrochen werden, was
-	 * dem Arbeiter zustoesst - er ist zu diesem Zeitpunkt schon tot.
+	 * With this switch the ConstructionUnit takes over instead, exactly as with the
+	 * extensions (IsExtensionArea). Construction can then no longer be interrupted by anything
+	 * that happens to the worker - at that point it is already dead.
 	 *
-	 * Unterschied zu IsExtensionArea: dort beginnt der Bau SOFORT beim Auftrag. Hier laeuft der
-	 * Arbeiter erst hin; erst seine Ankunft loest die Uebergabe aus.
+	 * Difference to IsExtensionArea: there construction starts IMMEDIATELY on order. Here the
+	 * worker first walks there; only its arrival triggers the handover.
 	 *
-	 * Gedacht fuer die Xeno-Gebaeude, deren Arbeiter (Brood-Mite) ohnehin vom Bau verbraucht wird.
+	 * Meant for the Xeno buildings, whose worker (Brood-Mite) is consumed by construction anyway.
 	 */
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bConstructionUnitBuildsAlone = false;
 
 	/**
-	 * Klasse des Arbeiters, der fuer diese Flaeche verbraucht wurde.
+	 * Class of the worker consumed for this area.
 	 *
-	 * Wird beim Abbruch gebraucht, um an der Baustelle Ersatz zu spawnen. Leer = es wurde keiner
-	 * verbraucht, dann gibt es auch nichts zurueckzugeben.
+	 * Needed on abort to spawn a replacement at the building site. Empty = none
+	 * was consumed, then there is nothing to give back.
 	 */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = RTSUnitTemplate)
 	TSubclassOf<class AUnitBase> ConsumedWorkerClass;
 
 	/**
-	 * Baut die verbrauchte Arbeitereinheit an der Baustelle neu auf. Tut nichts ohne
-	 * ConsumedWorkerClass - dann wurde fuer diese Flaeche naemlich keiner verbraucht.
+	 * Rebuilds the consumed worker unit at the building site. Does nothing without
+	 * ConsumedWorkerClass - then none was consumed for this area.
 	 *
-	 * Blueprintfaehig, weil der Abbruch ueber eine Ability laeuft (GA_CancelBuild_Xeno_AH).
+	 * Blueprint callable, because the abort runs via an ability (GA_CancelBuild_Xeno_AH).
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void RespawnConsumedWorker();
 
 	/**
-	 * Uebergibt den Bau an die ConstructionUnit und verbraucht den Arbeiter.
+	 * Hands construction over to the ConstructionUnit and consumes the worker.
 	 *
-	 * Gibt false zurueck, wenn die Uebergabe nicht zustande kam - dann laeuft der gewohnte
-	 * Arbeiterpfad weiter, statt eine Flaeche ohne Bautraeger stehen zu lassen.
+	 * Returns false if the handover did not happen - then the usual
+	 * worker path continues instead of leaving an area without a builder.
 	 */
-	bool UebergebeAnConstructionUnit(AWorkingUnitBase* Worker);
+	bool HandOverToConstructionUnit(AWorkingUnitBase* Worker);
 	
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	TSubclassOf<UGameplayEffect> AreaEffect;
@@ -246,14 +246,14 @@ private:
 	bool bFogHidden = false;
 
 	/**
-	 * Das bHiddenInGame, das jede Komponente von sich aus mitbrachte - einmal gemerkt.
+	 * The bHiddenInGame that each component brought by itself - remembered once.
 	 *
-	 * Ohne das setzt das Aufdecken alles pauschal auf sichtbar und macht die TriggerCapsule
-	 * mit, die aus UShapeComponent mit bHiddenInGame=true kommt. Genau so wurde die
-	 * Kollisionskapsel im Spiel sichtbar.
+	 * Without it, revealing sets everything visible across the board and includes the TriggerCapsule,
+	 * which comes from UShapeComponent with bHiddenInGame=true. That is exactly how the
+	 * collision capsule became visible in the game.
 	 */
-	TMap<TObjectPtr<USceneComponent>, bool> FogEigenzustand;
-	bool bFogEigenzustandGemerkt = false;
+	TMap<TObjectPtr<USceneComponent>, bool> FogOwnState;
+	bool bFogOwnStateRemembered = false;
 
 	/** Single point where the hidden flag is written, so the change test cannot be forgotten. */
 	void ApplyFogHidden(bool bHide);
@@ -383,31 +383,31 @@ public:
 	bool PlannedBuilding = false;
 
 	/**
-	 * Bau hat begonnen. Repliziert MIT OnRep (02.10.2026): jede Maschine erfaehrt den Baustart als
-	 * ZUSTAND - auch bei spaeterem Beitritt oder wenn die Flaeche erst spaeter relevant wird. Ein
-	 * Multicast im Arbeiter-Blueprint ging in diesen Faellen verloren. Aus C++ ueber
-	 * SetStartedBuilding setzen, damit auch der Server die Optik nachzieht.
+	 * Construction has started. Replicated WITH OnRep (02.10.2026): every machine learns the build start as
+	 * STATE - also on late join or when the area only becomes relevant later. A
+	 * multicast in the worker Blueprint was lost in these cases. From C++ set via
+	 * SetStartedBuilding, so the server updates the visuals too.
 	 */
 	UPROPERTY(ReplicatedUsing = OnRep_StartedBuilding, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool StartedBuilding = false;
 
-	/** Setzt StartedBuilding und wendet die Baustart-Optik lokal an (Server/Standalone; Clients ueber OnRep). */
+	/** Sets StartedBuilding and applies the build-start visuals locally (server/standalone; clients via OnRep). */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void SetStartedBuilding(bool bNewStarted);
 
 	UFUNCTION()
 	void OnRep_StartedBuilding();
 
-	/** Feuert auf JEDER Maschine, wenn StartedBuilding wechselt - Ersatz fuer Multicasts beim Baustart. */
+	/** Fires on EVERY machine when StartedBuilding changes - replacement for multicasts at build start. */
 	UFUNCTION(BlueprintImplementableEvent, Category = RTSUnitTemplate)
 	void OnBuildStarted(bool bStarted);
 
-	/** Blendet das Mesh der Flaeche beim Baustart aus (SetVisibility, nicht bHiddenInGame - das gehoert dem Fog). */
+	/** Hides the area mesh at build start (SetVisibility, not bHiddenInGame - that belongs to the fog). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bHideMeshOnBuildStart = false;
 
 private:
-	/** Das Mesh wurde von bHideMeshOnBuildStart versteckt - nur dann beim Zuruecksetzen wieder zeigen. */
+	/** The mesh was hidden by bHideMeshOnBuildStart - only then show it again on reset. */
 	bool bMeshHiddenByBuildStart = false;
 
 	void ApplyStartedBuildingVisuals();
@@ -418,21 +418,21 @@ public:
     bool DestroyAfterBuild = true;
 
 	/**
-	 * Sicherheitsfrist in Sekunden, nach der der Server die Flaeche nach dem Bauende spaetestens zerstoert
-	 * (0 = sofort). AUSGEBLENDET wird sie vorher auf jeder Maschine genau dann, wenn das fertige Gebaeude
-	 * dort zum ersten Mal sichtbar gezeichnet wurde (FinishedBuilding) - keine Luecke, keine Ueberlappung.
+	 * Safety deadline in seconds after which the server destroys the area at the latest after construction ends
+	 * (0 = immediately). Before that it is HIDDEN on every machine exactly when the finished building
+	 * was first drawn visibly there (FinishedBuilding) - no gap, no overlap.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.0"))
 	float DestroyAfterBuildDelay = 3.f;
 
-	/** Das fertige Gebaeude dieser Flaeche (vom Server gesetzt, repliziert). Siehe DestroyAfterBuildDelay. */
+	/** The finished building of this area (set by the server, replicated). See DestroyAfterBuildDelay. */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = RTSUnitTemplate)
 	TObjectPtr<AActor> FinishedBuilding = nullptr;
 
-	/** true, sobald die Flaeche lokal fuer FinishedBuilding ausgeblendet wurde. */
+	/** true as soon as the area was locally hidden for FinishedBuilding. */
 	bool bHiddenForFinishedBuilding = false;
 
-	/** Blendet die Flaeche lokal aus, sobald FinishedBuilding hier sichtbar gezeichnet wurde. */
+	/** Hides the area locally as soon as FinishedBuilding was drawn visibly here. */
 	void HideWhenFinishedBuildingVisible();
 
 	/**
@@ -469,7 +469,7 @@ public:
 	 * Difference to AbandonTimeoutSeconds above: that one is a ONE-SHOT timer armed at BeginPlay, so it
 	 * only ever catches areas that were never claimed at all. It cannot see an area that HAD a builder
 	 * and lost it - worker killed on the way, worker pulled off by a group order - which is exactly the
-	 * case the human player reported ("WorkAreas an denen keiner baut und keine ConstructionUnit ist").
+	 * case the human player reported ("WorkAreas that nobody is building on and that have no ConstructionUnit").
 	 * This check is recurring and ignores StartedBuilding, so a half-started area whose builder died is
 	 * cleaned up too. <= 0 disables.
 	 *
@@ -561,12 +561,12 @@ public:
 	UMaterialInterface* TemporaryHighlightMaterial;
 
 	/**
-	 * Wie lange das Hervorhebungs-Material zu sehen ist, in Sekunden.
+	 * How long the highlight material is visible, in seconds.
 	 *
-	 * Stand fest verdrahtet auf 0,25 s. Das ist ein Aufblitzen, kein Signal - der Nutzer meldete
-	 * mehrfach "kaum zu unterscheiden", und die Ursache war nicht die Farbe, sondern die Dauer.
-	 * Wer den Wert erhoeht, sieht die Markierung wirklich; wer bei 0,25 bleibt, bekommt das alte
-	 * Verhalten.
+	 * It was hardcoded to 0.25 s. That is a flash, not a signal - the user reported
+	 * several times "barely distinguishable", and the cause was not the color but the duration.
+	 * Raising the value really shows the marking; staying at 0.25 gives the old
+	 * behavior.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float HighlightDuration = 0.25f;
@@ -700,10 +700,10 @@ protected:
 	UMaterialInterface* OriginalMaterial;
     
 	/**
-	 * Setzt das Material zurueck.
+	 * Resets the material.
 	 *
-	 * Oeffentlich, weil das Ablegen es vorziehen muss: der Zeitgeber laeuft sonst noch, und die
-	 * Hervorhebung bliebe nach dem Drop stehen. Raeumt den Zeitgeber selbst mit ab.
+	 * Public because dropping has to do it early: otherwise the timer still runs and the
+	 * highlight would remain after the drop. Clears the timer itself too.
 	 */
 public:
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
@@ -747,15 +747,15 @@ public:
 	bool AllowAddingWorkers = true;
 
 	/**
-	 * Nur Diagnose: hoechste je gleichzeitig eingetragene Arbeiterzahl und der Zeitpunkt der
-	 * Entstehung. Beim Abraeumen der Flaeche wird daraus eine Zeile, die beantwortet, ob eine nie
-	 * fertig gewordene Baustelle ueberhaupt je einen Arbeiter gesehen hat.
+	 * Diagnostics only: highest number of workers ever registered at once and the time of
+	 * creation. When the area is torn down this becomes a line answering whether a building site
+	 * that was never finished ever saw a worker at all.
 	 */
 	int32 DiagMaxWorkers = 0;
 
-	/** Nur fuer die [Bauplatz]-Diagnose: eine Meldung je 5 Sekunden und Flaeche. */
-	float PlatzDiagTimer = 0.f;
-	float DiagGeburtszeit = -1.f;
+	/** Only for the [Bauplatz] diagnostics: one message per 5 seconds and area. */
+	float SlotDiagTimer = 0.f;
+	float DiagBirthTime = -1.f;
 
 	UPROPERTY(Replicated, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool IsExtensionArea = false;

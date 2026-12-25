@@ -28,12 +28,12 @@ void UDamageNumberSubsystem::AddNumber(const FVector& WorldLocation, float Damag
 	Entry.SpawnTime = World->GetTimeSeconds();
 	Entry.bActive = true;
 
-	// Seitliche Abdrift EINMAL wuerfeln statt je Bild.
+	// Roll the lateral drift ONCE instead of every frame.
 	//
-	// Der alte Aktor zog je Tick einen neuen Zufallswert zwischen -10 und +10 - ein Zittern, das
-	// mit der Bildrate schneller wurde und im Mittel nirgendwohin fuehrte. Eine feste Richtung je
-	// Zahl sieht auf dem Schirm gleich aus, ist aber von der Bildrate unabhaengig und kostet
-	// nichts.
+	// The old actor drew a new random value between -10 and +10 every tick - a jitter that
+	// got faster with the frame rate and on average led nowhere. A fixed direction per
+	// number looks the same on screen but is independent of the frame rate and costs
+	// nothing.
 	const float Angle = FMath::FRandRange(0.f, 2.f * PI);
 	const float Speed = FMath::FRandRange(20.f, 60.f);
 	Entry.DriftPerSecond = FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Speed;

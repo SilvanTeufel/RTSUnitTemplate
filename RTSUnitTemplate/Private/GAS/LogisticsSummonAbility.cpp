@@ -1,6 +1,7 @@
 // Copyright 2022 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "GAS/LogisticsSummonAbility.h"
+#include "Core/RTSLog.h"
 
 #include "AbilitySystemComponent.h"
 #include "Characters/Unit/UnitBase.h"
@@ -8,7 +9,7 @@
 #include "GameModes/ResourceGameMode.h"
 #include "Controller/PlayerController/ExtendedControllerBase.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
-#include "Characters/Camera/RLAgent.h"
+#include "AI/RLAgent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
@@ -246,8 +247,6 @@ void ULogisticsSummonAbility::HandleCastComplete(const FHitResult& InHitResult)
 
 	if (LogisticsLogEnabled())
 	{
-		UE_LOG(LogTemp, Log, TEXT("[LogisticsSummon] %s summoned a %s (own %d/%d, team %d)"), *Owner->GetName(),
-			*GetNameSafe(LogisticsUnitClass.Get()), CountOwnerSummons(Owner), MaxSummonsPerOwner, CountLogisticsUnits(Owner, Owner->TeamId, false));
 	}
 
 	EndAbility(GetCurrentAbilitySpecHandle(), ActorInfo, GetCurrentActivationInfo(), true, /*bWasCancelled=*/false);
@@ -380,19 +379,11 @@ void ULogisticsSummonAbility::TryAutoCast()
 	const bool bLog = LogisticsLogEnabled();
 	if (!Owner || !ASC || !Owner->HasAuthority())
 	{
-		if (bLog)
-		{
-			UE_LOG(LogTemp, Log, TEXT("[LogisticsSummon] %s: auto-cast has no owner/ASC any more"), *GetName());
-		}
 		return;
 	}
 
 	auto Skip = [&](const TCHAR* Reason)
 	{
-		if (bLog)
-		{
-			UE_LOG(LogTemp, Log, TEXT("[LogisticsSummon] %s skips auto-cast: %s"), *Owner->GetName(), Reason);
-		}
 	};
 
 	// Every timer tick, also while switched off or busy: a dead summon leaves the HUD count within one interval.
@@ -437,9 +428,4 @@ void ULogisticsSummonAbility::TryAutoCast()
 	bBypassKeyGate = true;
 	const bool bStarted = ASC->TryActivateAbility(AutoCastSpecHandle);
 	bBypassKeyGate = false;
-	if (bLog)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[LogisticsSummon] %s auto-cast %s (own %d/%d)"), *Owner->GetName(),
-			bStarted ? TEXT("started") : TEXT("REFUSED by CanActivateAbility"), CountOwnerSummons(Owner), MaxSummonsPerOwner);
-	}
 }

@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Actors/StoryTriggerActor.h"
+#include "Core/RTSLog.h"
 #include "Components/BoxComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Characters/Unit/UnitBase.h"
@@ -17,7 +18,7 @@
 namespace
 {
 	// Which row sequences of EnqueueStoryRows already ran, per world (weak: a restart shows them again).
-	TMap<TWeakObjectPtr<UWorld>, TSet<FString>> GespielteFolgen;
+	TMap<TWeakObjectPtr<UWorld>, TSet<FString>> PlayedFollow;
 
 	// Last game time a CooldownGroup spoke, per world.
 	TMap<TWeakObjectPtr<UWorld>, TMap<FName, double>> GroupLastFiredTimes;
@@ -44,7 +45,7 @@ void AStoryTriggerActor::BeginPlay()
     Super::BeginPlay();
 
     // Load row from DataTable: either a random row (if UseRandomRow) or by StoryRowId.
-    // Bei einer Zeilenfolge (StoryRowIds) entfaellt das - die wird erst beim Ausloesen gelesen.
+    // With a row sequence (StoryRowIds) this is skipped - it is only read at trigger time.
     LoadRow(false);
 
     if (TriggerBox)
@@ -79,7 +80,7 @@ void AStoryTriggerActor::LoadRow(bool bReroll)
     // the widget shows its placeholder "This is a StoryText" without audio - say so instead.
     if (StoryDataTable->GetRowStruct() && !StoryDataTable->GetRowStruct()->IsChildOf(FStoryWidgetTable::StaticStruct()))
     {
-        UE_LOG(LogTemp, Error, TEXT("[Story] '%s': StoryDataTable '%s' has row type '%s', expected FStoryWidgetTable."),
+        UE_LOG(LogRTSActor, Error, TEXT("[Story] '%s': StoryDataTable '%s' has row type '%s', expected FStoryWidgetTable."),
                *GetName(), *StoryDataTable->GetName(), *StoryDataTable->GetRowStruct()->GetName());
         return;
     }
@@ -171,7 +172,7 @@ void AStoryTriggerActor::HandleRepeat()
     }
     MarkPacingFired();
     LoadRow(true);
-    StoryEinreihen();
+    QueueStory();
 }
 
 void AStoryTriggerActor::CheckProximity()
@@ -212,7 +213,7 @@ void AStoryTriggerActor::CheckProximity()
                     TriggerBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
                 }
             }
-            StoryEinreihen();
+            QueueStory();
             return;
         }
     }
@@ -262,7 +263,7 @@ void AStoryTriggerActor::OnOverlapBegin(UPrimitiveComponent* OverlappedComp, AAc
         TriggerBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     }
 
-    StoryEinreihen();
+    QueueStory();
 }
 
 
@@ -275,65 +276,61 @@ void AStoryTriggerActor::TriggerStory()
 
     bHasTriggered = true;
 
-    // Von Hand ausgeloest heisst: kein Team-Tor. Wer den Aufruf setzt, weiss, was er will.
-    // Die Auslaeseflaeche wird trotzdem stillgelegt, damit die Szene nicht spaeter noch einmal
-    // durch Betreten kommt.
+    // Triggered by hand means: no team gate. Whoever places the call knows what he wants.
+    // The trigger area is disabled anyway, so the scene does not come again later
+    // by walking in.
     if (TriggerBox && bTriggerOnce)
     {
         TriggerBox->SetGenerateOverlapEvents(false);
         TriggerBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     }
 
-    StoryEinreihen();
+    QueueStory();
 }
 
 
-void AStoryTriggerActor::StoryEinreihen()
+void AStoryTriggerActor::QueueStory()
 {
     bRandomRowUnused = false;
 
-    // Mehrere Zeilen? Dann jede einzeln einreihen. Die Warteschlange spielt sie nacheinander
-    // ab und haelt immer nur ein Widget offen - es spricht also nie mehr als eine Figur.
+    // Several rows? Then queue each one individually. The queue plays them one after another
+    // and keeps only one widget open at a time - so never more than one character speaks.
     if (StoryRowIds.Num() > 0 && StoryDataTable)
     {
-        static const FString Kontext(TEXT("StoryTriggerActor_Folge"));
-        int32 Eingereiht = 0;
-        bool bMitTon = false;
-        for (const FName& ZeilenId : StoryRowIds)
+        static const FString Context(TEXT("StoryTriggerActor_Folge"));
+        int32 Queued = 0;
+        bool bWithSound = false;
+        for (const FName& RowId : StoryRowIds)
         {
-            if (ZeilenId.IsNone())
+            if (RowId.IsNone())
             {
                 continue;
             }
-            if (const FStoryWidgetTable* Zeile = StoryDataTable->FindRow<FStoryWidgetTable>(ZeilenId, Kontext, true))
+            if (const FStoryWidgetTable* TableRow = StoryDataTable->FindRow<FStoryWidgetTable>(RowId, Context, true))
             {
-                ZeileEinreihen(*Zeile);
-                ++Eingereiht;
-                bMitTon |= Zeile->TriggerSound != nullptr;
+                EnqueueRow(*TableRow);
+                ++Queued;
+                bWithSound |= TableRow->TriggerSound != nullptr;
             }
             else
             {
-                UE_LOG(LogTemp, Warning, TEXT("[Story] '%s': Zeile '%s' fehlt in '%s' - uebersprungen."),
-                       *GetName(), *ZeilenId.ToString(), *StoryDataTable->GetName());
             }
         }
 
-        if (Eingereiht > 0)
+        if (Queued > 0)
         {
             // Without any audio nothing speaks - the music (cassette, game sounds) stays as loud as it is.
-            if (bMitTon)
+            if (bWithSound)
             {
                 OnStoryTriggered.Broadcast();
             }
             return;
         }
 
-        // Keine einzige Zeile gefunden: lieber die gemerkte Einzelzeile zeigen als gar nichts.
-        UE_LOG(LogTemp, Warning, TEXT("[Story] '%s': keine der %d Zeilen gefunden - Rueckfall auf die Einzelzeile."),
-               *GetName(), StoryRowIds.Num());
+        // Not a single row found: better show the remembered single row than nothing at all.
     }
 
-    // Altes Verhalten: die eine in BeginPlay gemerkte Zeile.
+    // Old behaviour: the one row remembered in BeginPlay.
     if (UWorld* World = GetWorld())
     {
         if (UGameInstance* GI = World->GetGameInstance())
@@ -380,29 +377,29 @@ void AStoryTriggerActor::EnqueueStoryRows(UObject* WorldContextObject, UDataTabl
 		return;
 	}
 
-	// EINE Zeilenfolge laeuft je Partie nur einmal. Die Bosse rufen das in IsDead auf - im Endlos-Survival kommt aber
-	// Welle um Welle ein neuer Boss (dazu die kleinen Kraken), und der Dialog Cog-9 / Vael lief in Dauerschleife.
-	FString Folge = StoryTable->GetPathName();
-	for (const FName& ZeilenId : RowIds)
+	// ONE row sequence runs only once per match. The bosses call this in IsDead - but in endless survival a new boss
+	// comes wave after wave (plus the small Krakens), and the dialogue Cog-9 / Vael looped endlessly.
+	FString Follow = StoryTable->GetPathName();
+	for (const FName& RowId : RowIds)
 	{
-		Folge += TEXT("|") + ZeilenId.ToString();
+		Follow += TEXT("|") + RowId.ToString();
 	}
-	for (auto It = GespielteFolgen.CreateIterator(); It; ++It)
+	for (auto It = PlayedFollow.CreateIterator(); It; ++It)
 	{
 		if (!It.Key().IsValid())
 		{
 			It.RemoveCurrent();
 		}
 	}
-	TSet<FString>& Gespielt = GespielteFolgen.FindOrAdd(World);
-	if (Gespielt.Contains(Folge))
+	TSet<FString>& Played = PlayedFollow.FindOrAdd(World);
+	if (Played.Contains(Follow))
 	{
 		return;
 	}
-	Gespielt.Add(Folge);
+	Played.Add(Follow);
 
-	// Im Endlos-Survival (die Zeit kommt in die Bestenliste) kein Story-Dialog: dort spricht stattdessen Vael einen
-	// ihrer Philosophie-Saetze - ueber den Aktor, der sie ohnehin im Level zufaellig zieht.
+	// No story dialogue in endless survival (the time enters the leaderboard): there Vael instead speaks one of
+	// her philosophy lines - via the actor that draws them randomly in the level anyway.
 	bool bSurvival = false;
 	for (TActorIterator<AWinLoseConfigActor> It(World); It && !bSurvival; ++It)
 	{
@@ -410,54 +407,52 @@ void AStoryTriggerActor::EnqueueStoryRows(UObject* WorldContextObject, UDataTabl
 	}
 	if (bSurvival)
 	{
-		AStoryTriggerActor* Spruch = nullptr;
+		AStoryTriggerActor* Line = nullptr;
 		for (TActorIterator<AStoryTriggerActor> It(World); It; ++It)
 		{
-			if (It->UseRandomRow && It->StoryDataTable && It->StoryDataTable != StoryTable && (!Spruch || It->RepeatIntervalSeconds > 0.f))
+			if (It->UseRandomRow && It->StoryDataTable && It->StoryDataTable != StoryTable && (!Line || It->RepeatIntervalSeconds > 0.f))
 			{
-				Spruch = *It;
+				Line = *It;
 			}
 		}
-		if (Spruch)
+		if (Line)
 		{
-			Spruch->HandleRepeat();
+			Line->HandleRepeat();
 		}
 		return;
 	}
 
-	static const FString Kontext(TEXT("StoryTriggerActor_Statisch"));
-	for (const FName& ZeilenId : RowIds)
+	static const FString Context(TEXT("StoryTriggerActor_Statisch"));
+	for (const FName& RowId : RowIds)
 	{
-		if (ZeilenId.IsNone())
+		if (RowId.IsNone())
 		{
 			continue;
 		}
 
-		const FStoryWidgetTable* Zeile = StoryTable->FindRow<FStoryWidgetTable>(ZeilenId, Kontext, true);
-		if (!Zeile)
+		const FStoryWidgetTable* TableRow = StoryTable->FindRow<FStoryWidgetTable>(RowId, Context, true);
+		if (!TableRow)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("[Story] Zeile '%s' fehlt in '%s' - uebersprungen."),
-			       *ZeilenId.ToString(), *StoryTable->GetName());
 			continue;
 		}
 
 		FStoryQueueItem Item;
-		Item.WidgetClass = Zeile->StoryWidgetClass ? Zeile->StoryWidgetClass : FallbackWidgetClass;
-		Item.Text = Zeile->StoryText;
-		Item.Image = Zeile->StoryImage;
-		Item.Material = Zeile->StoryMaterial;
-		Item.ImageSoft = Zeile->StoryImageSoft;
-		Item.MaterialSoft = Zeile->StoryMaterialSoft;
-		Item.LifetimeSeconds = Zeile->WidgetLifetimeSeconds;
-		Item.Sound = Zeile->TriggerSound;
-		Item.bTillAudioEnds = Zeile->bTillAudioEnds;
-		Item.AudioEndExtraDelay = Zeile->AudioEndExtraDelay;
+		Item.WidgetClass = TableRow->StoryWidgetClass ? TableRow->StoryWidgetClass : FallbackWidgetClass;
+		Item.Text = TableRow->StoryText;
+		Item.Image = TableRow->StoryImage;
+		Item.Material = TableRow->StoryMaterial;
+		Item.ImageSoft = TableRow->StoryImageSoft;
+		Item.MaterialSoft = TableRow->StoryMaterialSoft;
+		Item.LifetimeSeconds = TableRow->WidgetLifetimeSeconds;
+		Item.Sound = TableRow->TriggerSound;
+		Item.bTillAudioEnds = TableRow->bTillAudioEnds;
+		Item.AudioEndExtraDelay = TableRow->AudioEndExtraDelay;
 		Queue->EnqueueStory(Item);
 	}
 }
 
 
-void AStoryTriggerActor::ZeileEinreihen(const FStoryWidgetTable& Zeile)
+void AStoryTriggerActor::EnqueueRow(const FStoryWidgetTable& TableRow)
 {
     UWorld* World = GetWorld();
     UGameInstance* GI = World ? World->GetGameInstance() : nullptr;
@@ -468,17 +463,17 @@ void AStoryTriggerActor::ZeileEinreihen(const FStoryWidgetTable& Zeile)
     }
 
     FStoryQueueItem Item;
-    // Die Widgetklasse darf in der Tabelle leer bleiben - dann gilt die am Aktor eingestellte.
-    Item.WidgetClass = Zeile.StoryWidgetClass ? Zeile.StoryWidgetClass : StoryWidgetClass;
-    Item.Text = Zeile.StoryText;
-    Item.Image = Zeile.StoryImage;
-    Item.Material = Zeile.StoryMaterial;
-    Item.ImageSoft = Zeile.StoryImageSoft;
-    Item.MaterialSoft = Zeile.StoryMaterialSoft;
-    Item.LifetimeSeconds = Zeile.WidgetLifetimeSeconds;
-    Item.Sound = Zeile.TriggerSound;
-    Item.bTillAudioEnds = Zeile.bTillAudioEnds;
-    Item.AudioEndExtraDelay = Zeile.AudioEndExtraDelay;
+    // The widget class may stay empty in the table - then the one set on the actor applies.
+    Item.WidgetClass = TableRow.StoryWidgetClass ? TableRow.StoryWidgetClass : StoryWidgetClass;
+    Item.Text = TableRow.StoryText;
+    Item.Image = TableRow.StoryImage;
+    Item.Material = TableRow.StoryMaterial;
+    Item.ImageSoft = TableRow.StoryImageSoft;
+    Item.MaterialSoft = TableRow.StoryMaterialSoft;
+    Item.LifetimeSeconds = TableRow.WidgetLifetimeSeconds;
+    Item.Sound = TableRow.TriggerSound;
+    Item.bTillAudioEnds = TableRow.bTillAudioEnds;
+    Item.AudioEndExtraDelay = TableRow.AudioEndExtraDelay;
     Item.TriggeringSource = this;
     Queue->EnqueueStory(Item);
 }

@@ -195,22 +195,22 @@ protected:
 	int32 HandleGetNodePoints(FName NodeId) const;
 	int32 HandleGetAvailablePoints() const;
 
-	/** Teamnummer des zuschauenden Spielers. -1, wenn sie noch nicht vergeben ist. */
+	/** Team number of the watching player. -1 if not yet assigned. */
 	int32 MyTeamId() const;
 
-	/** Der GameState, der die Teamtoepfe fuehrt. Auch auf dem Client vorhanden. */
+	/** The GameState that holds the team pots. Also present on the client. */
 	const class AUpgradeGameState* TeamGameState() const;
 
 	/**
-	 * Kopfzeile des Baums: wieviele Punkte verfuegbar sind und in welchem Takt neue kommen.
-	 * Der Takt steht auf dem Spielercontroller (TalentPointInterval / TalentPointsPerInterval),
-	 * die verfuegbaren Punkte an der gewaehlten Einheit.
+	 * Header line of the tree: how many points are available and at what interval new ones arrive.
+	 * The interval is on the player controller (TalentPointInterval / TalentPointsPerInterval),
+	 * the available points on the selected unit.
 	 */
 	FString HandleGetHeaderText() const;
 	bool HandleIsUnlocked(FName NodeId) const;
 	void HandleInvest(FName NodeId);
 	void HandleReset();
-	/** Schliessen-Knopf: zurueck auf die Startansicht (siehe ShowStartScreen). */
+	/** Close button: back to the start view (see ShowStartScreen). */
 	void HandleClose();
 	/** False while the talent pause waits for this player's choice. */
 	bool HandleCanClose() const;
@@ -218,12 +218,12 @@ protected:
 	UPROPERTY()
 	ALevelUnit* TargetUnit = nullptr;
 
-	// ENTFERNT am 20.09.2026: AktuellesZiel, GefundenesZiel und VertreterProTag.
+	// REMOVED on 20.09.2026: CurrentTarget, GefundenesZiel and VertreterProTag.
 	//
-	// Das Widget zeigt den Baum DES TEAMS und braucht dafuer keine Einheit. Die beiden
-	// Zwischenspeicher waren nur noetig, weil je Knoten eine Vertretereinheit gesucht wurde -
-	// und GefundenesZiel wurde nie verworfen, was die Anzeige dauerhaft auf einer Einheit
-	// festnagelte, auf der gar nicht gebucht wurde.
+	// The widget shows the tree OF THE TEAM and needs no unit for that. The two
+	// caches were only needed because a representative unit was searched per node -
+	// and GefundenesZiel was never discarded, which permanently pinned the display to a unit
+	// that was not even booked on.
 
 	TSharedPtr<SAttributeTreeWidget> MyTree;
 

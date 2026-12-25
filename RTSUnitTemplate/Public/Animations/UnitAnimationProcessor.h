@@ -107,13 +107,13 @@ struct RTSUNITTEMPLATE_API FUnitAnimationFragment : public FMassFragment
     uint8 LastProcessedDirection = 0;
 
     /**
-     * Wohin die Instanzdaten zuletzt geschrieben wurden.
+     * Where the instance data was last written to.
      *
-     * Eine Einheit bekommt ihre Instanz zuerst auf der EIGENEN ISMComponent und wird danach vom
-     * UUnitVisualManager auf eine gepoolte ISM umgezogen. Der Erstschreibvorgang landet dann auf der
-     * alten Komponente, auf der neuen stehen weiter Nullen - also Frames 0..0 und damit ein Standbild,
-     * bis zufaellig ein Zustandswechsel neu schreibt. Deshalb merken wir uns das Ziel und schreiben
-     * neu, sobald es sich geaendert hat.
+     * A unit first gets its instance on its OWN ISMComponent and is later moved by
+     * UUnitVisualManager to a pooled ISM. The first write then lands on the
+     * old component, on the new one there are still zeros - i.e. frames 0..0 and thus a still image,
+     * until a state change happens to write again. That is why we remember the target and write
+     * again as soon as it has changed.
      */
     UPROPERTY(Transient)
     TWeakObjectPtr<UInstancedStaticMeshComponent> LastWrittenISM = nullptr;
@@ -169,13 +169,13 @@ struct RTSUNITTEMPLATE_API FUnitAnimationFragment : public FMassFragment
 };
 
 /**
- * Ist der Aktor in der Auswahl des oertlichen Spielers?
+ * Is the actor in the local player's selection?
  *
- * Nur fuer die Diagnose. Am Wegpunkt draengen sich zwanzig Einheiten; welche davon der Nutzer
- * laufen SIEHT, geht aus dem Namen im Log nicht hervor. Er waehlt sie im Spiel aus, und nur
- * sie schreibt dann.
+ * Only for diagnostics. At the waypoint twenty units crowd together; which of them the user
+ * SEES running cannot be told from the name in the log. He selects it in game, and only
+ * that one then writes.
  */
-RTSUNITTEMPLATE_API bool RTSDiagIstAusgewaehlt(const AActor* Aktor);
+RTSUNITTEMPLATE_API bool RTSDiagIsSelected(const AActor* ActorRef);
 
 UCLASS()
 class RTSUNITTEMPLATE_API UUnitAnimationProcessor : public UMassProcessor
@@ -188,6 +188,11 @@ public:
 protected:
     virtual void ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager) override;
     virtual void Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) override;
+
+    /** Execute step (22.12.2026, moved out unchanged): wanted animation state / blend target of one unit. */
+    void UpdateUnitAnimationTarget(class AUnitBase* UnitBase, const struct FMassUnitVisualFragment& VisualFrag, FUnitAnimationFragment& AnimFrag, const struct FMassCombatStatsFragment& Stats,
+        const struct FTransformFragment* TransformList, const struct FMassVelocityFragment* VelocityList, const struct FMassClientPredictionFragment* PredictionList,
+        float ChunkDeltaTime, float CurrentWorldTime, FMassExecutionContext& ChunkContext, int32 i, bool& bStandsStill, bool& bNetOnly);
 
 protected:
     UPROPERTY(EditAnywhere, Category = "Mass|Visual")
@@ -240,40 +245,40 @@ protected:
         float    SecondsStanding = 0.f;
         bool     bHasLocation = false;
 
-        // NETTO-FENSTER: wo die Einheit zu Beginn des laufenden Fensters stand.
+        // NET WINDOW: where the unit stood at the start of the current window.
         //
-        // Das Mass pro Einzelbild taugt am Wegpunkt nicht. Gemessen am 16.09.2026 an einem
-        // ausgewaehlten Vector auf dem Client, ueber achtzig aufeinanderfolgende Bilder:
-        //   Verschiebung=241  Fragment=257  massgeblich=241   (x8)
-        //   Verschiebung=1710 Fragment=245  massgeblich=245   <- Ruecksprung
-        // Acht Bilder lang laeuft die Einheit mit ~250 uu/s vorwaerts (rund 33 uu), dann wirft
-        // der naechste Serverstand sie in EINEM Bild wieder zurueck. Netto bleibt sie stehen -
-        // aber jedes Einzelbild meldet volle Laufgeschwindigkeit, und beide Masse (Verschiebung
-        // UND Geschwindigkeitsfragment) melden sie gleichzeitig. Das Minimum aus beiden half
-        // deshalb nicht.
+        // The measure per single frame is no good at the waypoint. Measured on 16.09.2026 on a
+        // selected Vector on the client, over eighty consecutive frames:
+        //   Displacement=241  Fragment=257  authoritative=241   (x8)
+        //   Displacement=1710 Fragment=245  authoritative=245   <- snap-back
+        // For eight frames the unit runs forward at ~250 uu/s (about 33 uu), then the next
+        // server state throws it back in ONE frame. Net it stays put -
+        // but every single frame reports full run speed, and both measures (displacement
+        // AND velocity fragment) report it simultaneously. Taking the minimum of the two
+        // therefore did not help.
         //
-        // Nur der Abstand ueber ein ZEITFENSTER trennt "laeuft" von "zappelt auf der Stelle".
-        FVector  FensterStart = FVector::ZeroVector;
-        float    FensterZeit = 0.f;
-        float    FensterNettoTempo = 0.f;
-        // Summe der GEWOLLTEN Geschwindigkeit ueber das Fenster, um daraus den Mittelwert zu
-        // bilden. Der Vergleich Netto gegen Gewollt ist das eigentliche Mass - siehe
-        // AnimStandFortschrittsAnteil.
-        float    FensterWunschSumme = 0.f;
-        float    FensterWunschTempo = 0.f;
-        bool     bFensterStill = false;
+        // Only the distance over a TIME WINDOW separates "running" from "wriggling on the spot".
+        FVector  WindowStart = FVector::ZeroVector;
+        float    WindowTime = 0.f;
+        float    WindowNetSpeed = 0.f;
+        // Sum of the DESIRED speed over the window, to form the mean from it.
+        // The comparison net versus desired is the actual measure - see
+        // AnimStatusProgressShare.
+        float    WindowDesiredSum = 0.f;
+        float    WindowDesiredSpeed = 0.f;
+        bool     bWindowStill = false;
 
-        // ANLAUF: Zustand und Befehlszeit des letzten Bildes. Wechselt die Einheit aus einem
-        // Stillstandszustand in einen Bewegungszustand oder kommt ein neuer Laufbefehl, beginnt
-        // die Messung neu. Sonst hing das eingerastete bFensterStill vom Stehen davor nach, und
-        // die Einheit lief 0,5 bis 1,2 s in der Idle-Pose los (gemeldet 19.10.2026).
-        uint8    LetzterZustand = 0xFF;
-        float    LetzteBefehlszeit = -1000.f;
+        // STARTING OFF: state and command time of the last frame. If the unit changes from a
+        // standstill state into a movement state or a new run command arrives, the measurement
+        // restarts. Otherwise the latched bWindowStill from the standing before lingered, and
+        // the unit started off in the idle pose for 0.5 to 1.2 s (reported 19.10.2026).
+        uint8    LastState = 0xFF;
+        float    LastCommandTime = -1000.f;
 
-        // GLEITEN: Einheit im Stillstandszustand (Idle/PatrolIdle), die sich trotzdem sichtbar
-        // fortbewegt. Siehe AnimGleitTempo.
-        float    SekundenOhneVerschiebung = 0.f;
-        bool     bSichtbarUnterwegs = false;
+        // GLIDING: unit in a standstill state (Idle/PatrolIdle) that nevertheless visibly
+        // moves. See AnimGlideSpeed.
+        float    SecondsWithoutDisplacement = 0.f;
+        bool     bVisibleWhileTraveling = false;
 
         // [HoldAnimDiag] last logged values, so the diagnostic only writes on a change.
         uint8    DiagLastReal = 0xFF;
@@ -321,59 +326,59 @@ protected:
     float AnimStandMinSeconds = 0.5f;
 
     /**
-     * Ab dieser Strecke vom Fensteranfang gilt die Einheit sofort wieder als laufend, ohne das
-     * Fenster abzuwarten.
+     * From this distance from the window start the unit counts as running again immediately, without
+     * waiting for the window.
      *
-     * Sonst haengt eine Einheit, die gerade wirklich losgelaufen ist, bis zu AnimStandMinSeconds
-     * in der Stillstandspose fest. Der Wert muss ueber der gemessenen Zappelweite liegen: der
-     * Vector kam am 16.09.2026 nie weiter als etwa 33 uu vom Fleck, bevor der Ruecksprung kam.
-     * 60 uu liegt darueber und ist fuer einen echten Laeufer (rund 250 uu/s) nach 0,24 s erreicht.
+     * Otherwise a unit that has just really started running stays stuck in the standstill pose for up to
+     * AnimStandMinSeconds. The value must be above the measured wriggle width: on 16.09.2026 the
+     * Vector never got further than about 33 uu from the spot before the snap-back came.
+     * 60 uu is above that and is reached by a real runner (about 250 uu/s) after 0.24 s.
      */
-    float AnimStandAusbruchStrecke = 60.f;
+    float AnimIdleBreakoutDistance = 60.f;
 
 
     /**
-     * Anteil der GEWOLLTEN Geschwindigkeit, den eine Einheit ueber das Fenster tatsaechlich
-     * zuruecklegen muss, um als laufend zu gelten.
+     * Share of the DESIRED speed a unit actually has to cover over the window
+     * to count as running.
      *
-     * Ein fester Schwellwert in uu/s kann den Fehler nicht fangen. Gemessen am 16.09.2026 an
-     * einem ausgewaehlten Vector auf dem Client, drei Fenster hintereinander:
-     *   netto=13.87   netto=36.58   netto=21.40      bei gewollt rund 300 uu/s
-     * Die Einheit steht also NICHT still - sie kriecht mit 5 bis 12 Prozent ihrer Laufgeschwin-
-     * digkeit vorwaerts, waehrend die Animation den vollen Lauf zeigt. Absolut betrachtet liegen
-     * 37 uu/s ueber jeder sinnvollen Stillstandsschwelle; im Verhaeltnis zu den gewollten 300 sind
-     * sie es nicht.
+     * A fixed threshold in uu/s cannot catch the bug. Measured on 16.09.2026 on
+     * a selected Vector on the client, three windows in a row:
+     *   net=13.87   net=36.58   net=21.40      with a desired speed of about 300 uu/s
+     * So the unit does NOT stand still - it creeps forward at 5 to 12 percent of its run speed
+     * while the animation shows the full run. In absolute terms
+     * 37 uu/s is above any sensible standstill threshold; relative to the desired 300 it
+     * is not.
      *
-     * Ein echter Laeufer erreicht ueber ein halbes Sekundenfenster nahezu 100 Prozent, selbst in
-     * einer Kurve deutlich ueber die Haelfte.
+     * A real runner reaches nearly 100 percent over a half-second window, even in
+     * a curve well over half.
      *
-     * 15 statt 25 Prozent (04.11.2026): beim Anlaufen und beim langsamen Laufen (Bremsen am Ziel,
-     * Gedraenge) fiel eine echt laufende Einheit zeitweise unter 25 Prozent und zeigte die
-     * Stillstandspose. 15 liegt weiter ueber den gemessenen 5 bis 12 Prozent des Zappelns.
+     * 15 instead of 25 percent (04.11.2026): when starting off and when running slowly (braking at the target,
+     * crowding) a really running unit temporarily fell below 25 percent and showed the
+     * standstill pose. 15 is still above the measured 5 to 12 percent of the wriggling.
      */
-    float AnimStandFortschrittsAnteil = 0.15f;
+    float AnimStatusProgressShare = 0.15f;
 
     /**
-     * Gegenstueck zur Stillstandserkennung: eine Einheit im Zustand Idle oder PatrolIdle, die
-     * sich ueber ein Fenster netto mindestens so schnell fortbewegt, zeigt die Laufanimation.
+     * Counterpart to the standstill detection: a unit in state Idle or PatrolIdle that
+     * moves net at least this fast over a window shows the run animation.
      *
-     * Gemeldet 04.11.2026: "Einheiten sliden" - Bewegung ohne Laufanimation, besonders beim
-     * Anlaufen und bei langsamer Bewegung. Gemessen am EdgeDancer: Zustand Idle, die Einheit
-     * glitt aber noch Sekunden lang zum Ziel (der Server hatte auf Idle geschaltet, das
-     * Marschziel aber stehen lassen). Diese Ursache ist im RunStateProcessor behoben; das hier
-     * faengt jede weitere Quelle ab, ohne sie einzeln kennen zu muessen.
+     * Reported 04.11.2026: "units slide" - movement without run animation, especially when
+     * starting off and on slow movement. Measured on the EdgeDancer: state Idle, but the unit
+     * still glided to the target for seconds (the server had switched to Idle but left the
+     * march target in place). That cause is fixed in RunStateProcessor; this
+     * catches every further source without having to know each one.
      *
-     * Hoch genug, dass Anrempeln im Gedraenge (kurz, wenige uu) nicht als Laufen zaehlt.
+     * High enough that bumping in a crowd (brief, few uu) does not count as running.
      */
-    float AnimGleitTempo = 70.f;
+    float AnimGlideSpeed = 70.f;
 
-    /** So lange ohne messbare Verschiebung, und die Laufanimation des Gleitens endet wieder. */
-    float AnimGleitAusSekunden = 0.15f;
+    /** This long without measurable displacement, and the gliding run animation ends again. */
+    float AnimGlideOutSeconds = 0.15f;
 
     /**
      * Push step: a unit in Idle, PatrolIdle or Pause that is shoved at least this fast (net over
      * PushStepWindowSeconds) shows its locomotion clip - the side-step row when it is shoved sideways.
-     * Far below AnimGleitTempo: a separation push moves a unit 20-60 uu/s.
+     * Far below AnimGlideSpeed: a separation push moves a unit 20-60 uu/s.
      */
     UPROPERTY(EditAnywhere, Category = "Animations|PushStep")
     float PushStepMinSpeed = 25.f;
