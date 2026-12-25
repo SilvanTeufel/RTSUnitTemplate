@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/PlayerController/RTSPerfCapacityTest.h"
+#include "Core/RTSLog.h"
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Characters/Unit/MassUnitBase.h"
@@ -60,7 +61,6 @@ void URTSPerfCapacityTest::Start(ACustomControllerBase* Controller, const FSetti
 {
 	if (!Controller)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] No ACustomControllerBase - test not started."));
 		return;
 	}
 	Stop(TEXT("restarted"));
@@ -78,11 +78,6 @@ void URTSPerfCapacityTest::Start(ACustomControllerBase* Controller, const FSetti
 	Test->TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateUObject(Test, &URTSPerfCapacityTest::Tick));
 
-	UE_LOG(LogTemp, Warning,
-		TEXT("[PerfCapacity] Start | kind %s | target %.0f fps | start %d, step %d, max %d | warmup %.0f s, settle %.0f s, measure %.0f s | require %d | own units of that kind now %d"),
-		KindName(Test->Settings.Kind), Test->Settings.TargetFps, Test->Settings.StartUnits, Test->Settings.Step, Test->Settings.MaxUnits,
-		Test->Settings.WarmupSeconds, Test->Settings.SettleSeconds, Test->Settings.MeasureSeconds,
-		Test->Settings.RequiredUnits, Test->CountOwnUnits());
 }
 
 void URTSPerfCapacityTest::Stop(const TCHAR* Reason)
@@ -287,7 +282,6 @@ int32 URTSPerfCapacityTest::SpawnUnits(int32 Count)
 	}
 	if (!Chosen)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] No movable %s row in the spawn tables."), KindName(Settings.Kind));
 		return 0;
 	}
 
@@ -305,8 +299,6 @@ int32 URTSPerfCapacityTest::SpawnUnits(int32 Count)
 			++Spawned;
 		}
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] Spawned %d of %d x %s (row id %d)."),
-		Spawned, Count, *GetNameSafe(Chosen->UnitBaseClass.Get()), Chosen->Id);
 	return Spawned;
 }
 
@@ -490,12 +482,6 @@ void URTSPerfCapacityTest::EndWindow()
 	R.bMovementOk = R.MovedMassPct >= RTSPerfCapacity::MinMovingPct
 		&& (R.MovedSkeletalPct < 0.f || R.MovedSkeletalPct >= RTSPerfCapacity::MinMovingPct);
 
-	UE_LOG(LogTemp, Warning,
-		TEXT("[PerfCapacity] %-28s units %4d | %6.1f fps | frame %6.2f ms (p95 %6.2f) | GT %6.2f RT %6.2f GPU %6.2f ms | moving: mass %5.1f %%, skeletal actors %s | %d frames"),
-		*R.Label, R.Units, R.Fps, R.FrameMs, R.FrameMsP95, R.GameThreadMs, R.RenderThreadMs, R.GpuMs,
-		R.MovedMassPct,
-		R.MovedSkeletalPct < 0.f ? TEXT("  n/a") : *FString::Printf(TEXT("%5.1f %%"), R.MovedSkeletalPct),
-		R.Frames);
 	Results.Add(R);
 
 	if (!R.bMovementOk)
@@ -610,8 +596,6 @@ bool URTSPerfCapacityTest::Tick(float DeltaTime)
 			SpawnCenter = Counter > 0 ? Sum / Counter : FVector::ZeroVector;
 			UnitsBeforeClearing = Counter;
 			const int32 Removed = RemoveOtherKind();
-			UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] Kind %s: %d own movable units on the map, %d of the other kind removed."),
-				KindName(Settings.Kind), Counter, Removed);
 			Phase = EPhase::Clearing;
 			PhaseStart = Now;
 		}
@@ -710,12 +694,6 @@ void URTSPerfCapacityTest::Finish(const FString& Reason)
 	const bool bPass = !bMovementFailed && bGateOk && !bAborted;
 	const FString Verdict = bPass ? TEXT("PASS") : TEXT("FAIL");
 
-	UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] End: %s"), *Reason);
-	UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] %s"), *Baseline);
-	UE_LOG(LogTemp, Warning,
-		TEXT("[PerfCapacity] RESULT %s | kind %s | %d units at >= %.0f fps (measured %.1f fps, unselected) | crossing estimate %s | required %d | movement %s"),
-		*Verdict, KindName(Settings.Kind), BestUnits, Settings.TargetFps, BestFps, *Estimate, Settings.RequiredUnits,
-		bMovementFailed ? TEXT("FAILED") : TEXT("ok"));
 
 	WriteCsv(Verdict);
 
@@ -745,7 +723,6 @@ void URTSPerfCapacityTest::WriteCsv(const FString& Verdict) const
 		KindName(Settings.Kind), *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
 	if (FFileHelper::SaveStringToFile(Csv, *Path))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[PerfCapacity] Written: %s"), *FPaths::ConvertRelativePathToFull(Path));
 	}
 }
 

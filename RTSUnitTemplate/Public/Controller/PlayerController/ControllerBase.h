@@ -83,7 +83,7 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bIsAi = false;
 
-	/** Vom GameMode gesetzt, sobald Team, Kamera, HUD, Fog und Minimap eingerichtet sind (auch fuer spaet Joinende). */
+	/** Set by the GameMode once team, camera, HUD, fog and minimap are set up (also for late joiners). */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = RTSUnitTemplate)
 	bool bRTSPlayerInitialized = false;
 
@@ -165,12 +165,12 @@ public:
 	AUnitBase* CameraUnitWithTag;
 
 	// ================================================================================================
-	// LUX-ANPASSUNG (17.08.2026) - jeder Spieler soll nur SEINE CameraUnit selektieren koennen.
-	// Die Zuweisung macht bereits der GameMode ueber "Character.CameraUnit.<Spielerindex>"
-	// (RTSGameModeBase -> SetCameraUnitWithTag): Spieler 1 bekommt .0, Spieler 2 bekommt .1 usw.
-	// Diese Pruefung setzt das in der AUSWAHL durch. Sie liegt bewusst hier und nicht im HUD,
-	// damit Klick-, Rahmen- und Kontrollgruppenauswahl dieselbe eine Regel benutzen.
-	// true = die Einheit gehoert einem anderen Spieler und ist fuer diesen hier tabu.
+	// LUX-ANPASSUNG (17.08.2026) - each player should only be able to select HIS CameraUnit.
+	// The assignment is already done by the GameMode via "Character.CameraUnit.<player index>"
+	// (RTSGameModeBase -> SetCameraUnitWithTag): player 1 gets .0, player 2 gets .1 etc.
+	// This check enforces that in the SELECTION. It deliberately lives here and not in the HUD,
+	// so that click, box and control group selection use the same single rule.
+	// true = the unit belongs to another player and is off limits for this one.
 	// ================================================================================================
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	bool IsForeignCameraUnit(const AUnitBase* Unit) const;
@@ -193,8 +193,8 @@ public:
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "RTSUnitTemplate|Spectator")
 	void Server_EnterSpectate(bool bRevealAll);
 
-	/** Der Spieler gibt auf: loest fuer sein Team die Niederlage aus. Wie Server_EnterSpectate
-	 *  ein Server-Aufruf, damit der Knopf auch beim Client wirkt. */
+	/** The player gives up: triggers the defeat for his team. Like Server_EnterSpectate
+	 	 *  a server call, so the button also works on the client. */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "RTSUnitTemplate|WinLose")
 	void Server_Surrender();
 
@@ -254,20 +254,20 @@ public:
 	void LeftClickAMove(AUnitBase* Unit, FVector Location);
 	
 	/**
-	 * @param TargetUnit  Das bereits auf dem Client aufgeloeste Ziel, oder nullptr.
+	 * @param TargetUnit  The target already resolved on the client, or nullptr.
 	 *
-	 * WOFUER: die Umsetzung spurte bisher selbst nach einem Ziel (ECC_Pawn unter dem Cursor).
-	 * Das hat zwei Nachteile. Erstens laeuft sie als Server-RPC, liest also den Cursor des
-	 * SERVERS - bei einem Client trifft sie damit irgendetwas anderes als das Angeklickte.
-	 * Zweitens braucht jede Einheit eine Kollisionsform, nur damit diese Spur sie findet.
+	 * WHAT FOR: the implementation used to trace for a target itself (ECC_Pawn under the cursor).
+	 * That has two drawbacks. First it runs as a server RPC, so it reads the cursor of the
+	 * SERVER - on a client it therefore hits something other than what was clicked.
+	 * Second every unit needs a collision shape just so this trace finds it.
 	 *
-	 * Der Client loest das Ziel ohnehin schon auf (GetSelectableHitUnderCursor, inklusive der
-	 * Einheit, die UMassUnitHoverProcessor GEOMETRISCH markiert hat - ohne Kollision). Genau so
-	 * macht es LeftClickAttackMass mit seinem CursorHitActor bereits. Damit koennen die
-	 * Einheiten-Parents auf NoCollision stehen.
+	 * The client already resolves the target anyway (GetSelectableHitUnderCursor, including the
+	 * unit that UMassUnitHoverProcessor marked GEOMETRICALLY - without collision). That is exactly
+	 * what LeftClickAttackMass already does with its CursorHitActor. This allows the
+	 * unit parents to be on NoCollision.
 	 *
-	 * nullptr behaelt das alte Verhalten bei, damit Blueprint-Aufrufer und der RL-Agent, die
-	 * kein Ziel mitgeben, nicht stillschweigend ihre Zielauswahl verlieren.
+	 * nullptr keeps the old behaviour, so Blueprint callers and the RL agent, which
+	 * pass no target, don't silently lose their target selection.
 	 */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void LeftClickAttack(AUnitBase* Unit, FVector Location, AUnitBase* TargetUnit = nullptr);
@@ -294,11 +294,11 @@ public:
 	void RemoveUnitFromSelection(AUnitBase* Unit);
 
 	/**
-	 * Tauscht eine ausgewaehlte Einheit gegen eine andere, ohne die uebrige Auswahl anzutasten.
+	 * Swaps a selected unit for another without touching the rest of the selection.
 	 *
-	 * Gebaut fuer die Baustelle: verschwindet sie, weil das Gebaeude fertig ist, soll der Spieler
-	 * das GEBAEUDE ausgewaehlt haben und nicht ins Leere greifen. War die alte Einheit gar nicht
-	 * ausgewaehlt, passiert nichts.
+	 * Built for the construction site: when it disappears because the building is finished, the player should
+	 * have the BUILDING selected and not grab at nothing. If the old unit was not
+	 * selected at all, nothing happens.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void ReplaceSelectedUnit(AUnitBase* OldUnit, AUnitBase* NewUnit);
@@ -435,28 +435,28 @@ public:
 	FVector TraceRunLocation(FVector RunLocation, bool& HitNavModifier);
 
 	/**
-	 * Ignorierliste fuer TraceRunLocation, EINMAL je Bild gebaut.
+	 * Ignore list for TraceRunLocation, built ONCE per frame.
 	 *
-	 * WOFUER: TraceRunLocation laeuft einmal JE EINHEIT. Es baute dabei jedes Mal seine
-	 * Ignorierliste neu, und zwar mit zwei vollstaendigen TActorIterator-Durchlaeufen ueber die
-	 * Aktorliste der Welt. Bei 510 ausgewaehlten Einheiten sind das 510 Weltdurchlaeufe und rund
-	 * 260.000 Eintraege in die Ignorierliste - in EINEM Bild, direkt auf den Rechtsklick.
+	 * WHAT FOR: TraceRunLocation runs once PER UNIT. Each time it rebuilt its
+	 * ignore list, with two full TActorIterator passes over the
+	 * world's actor list. With 510 selected units that is 510 world passes and about
+	 * 260,000 entries into the ignore list - in ONE frame, right on the right click.
 	 *
-	 * Gemessen am 17.09.2026: der eigentliche Bewegungsbefehl
-	 * (Batch_CorrectSetUnitMoveTargets) kostet nur 0,26 ms je 100 Einheiten. Der spuerbare
-	 * Ruckler sass also NICHT dort, sondern hier davor - deshalb hatte die Stueckelung des
-	 * Befehls auch keine messbare Wirkung auf die Bildrate.
+	 * Measured on 17.09.2026: the actual move command
+	 * (Batch_CorrectSetUnitMoveTargets) costs only 0.26 ms per 100 units. So the noticeable
+	 * hitch was NOT there but here before it - that is why splitting the
+	 * command up had no measurable effect on the frame rate either.
 	 *
-	 * Die Liste aendert sich innerhalb eines Bildes nicht, also reicht ein Aufbau je Bild. Der
-	 * Bildzaehler als Schluessel und nicht die Zeit: bei Zeitdehnung oder Pause waere eine
-	 * Zeitschwelle entweder wirkungslos oder zu grob.
+	 * The list does not change within a frame, so one build per frame is enough. The
+	 * frame counter as key and not the time: with time dilation or pause a
+	 * time threshold would be either ineffective or too coarse.
 	 */
 	void UpdateTraceIgnoreList();
 
-	/** Aktoren, die der Bodentrace ueberspringt. Siehe UpdateTraceIgnoreList(). */
+	/** Actors the ground trace skips. See UpdateTraceIgnoreList(). */
 	TArray<AActor*> TraceIgnoredActors;
 
-	/** Bildnummer, zu der TraceIgnoredActors zuletzt gebaut wurde. */
+	/** Frame number at which TraceIgnoredActors was last built. */
 	uint64 TraceIgnoreListFrame = 0;
 
 	bool IsLocationInDirtyArea(const FVector& Location) const;
@@ -489,11 +489,11 @@ public:
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "JumpCamera", Keywords = "RTSUnitTemplate JumpCamera"), Category = RTSUnitTemplate)
 	void JumpCamera();
 
-	UFUNCTION(BlueprintCallable, meta = (DisplayName = "StrgPressed", Keywords = "RTSUnitTemplate StrgPressed"), Category = RTSUnitTemplate)
-	void StrgPressed();
+	UFUNCTION(BlueprintCallable, meta = (DisplayName = "CtrlPressed", Keywords = "RTSUnitTemplate CtrlPressed"), Category = RTSUnitTemplate)
+	void CtrlPressed();
 
-	UFUNCTION(BlueprintCallable, meta = (DisplayName = "StrgReleased", Keywords = "RTSUnitTemplate StrgReleased"), Category = RTSUnitTemplate)
-	void StrgReleased();
+	UFUNCTION(BlueprintCallable, meta = (DisplayName = "CtrlReleased", Keywords = "RTSUnitTemplate CtrlReleased"), Category = RTSUnitTemplate)
+	void CtrlReleased();
 
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "ZoomIn", Keywords = "RTSUnitTemplate ZoomIn"), Category = RTSUnitTemplate)
 	void ZoomIn();
@@ -569,19 +569,28 @@ public:
 	int SelectableTeamId = -1;
 
 	/**
-	 * Zuschauer: darf anwaehlen, aber nichts befehlen.
+	 * Spectator: may select but command nothing.
 	 *
-	 * Team 0 ist der Zuschauerplatz - AExodusGameMode::EnterSpectate setzt beim Wechsel
-	 * `Multi_SetControllerTeamId(0)` und sichert das echte Team in OriginalTeamId
-	 * (ExodusGameMode.cpp:112). Ausgewaehlt werden darf weiterhin alles, damit Tooltips und
-	 * Symbole sichtbar bleiben; jeder Befehl - Bewegen, Angreifen, Faehigkeit, Halten - wird
-	 * verworfen.
+	 * Team 0 is the spectator seat - AExodusGameMode::EnterSpectate sets
+	 * `Multi_SetControllerTeamId(0)` on switching and saves the real team in OriginalTeamId
+	 * (ExodusGameMode.cpp:112). Everything may still be selected, so tooltips and
+	 * icons stay visible; every command - move, attack, ability, hold - is
+	 * discarded.
 	 *
-	 * Die Pruefung sitzt in den Server-Umsetzungen der Befehle, nicht in der Eingabe: ein Client
-	 * koennte die Eingabeschicht umgehen, die RPC-Seite nicht.
+	 * The check sits in the server implementations of the commands, not in the input: a client
+	 * could bypass the input layer, but not the RPC side.
 	 */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Spectator")
-	bool IsSpectatorController() const { return SelectableTeamId == 0; }
+	bool IsSpectatorController() const { return SelectableTeamId == 0 || bIsSpectating; }
+
+	/**
+	 * Set on the server when the player is defeated / surrendered or presses "Spectate"
+	 * (ARTSGameModeBase::TriggerWinLoseForPlayer, Server_EnterSpectate). The own-team spectate keeps
+	 * the real SelectableTeamId, so the team-0 check alone never caught it. Replicated so the client
+	 * input layer (LeftClickPressedMass / RightClickPressedMass) can drop commands early as well.
+	 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "RTSUnitTemplate|Spectator")
+	bool bIsSpectating = false;
 
 	UPROPERTY(ReplicatedUsing = OnRep_AlliedTeamsMask, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	int64 AlliedTeamsMask = 0;

@@ -1,6 +1,7 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Controller/Input/RTSKeyBindings.h"
+#include "Core/RTSLog.h"
 #include "Controller/PlayerController/ControllerBase.h"
 #include "Engine/LocalPlayer.h"
 #include "InputCoreTypes.h"
@@ -214,8 +215,6 @@ void URTSKeyBindingSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Tastatur] Layout %s, gewaehlt=%d, eigene Belegungen=%d."),
-		*GetPresetDisplayName(ActivePreset).ToString(), bLayoutChosen ? 1 : 0, UserBindings.Num());
 }
 
 URTSKeyBindingSubsystem* URTSKeyBindingSubsystem::Get(const UObject* WorldContextObject)
@@ -245,12 +244,11 @@ void URTSKeyBindingSubsystem::SetActivePreset(ERTSKeyLayoutPreset Preset)
 {
 	if (Preset == ERTSKeyLayoutPreset::UserDefined && UserBindings.Num() == 0)
 	{
-		// Erste eigene Belegung: von dem ausgehen, was der Spieler gerade gewohnt ist.
+		// First own binding: start from what the player is currently used to.
 		UserBindings = GetPresetBindings(ActivePreset == ERTSKeyLayoutPreset::UserDefined ? ERTSKeyLayoutPreset::Modern : ActivePreset);
 	}
 	ActivePreset = Preset;
 	bLayoutChosen = true;
-	UE_LOG(LogTemp, Log, TEXT("[Tastatur] Layout gewechselt auf %s."), *GetPresetDisplayName(Preset).ToString());
 	SaveToDisk();
 	Broadcast();
 }
@@ -339,7 +337,7 @@ void URTSKeyBindingSubsystem::SetUserBinding(ERTSKeyAction Action, const FRTSKey
 	{
 		UserBindings = ActiveBindings();
 	}
-	// Eine Taste (mit ihren Modifikatoren) macht genau eine Sache - die alte Belegung faellt weg.
+	// One key (with its modifiers) does exactly one thing - the old binding is dropped.
 	UserBindings.RemoveAll([&](const FRTSKeyActionBinding& B) { return B.Action == Action || B.Chord == Chord; });
 	FRTSKeyActionBinding NewBinding;
 	NewBinding.Action = Action;
@@ -348,8 +346,6 @@ void URTSKeyBindingSubsystem::SetUserBinding(ERTSKeyAction Action, const FRTSKey
 
 	ActivePreset = ERTSKeyLayoutPreset::UserDefined;
 	bLayoutChosen = true;
-	UE_LOG(LogTemp, Log, TEXT("[Tastatur] %s liegt jetzt auf %s."),
-		*GetActionDisplayName(Action).ToString(), *Chord.ToText().ToString());
 	SaveToDisk();
 	Broadcast();
 }
@@ -587,7 +583,7 @@ FRTSKeyChord URTSKeyBindingSubsystem::TranslateModernChord(const FRTSKeyChord& C
 	}
 	if (Action == ERTSKeyAction::None)
 	{
-		// Nicht Teil der Belegung (Maus, Escape ...) - bleibt, wie es ist.
+		// Not part of the binding (mouse, Escape ...) - stays as it is.
 		return Chord;
 	}
 	return GetChord(Action);
@@ -601,7 +597,7 @@ FText URTSKeyBindingSubsystem::LocalizeKeyHints(const FText& Text) const
 		return Text;
 	}
 
-	// 1) {Key:Ability1} - der Name eines ERTSKeyAction-Werts.
+	// 1) {Key:Ability1} - the name of an ERTSKeyAction value.
 	if (Source.Contains(TEXT("{Key:")))
 	{
 		const UEnum* Enum = StaticEnum<ERTSKeyAction>();
@@ -621,8 +617,8 @@ FText URTSKeyBindingSubsystem::LocalizeKeyHints(const FText& Text) const
 		Source = Out;
 	}
 
-	// 2) Tasten aus der Modern-Belegung im Fliesstext: "Ctrl+1", "Alt + 2", "press 1", "or 1".
-	// Nur das Vorwort ohne Gross/Klein, die Taste selbst gross: sonst wuerde aus "or a worker" eine Taste A.
+	// 2) Keys from the Modern binding in running text: "Ctrl+1", "Alt + 2", "press 1", "or 1".
+	// Only the lead word is case-insensitive, the key itself upper case: otherwise "or a worker" would become a key A.
 	const FRegexPattern Hint(TEXT("((?i:\\b(?:ctrl|strg|alt)\\s*\\+\\s*)|(?i:\\b(?:press|or|and|hold|tap)\\s+))([0-9]|[A-Z]|F[1-9]|F1[0-2]|Tab|TAB|Space|SPACE)\\b"));
 	FRegexMatcher Matcher(Hint, Source);
 	FString Out;
@@ -646,7 +642,7 @@ FText URTSKeyBindingSubsystem::LocalizeKeyHints(const FText& Text) const
 		{
 			continue;
 		}
-		// Bei "press 1" bleibt "press " stehen, bei "Ctrl+1" wird der ganze Ausdruck ersetzt.
+		// For "press 1" "press " stays, for "Ctrl+1" the whole expression is replaced.
 		const bool bModifierPrefix = bCtrl || bAlt;
 		Out += Source.Mid(Last, Matcher.GetMatchBeginning() - Last);
 		if (!bModifierPrefix)
@@ -706,7 +702,6 @@ void URTSKeyBindingSubsystem::SetCursorScale(float NewScale)
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Cursor] Cursor size factor %.2f."), CursorScale);
 	Broadcast();
 }
 
@@ -745,7 +740,7 @@ FText URTSKeyBindingLibrary::AppendAbilityKey(const UObject* WorldContextObject,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Konsolenbefehle zum Testen (und fuer Spieler, die sich verkonfiguriert haben)
+// Console commands for testing (and for players who have misconfigured themselves)
 // ---------------------------------------------------------------------------------------------------------------
 
 namespace RTSKeyBindingsConsole
@@ -783,11 +778,9 @@ namespace RTSKeyBindingsConsole
 				return;
 			}
 			const UEnum* Enum = StaticEnum<ERTSKeyAction>();
-			UE_LOG(LogTemp, Log, TEXT("[Tastatur] Layout %s, gewaehlt=%d"), *URTSKeyBindingSubsystem::GetPresetDisplayName(Bindings->GetActivePreset()).ToString(), Bindings->HasChosenLayout() ? 1 : 0);
 			for (uint8 i = 1; i < static_cast<uint8>(ERTSKeyAction::Count); ++i)
 			{
 				const ERTSKeyAction Action = static_cast<ERTSKeyAction>(i);
-				UE_LOG(LogTemp, Log, TEXT("[Tastatur]   %-18s %s"), *Enum->GetNameStringByValue(i), *Bindings->GetChordText(Action).ToString());
 			}
 		}));
 
@@ -826,7 +819,6 @@ namespace RTSKeyBindingsConsole
 			}
 			const FKey Key(*Args[0]);
 			const bool bHandled = Camera->HandleBoundKey(Key, IE_Pressed);
-			UE_LOG(LogTemp, Log, TEXT("[Tastatur] Simuliert %s -> %s"), *Key.ToString(), bHandled ? TEXT("Belegung") : TEXT("keine Funktion"));
 			const float Hold = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f;
 			TWeakObjectPtr<AExtendedCameraBase> WeakCamera(Camera);
 			if (Hold <= 0.f)
@@ -852,7 +844,6 @@ namespace RTSKeyBindingsConsole
 			if (Bindings)
 			{
 				const FString Text = FString::Join(Args, TEXT(" "));
-				UE_LOG(LogTemp, Log, TEXT("[Tastatur] '%s' -> '%s'"), *Text, *Bindings->LocalizeKeyHints(FText::FromString(Text)).ToString());
 			}
 		}));
 

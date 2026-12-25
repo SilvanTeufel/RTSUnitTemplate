@@ -48,16 +48,16 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	void Server_UpdateCameraUnitMovement(const FVector& TargetLocation);
 
 	UPROPERTY(EditAnywhere, Category = "RTS|Network")
-	float CameraUnitUpdateInterval = 0.15f; // 150ms für Einheiten-Bewegung
+	float CameraUnitUpdateInterval = 0.15f; // 150ms for unit movement
 
 	UPROPERTY(EditAnywhere, Category = "RTS|Network")
-	float CameraSyncInterval = 0.1f; // 100ms für Kamera-Sync
+	float CameraSyncInterval = 0.1f; // 100ms for camera sync
 
 	// Interne Timer
 	float CameraUnitUpdateTimer = 0.0f;
 	float CameraSyncTimer = 0.0f;
 
-	// Cache für die letzte Position zur Vermeidung redundanter Pakete
+	// Cache for the last position to avoid redundant packets
 	FVector LastSyncedCameraLocation = FVector::ZeroVector;
 	
 	FVector LastCameraUnitMovementLocation = FVector::ZeroVector;
@@ -83,11 +83,11 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	FTimerHandle WinLoseTimerHandle;
 
 	/**
-	 * Ist fuer diesen Spieler Sieg oder Niederlage bereits gefallen?
+	 * Has victory or defeat already been decided for this player?
 	 *
-	 * Wird nur auf dem Server gefuehrt - dort stehen alle Spieler zur Verfuegung, auf einem Client
-	 * gibt es die fremden PlayerController gar nicht. Die Antwort auf "darf ich zuschauen?" faellt
-	 * deshalb serverseitig und wird ueber Client_SetSpectateAvailable zurueckgereicht.
+	 * Only maintained on the server - all players are available there; on a client
+	 * the other PlayerControllers don't even exist. The answer to "may I spectate?" is therefore
+	 * made server-side and passed back via Client_SetSpectateAvailable.
 	 */
 	bool bWinLoseResolved = false;
 
@@ -101,11 +101,11 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	int32 MatchEndKills = -1;
 
 	/**
-	 * Darf dieser Spieler in den Zuschauermodus wechseln?
+	 * May this player switch to spectator mode?
 	 *
-	 * true heisst: es ist mindestens ein anderer Spieler in der Partie, fuer den noch keine
-	 * Win/Lose-Bedingung ausgeloest hat - es gibt also noch etwas zu sehen. Der Spectate-Knopf im
-	 * WinLose-Widget liest diesen Wert und bleibt sonst ausgegraut.
+	 * true means: at least one other player is in the match for whom no
+	 * win/lose condition has triggered yet - so there is still something to see. The spectate button in
+	 * the WinLose widget reads this value and otherwise stays greyed out.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "RTSUnitTemplate|Spectator")
 	bool bSpectateAvailable = false;
@@ -117,7 +117,7 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	UPROPERTY(Transient)
 	TWeakObjectPtr<class UWinLoseWidget> SpectateReturnWidget;
 
-	/** Setzt bSpectateAvailable auf dem Besitzer-Client. Wird kurz vor dem WinLose-Widget gesendet. */
+	/** Sets bSpectateAvailable on the owning client. Sent shortly before the WinLose widget. */
 	UFUNCTION(Client, Reliable)
 	void Client_SetSpectateAvailable(bool bAvailable);
 
@@ -137,12 +137,12 @@ class RTSUNITTEMPLATE_API ACameraControllerBase : public ACustomControllerBase
 	void Client_ShowTravelLoadingScreen();
 
 	/**
-	 * Startet die AKTUELLE Karte neu und nimmt alle Mitspieler mit.
+	 * Restarts the CURRENT map and takes all other players along.
 	 *
-	 * Vom Widget aus aufzurufen - egal ob Host oder Client. Ein Client darf nicht selbst
-	 * reisen (er wuerde die Sitzung verlassen), deshalb geht der Wunsch als Server-RPC
-	 * hinueber und der Server macht den ServerTravel. Ohne diesen Umweg passiert beim
-	 * Client auf den Restart-Knopf schlicht nichts.
+	 * To be called from the widget - regardless of host or client. A client must not travel
+	 * itself (it would leave the session), so the request goes over as a server RPC
+	 * and the server does the ServerTravel. Without this detour, pressing the Restart
+	 * button on a client simply does nothing.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Travel")
 	void RequestRestartCurrentMap();
@@ -198,8 +198,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	FVector GetCameraPanDirection();
 
-	// Randscrollen und HUD-Knoepfe (GetCameraPanDirection): wann lag die Maus zuletzt ueber einem
-	// Knopf, wann kam sie in die Randzone, und das Ergebnis des letzten Slate-Tests je Mausposition.
+	// Edge scrolling and HUD buttons (GetCameraPanDirection): when was the mouse last over a
+	// button, when did it enter the edge zone, and the result of the last Slate test per mouse position.
 	double EdgeLastOverButtonTime = -1.0;
 	double EdgeZoneEnterTime = -1.0;
 	FVector2D EdgeLastTestedMouse = FVector2D(-1.0, -1.0);
@@ -221,14 +221,14 @@ public:
 	int UnitZoomScaler = 10;
 
 	/**
-	 * Geglaettete Fassung von UnitCountInRange, nur fuer das Zoomziel der AutoCam.
-	 * Die rohe Zahl springt in einer Schlacht jeden Frame; direkt verrechnet laesst sie das
-	 * Zoomziel um UnitZoomScaler * Schwankung zittern.
+	 * Smoothed version of UnitCountInRange, only for the zoom target of the AutoCam.
+	 * The raw number jumps every frame in a battle; used directly it makes the
+	 * zoom target jitter by UnitZoomScaler * fluctuation.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "RTSUnitTemplate")
 	float SmoothedUnitCountInRange = 0.f;
 
-	/** Wie schnell SmoothedUnitCountInRange nachzieht. Klein = ruhiger, traeger. */
+	/** How quickly SmoothedUnitCountInRange follows. Small = calmer, more sluggish. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	float UnitCountSmoothingSpeed = 1.5f;
 	
@@ -428,49 +428,49 @@ public:
 	bool CameraUnitMouseFollow = true;
 
 	// ============================================================================================
-	// Kamera sanft hinter die CameraUnit schwenken (22.08.2026)
+	// Gently swing the camera behind the CameraUnit (22.08.2026)
 	//
-	// Gedacht fuer den Fall CameraUnitMouseFollow == false, in dem die Einheit direkt gesteuert
-	// wird: die Kamera zieht dann von selbst hinter sie, sobald der Spieler sie eine Weile nicht
-	// mehr gedreht hat. Dreht er selbst (Q/E), setzt das Nachfuehren aus und beginnt erst nach
-	// RotateCamBehindDelayAfterManual wieder - sonst kaempfte die Automatik gegen die Eingabe.
+	// Meant for the case CameraUnitMouseFollow == false, where the unit is controlled
+	// directly: the camera then pulls behind it on its own once the player has not rotated it for a while.
+	// If the player rotates (Q/E), following pauses and only resumes after
+	// RotateCamBehindDelayAfterManual - otherwise the automation would fight the input.
 	//
-	// Standard ist AUS, damit sich das Verhalten bestehender Projekte nicht aendert.
-	// AstraHelix schaltet es in seinen Controller-Blueprints ein.
+	// Default is OFF so the behavior of existing projects does not change.
+	// AstraHelix turns it on in its controller Blueprints.
 	//
-	// Unterschied zu RotateBehindCharacterIfLocked: jenes dreht in festen Schritten
-	// (AddCamRotation * 2) mit 10 Grad Totzone und ist an LockCameraToCharacter gebunden.
-	// Hier wird ueber RotateCamYawTowards ein Anteil der Restdifferenz abgebaut, also sanft
-	// auslaufend statt gleichfoermig.
+	// Difference to RotateBehindCharacterIfLocked: that one rotates in fixed steps
+	// (AddCamRotation * 2) with a 10 degree dead zone and is tied to LockCameraToCharacter.
+	// Here RotateCamYawTowards removes a fraction of the remaining difference, so it eases
+	// out gently instead of moving uniformly.
 	// ============================================================================================
 
-	/** Kamera von selbst hinter die CameraUnit drehen, solange der Spieler nicht selbst dreht. */
+	/** Rotate the camera behind the CameraUnit on its own as long as the player is not rotating. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Kamera hinter Einheit")
 	bool bRotateCamBehindCharacter = false;
 
-	/** Wie zuegig nachgezogen wird (1/s). Groesser = strafferes Nachziehen. */
+	/** How quickly it follows (1/s). Larger = tighter following. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Kamera hinter Einheit", meta = (ClampMin = "0.1", UIMin = "0.5", UIMax = "10.0"))
 	float RotateCamBehindSpeed = 3.0f;
 
-	/** Wartezeit nach einer eigenen Drehung, bevor die Kamera wieder von selbst nachzieht (Sekunden). */
+	/** Wait time after a manual rotation before the camera follows again (seconds). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Kamera hinter Einheit", meta = (ClampMin = "0.0", UIMin = "0.0", UIMax = "10.0"))
 	float RotateCamBehindDelayAfterManual = 1.5f;
 
-	/** Totbereich in Grad - darunter wird nicht nachgeregelt, damit die Kamera nicht zittert. */
+	/** Dead zone in degrees - below it nothing is corrected, so the camera does not jitter. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Kamera hinter Einheit", meta = (ClampMin = "0.0", UIMin = "0.0", UIMax = "20.0"))
 	float RotateCamBehindDeadzone = 2.0f;
 
 	/**
-	 * Aufschlag auf die Blickrichtung der Einheit, in Grad.
+	 * Offset added to the unit's view direction, in degrees.
 	 *
-	 * Welcher Federarm-Yaw "hinter der Einheit" bedeutet, haengt davon ab, wie der SpringArm
-	 * im jeweiligen Kamera-Blueprint aufgebaut ist. Steht die Kamera nach dem Einschalten
-	 * VOR der Einheit statt dahinter, ist 180 der richtige Wert.
+	 * Which spring arm yaw means "behind the unit" depends on how the SpringArm
+	 * is set up in the respective camera Blueprint. If the camera is IN FRONT of the unit
+	 * instead of behind it after enabling, 180 is the right value.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Kamera hinter Einheit", meta = (ClampMin = "-180.0", ClampMax = "180.0"))
 	float RotateCamBehindYawOffset = 0.0f;
 
-	/** Restliche Wartezeit nach einer eigenen Drehung. Nicht editierbar, laeuft zur Laufzeit. */
+	/** Remaining wait time after a manual rotation. Not editable, runs at runtime. */
 	float RotateCamBehindCooldown = 0.f;
 
 	/**
@@ -522,44 +522,44 @@ protected:
 public:
 
 	// ============================================================================================
-	// LUX-ANPASSUNG 1/3 â€” WASD steuert die CameraUnit (16.08.2026)
-	// Muss beim Uebernehmen ins Original-Template mitwandern. Siehe REAPPLY_AFTER_PLUGIN_SWAP.md.
+	// LUX-ANPASSUNG 1/3 - WASD controls the CameraUnit (16.08.2026)
+	// Must move along when porting into the original template. See REAPPLY_AFTER_PLUGIN_SWAP.md.
 	// ============================================================================================
-	// Greift, wenn eine CameraUnit gesetzt ist UND CameraUnitMouseFollow == false.
-	// Dann steuert WASD die EINHEIT (statt die Kamera zu schwenken) und die Kamera bleibt
-	// ueber ihr stehen. Die Bewegung laeuft ueber dasselbe MoveTarget/Client-Prediction-
-	// Fragment wie das Maus-Folgen, damit Navigation und Replikation unveraendert greifen.
+	// Applies when a CameraUnit is set AND CameraUnitMouseFollow == false.
+	// Then WASD controls the UNIT (instead of panning the camera) and the camera stays
+	// above it. Movement goes through the same MoveTarget/client prediction
+	// fragment as mouse following, so navigation and replication work unchanged.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Lux Direktsteuerung")
 	bool bUnitDirectControl = true;
 
-	// Wie weit vor der Einheit das Laufziel liegt.
-	// NICHT zu klein waehlen: erreicht die Einheit ihr Ziel, haelt sie wegen
-	// IntentAtGoal = Stand an und laeuft erst beim naechsten Update weiter - das ruckelt.
-	// Der Wert muss > MovementAcceptanceRadius (50) und > Strecke pro Update sein
-	// (BaseRunSpeed * UnitDirectMoveUpdateInterval, also ~700*0.03 = 21 uu).
-	// Kurzes Antippen bleibt trotzdem kurz, weil beim Loslassen hart gestoppt wird.
+	// How far ahead of the unit the movement target lies.
+	// Do NOT choose too small: when the unit reaches its target, it stops because of
+	// IntentAtGoal = Stand and only continues at the next update - that stutters.
+	// The value must be > MovementAcceptanceRadius (50) and > distance per update
+	// (BaseRunSpeed * UnitDirectMoveUpdateInterval, i.e. ~700*0.03 = 21 uu).
+	// A short tap still stays short, because releasing stops hard.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Lux Direktsteuerung")
 	float UnitDirectMoveLookAhead = 500.f;
 
-	// Eigenes, kuerzeres Intervall als CameraUnitUpdateInterval: beim Maus-Folgen wandert das
-	// Ziel langsam, bei WASD muss es jede Richtungsaenderung zeitnah nachfuehren.
+	// Own, shorter interval than CameraUnitUpdateInterval: with mouse following the
+	// target drifts slowly, with WASD every direction change must be tracked promptly.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Lux Direktsteuerung")
 	float UnitDirectMoveUpdateInterval = 0.03f;
 
-	// Wie schnell die Kamera der Einheit nachzieht (VInterpTo-Speed).
+	// How fast the camera follows the unit (VInterpTo speed).
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Lux Direktsteuerung")
 	float UnitDirectCamFollowSpeed = 8.f;
 
-	// Auslaufstrecke beim Loslassen der Taste, in uu. Die Einheit bekommt ein Ziel so weit
-	// voraus und wird von der Mass-Ankunftslogik dorthin ausgebremst - das gibt ihr etwas
-	// Traegheit, statt schlagartig zu stehen. 0 = harter Stopp wie zuvor.
+	// Coasting distance when releasing the key, in uu. The unit gets a target this far
+	// ahead and is braked there by the Mass arrival logic - this gives it some
+	// inertia instead of stopping abruptly. 0 = hard stop as before.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Lux Direktsteuerung")
 	float UnitDirectStopGlide = 90.f;
 
-	// Haelt die Einheit HART an (Stand + Speed 0) statt sie zum aktuellen Standort
-	// "laufen" zu lassen. Ohne das rollte sie nach dem Loslassen weiter aus, weil
-	// Server_UpdateCameraUnitMovement intern UpdateMoveTarget mit voller BaseRunSpeed
-	// aufruft und der StopMovement-Tag nur verzoegert (Defer) greift.
+	// Stops the unit HARD (Stand + Speed 0) instead of letting it
+	// "walk" to its current location. Without this it kept rolling after release, because
+	// Server_UpdateCameraUnitMovement internally calls UpdateMoveTarget with full BaseRunSpeed
+	// and the StopMovement tag only takes effect with a delay (Defer).
 	UFUNCTION(Server, Reliable)
 	void Server_StopCameraUnitDirect();
 
@@ -568,43 +568,43 @@ public:
 	bool bUnitDirectWasMoving = false;
 
 	// ============================================================================================
-	// LUX-ANPASSUNG 5/5 - Client-Vorhersage fuer die Direktsteuerung (16.08.2026)
-	// Silvan: "Die Bewegung der CameraUnit (W,A,S,D) bei MouseFollow = false, ist auf dem
-	// Clienten EXTREM laggy ... Auf dem Server ist es gut."
-	// Ursache: der WASD-Pfad schickte NUR Server_UpdateCameraUnitMovement. Auf dem Client
-	// bewegte sich die Einheit damit erst, nachdem der Server den MoveTarget gesetzt UND die
-	// neue Position zurueckrepliziert hatte - also volle Roundtrip- plus Replikationszeit pro
-	// Richtungsaenderung. Der normale Rechtsklick-Befehl hat dieses Problem nicht, weil er in
-	// ACustomControllerBase::ApplyMovePredictionToUnit zusaetzlich lokal vorhersagt
-	// (FMassClientPredictionFragment). Genau das holt diese Funktion fuer WASD nach.
+	// LUX-ANPASSUNG 5/5 - client prediction for direct control (16.08.2026)
+	// Silvan: "The movement of the CameraUnit (W,A,S,D) with MouseFollow = false is EXTREMELY laggy
+	// on the client ... On the server it is fine."
+	// Cause: the WASD path ONLY sent Server_UpdateCameraUnitMovement. On the client
+	// the unit therefore only moved after the server had set the MoveTarget AND
+	// replicated the new position back - i.e. full roundtrip plus replication time per
+	// direction change. The normal right-click command does not have this problem, because it
+	// additionally predicts locally in ACustomControllerBase::ApplyMovePredictionToUnit
+	// (FMassClientPredictionFragment). That is exactly what this function adds for WASD.
 	// ============================================================================================
-	// bStartingMove: nur im ERSTEN Takt einer Bewegung true. Das Setzen von Laufzustand und
-	// Mass-Tag gehoert dorthin - jeden Frame ausgefuehrt macht es die Steuerung traege.
+	// bStartingMove: only true in the FIRST tick of a movement. Setting the movement state and
+	// Mass tag belongs there - executed every frame it makes the controls sluggish.
 	void ApplyDirectMovePredictionLocally(const FVector& Target, bool bStopping, bool bStartingMove = false);
 
-	// Letzte WASD-Laufrichtung in Weltkoordinaten - fuer das lokale Auslaufen beim Loslassen.
+	// Last WASD movement direction in world coordinates - for the local coasting on release.
 	FVector LastUnitDirectWorldDir = FVector::ZeroVector;
 
-	// Fuer das gemessene Tempo der Client-Animation (siehe ApplyDirectMovePredictionLocally).
-	FVector LetzterVorhersageOrt = FVector::ZeroVector;
-	float LetzteVorhersageZeit = 0.f;
+	// For the measured speed of the client animation (see ApplyDirectMovePredictionLocally).
+	FVector LastPredictionLocation = FVector::ZeroVector;
+	float LastPredictionTime = 0.f;
 
-	// Nur fuer die Startdiagnose (siehe [StartDiag] in der .cpp).
-	float DiagnoseStartZeit = 0.f;
-	FVector DiagnoseStartOrt = FVector::ZeroVector;
-	// ===================== ENDE LUX-ANPASSUNG 1/3 ===============================================
+	// Only for the start diagnostics (see [StartDiag] in the .cpp).
+	float DiagnosticStartTime = 0.f;
+	FVector DiagnosticStartLocation = FVector::ZeroVector;
+	// ===================== ENDE LUX-ANPASSUNG 1/3 =============================================
 
 	// ============================================================================================
-	// LUX-ANPASSUNG (28.08.2026) - Klick beim Zielen gehoert der zielenden Faehigkeit.
-	// Muss beim Uebernehmen ins Original-Template mitwandern. Siehe REAPPLY_AFTER_PLUGIN_SWAP.md.
+	// LUX-ANPASSUNG (28.08.2026) - a click while aiming belongs to the aiming ability.
+	// Must move along when porting into the original template. See REAPPLY_AFTER_PLUGIN_SWAP.md.
 	//
-	// Steht der Ziel-Indikator einer Faehigkeit mit bIndicatorClicksAdvanceAbility, leitet der
-	// Linksklick der Direktsteuerung an FireAbilityMouseHit weiter (ClickCount++), statt AbilityOne
-	// neu zu starten. Rueckgabe true = der Klick ist verbraucht, der Aufrufer darf nichts weiter tun.
+	// If the target indicator of an ability with bIndicatorClicksAdvanceAbility is up, the
+	// left click of direct control forwards to FireAbilityMouseHit (ClickCount++) instead of
+	// restarting AbilityOne. Return true = the click is consumed, the caller must do nothing else.
 	// ============================================================================================
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Lux Direktsteuerung")
 	bool LuxTryAdvanceIndicatorAbilityWithClick();
-	// ===================== ENDE LUX-ANPASSUNG ===================================================
+	// ===================== ENDE LUX-ANPASSUNG =================================================
 
 	UPROPERTY(BlueprintReadWrite, meta = (DisplayName = "CamIsRotatingRight", Keywords = "TopDownRTSCamLib CamIsRotatingRight"), Category = RTSUnitTemplate)
 	bool CamIsRotatingRight = false;
@@ -630,75 +630,71 @@ public:
 	UPROPERTY(BlueprintReadWrite, meta = (DisplayName = "HoldZoomOnLockedCharacter", Keywords = "TopDownRTSCamLib HoldZoomOnLockedCharacter"), Category = RTSUnitTemplate)
 	bool HoldZoomOnLockedCharacter = false;
 	
-	/** Fokuszustand des letzten Bildes - siehe die Sicherung in CameraBaseMachine. */
+	/** Focus state of the last frame - see the safeguard in CameraBaseMachine. */
 	bool bHadFocusLastFrame = true;
 
 	UPROPERTY(BlueprintReadWrite, meta = (DisplayName = "ScrollZoomCount", Keywords = "TopDownRTSCamLib ScrollZoomCount"), Category = RTSUnitTemplate)
 	float ScrollZoomCount = 0.f;
 	
-	// --- Talentpunkte im Zeittakt (02.09.2026) -------------------------------------------
-	// Bisher gab es Talentpunkte nur beim Levelaufstieg. Damit der Talentbaum ueberhaupt
-	// bespielbar ist, bekommt jede eigene Einheit in festen Abstaenden Punkte dazu.
+	// --- Talent points on a timer (02.09.2026) -------------------------------------------
+	// Previously talent points only came on level up. So that the talent tree is playable
+	// at all, every own unit gets points at fixed intervals.
 
-	/** Abstand zwischen zwei Vergaben in Sekunden. 0 = aus. */
+	/** Time between two grants in seconds. 0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	float TalentPointInterval = 60.f;
 
 	/**
-	 * Wieviele Punkte jede eigene Einheit je Vergabe bekommt.
+	 * How many points each own unit gets per grant.
 	 *
-	 * Stand 19.09.2026 auf 1 heruntergesetzt (vorher 5). Bei einem Takt von 60 s haeuften sich
-	 * sonst so viele Punkte an, dass der Attributbaum seinen Sinn verliert - es gab nie einen
-	 * Grund, sich zu entscheiden.
+	 * Lowered to 1 on 19.09.2026 (previously 5). With a 60 s interval so many points
+	 * accumulated that the attribute tree lost its point - there was never a
+	 * reason to make a choice.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	int32 TalentPointsPerInterval = 1;
 
 	/**
-	 * Wartezeit bis zur ERSTEN Vergabe. Danach laeuft der Takt aus TalentPointInterval.
+	 * Wait time until the FIRST grant. After that the interval is TalentPointInterval.
 	 *
-	 * Ohne das vergehen nach dem Spielstart 60 Sekunden ohne einen einzigen Punkt - von aussen
-	 * nicht von "die Vergabe ist kaputt" zu unterscheiden.
+	 * Without it, 60 seconds pass after game start without a single point - from outside
+	 * indistinguishable from "granting is broken".
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0.1"))
 	float TalentPointFirstDelay = 10.f;
 
 	/**
-	 * Punkte der ERSTEN Vergabe (01.11.2026). 0 = wie jede andere Vergabe (TalentPointsPerInterval).
-	 * Der erste Punkt kann ohnehin nur in die Mitte des Baums - siehe bAutoInvestFirstTalentPoint.
+	 * Points of the FIRST grant (01.11.2026). 0 = like every other grant (TalentPointsPerInterval).
+	 * The first point can only go into the center of the tree anyway - see bAutoInvestFirstTalentPoint.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents", meta = (ClampMin = "0"))
 	int32 TalentFirstGrantPoints = 1;
 
 	/**
-	 * Die erste Vergabe gleich selbst in den Wurzelknoten investieren - ohne Talentpause. Greift nur,
-	 * wenn es genau EINEN offenen Wurzelknoten gibt; sonst kommt die Pause wie sonst auch.
+	 * Invest the first grant into the root node automatically - without a talent pause. Only applies
+	 * when there is exactly ONE open root node; otherwise the pause happens as usual.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	bool bAutoInvestFirstTalentPoint = true;
 
-	/** Wie lange die Einblendung stehen bleibt. */
+	/** How long the overlay stays up. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	float TalentPointToastSeconds = 4.f;
 
-	/** Abstand von oben. Die Ressourcenleiste sitzt ganz oben, der Hinweis darunter. */
+	/** Distance from the top. The resource bar sits at the very top, the hint below it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	float TalentPointToastTopPadding = 96.f;
 
-	/** Serverseitig: verteilt die Punkte und meldet es dem Besitzer. */
+	/** Server-side: distributes the points and notifies the owner. */
 	void GrantPeriodicTalentPoints();
 
-	/** Blendet den Hinweis beim Besitzer ein. */
+	/** Shows the hint on the owner. */
 	UFUNCTION(Client, Reliable)
 	void Client_ShowTalentPointToast(int32 Points, int32 UnitCount);
-
-	void HideTalentPointToast();
 
 	/** Red warning in the middle of the screen (e.g. "Not enough Energy"), WarningToastSeconds long. */
 	UFUNCTION(Client, Reliable, BlueprintCallable, Category = "RTSUnitTemplate|Warning")
 	void Client_ShowWarningToast(const FText& Text);
-
-	void HideWarningToast();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Warning")
 	float WarningToastSeconds = 3.5f;
@@ -717,44 +713,44 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Warning")
 	FSoftObjectPath WarningToastFontPath = FSoftObjectPath(TEXT("/Game/AIGenerated/Fonts/ChakraPetch-SemiBold_Font.ChakraPetch-SemiBold_Font"));
 
-	// --- Talentpause (01.11.2026) ---------------------------------------------------------
-	// Neuer Punkt fuer den Attributbaum: das Spiel haelt an, der Baum geht auf, oben in der Mitte
-	// laeuft ein Countdown. Gewaehlt (alle wartenden Teams) oder Zeit abgelaufen -> Baum zu,
-	// weiter. Oeffnet der Spieler den Baum selbst, gibt es keine Pause.
-	// Koordiniert vom AUpgradeGameState (RequestTalentPause).
+	// --- Talent pause (01.11.2026) ---------------------------------------------------------
+	// New point for the attribute tree: the game pauses, the tree opens, a countdown runs
+	// at the top center. Chosen (all waiting teams) or time up -> tree closes,
+	// continue. If the player opens the tree themselves, there is no pause.
+	// Coordinated by AUpgradeGameState (RequestTalentPause).
 
-	/** Pause bei einem neuen Attributbaum-Punkt. Konsolenschalter: RTS.Talents.PauseOnPoint. */
+	/** Pause on a new attribute tree point. Console switch: RTS.Talents.PauseOnPoint. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	bool bPauseOnTalentPoint = true;
 
-	/** So lange hat der Spieler Zeit zu waehlen (Echtzeit). */
+	/** This is how long the player has to choose (real time). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents", meta = (ClampMin = "1.0"))
 	float TalentPauseSeconds = 30.f;
 
 	/**
-	 * Steht die Vergabe eines anderen Spielers in hoechstens so vielen Sekunden an, bekommt er
-	 * seinen Punkt gleich mit - so waehlen alle Teams in DERSELBEN Pause statt nacheinander.
+	 * If another player's grant is due within at most this many seconds, they get
+	 * their point right away - so all teams choose in the SAME pause instead of one after another.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents", meta = (ClampMin = "0.0"))
 	float TalentPauseMergeWindow = 5.f;
 
 	/**
-	 * Musik, die in der Talentpause weiterlaeuft (eine normale Pause haelt sie weiterhin an).
-	 * Klassennamen ohne Praefix, Unterklassen zaehlen mit - so braucht RTSUnitTemplate kein
-	 * GameCassette-Modul.
+	 * Music that keeps playing during the talent pause (a normal pause still stops it).
+	 * Class names without prefix, subclasses count too - so RTSUnitTemplate needs no
+	 * GameCassette module.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	TArray<FName> TalentPauseMusicActorClasses = { FName(TEXT("CassetteActor")) };
 
-	/** Abstand des Countdowns von oben. */
+	/** Distance of the countdown from the top. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Talents")
 	float TalentPauseTimerTopPadding = 140.f;
 
-	/** Pause beginnt (oder laeuft schon): Countdown zeigen; bOpenTree -> Attributbaum oeffnen. */
+	/** Pause starts (or is already running): show countdown; bOpenTree -> open attribute tree. */
 	UFUNCTION(Client, Reliable)
 	void Client_BeginTalentPause(float Seconds, bool bOpenTree);
 
-	/** Pause ist vorbei: Countdown weg und - wenn die Pause ihn geoeffnet hat - Baum zu. */
+	/** Pause is over: remove countdown and - if the pause opened it - close the tree. */
 	UFUNCTION(Client, Reliable)
 	void Client_EndTalentPause();
 
@@ -762,7 +758,7 @@ public:
 	UFUNCTION(Client, Reliable)
 	void Client_SetPauseMusicKeepsPlaying(bool bKeepPlaying);
 
-	/** Serverseitig nach der Vergabe: Pause anstossen, wenn der Spieler etwas waehlen kann. */
+	/** Server-side after the grant: trigger the pause if the player has something to choose. */
 	void MaybeStartTalentPause();
 
 	/**
@@ -771,38 +767,29 @@ public:
 	 */
 	bool IsTalentPauseHoldingTree() const;
 
-	/** Investiert in den einzigen offenen Wurzelknoten des Teams. true, wenn gebucht wurde. */
+	/** Invests into the team's only open root node. true if it was booked. */
 	bool AutoInvestTalentRoot();
 
 	/**
-	 * Oeffentlich, damit die Diagnose RTS.Talents.Status nachsehen kann, ob der Takt ueberhaupt
-	 * laeuft. Genau das war von aussen nicht zu erkennen, als keine Punkte ankamen.
+	 * Public so the diagnostic RTS.Talents.Status can check whether the timer
+	 * is running at all. That was exactly what could not be seen from outside when no points arrived.
 	 */
 	FTimerHandle TalentPointTimerHandle;
 
 private:
-	FTimerHandle TalentPointToastTimerHandle;
-	TSharedPtr<class SWidget> TalentPointToast;
-
-	FTimerHandle WarningToastTimerHandle;
-	TSharedPtr<class SWidget> WarningToast;
-
-	void HideTalentPauseTimer();
-	TSharedPtr<class SWidget> TalentPauseTimerWidget;
-	double TalentPauseClientEndTime = 0.0;
-	/** This client's team has to choose in the running talent pause (Client_BeginTalentPause bOpenTree). */
-	bool bTalentPauseChoosing = false;
-	bool bTalentPauseOpenedTree = false;
-	/** Nachfassen, solange der Ladebildschirm noch oben ist. */
+	/** Retry while the loading screen is still up. */
 	FTimerHandle TalentPauseRetryHandle;
 
-	/** Erste Vergabe schon gelaufen? (siehe TalentFirstGrantPoints) */
+	/** First grant already done? (see TalentFirstGrantPoints) */
 	bool bTalentFirstGrantDone = false;
 
-	/** Musik der Talentpause: als UI-Sound weiterlaufen lassen bzw. zuruecksetzen. */
-	void SetTalentPauseMusicKeepsPlaying(bool bKeepPlaying);
-	TArray<TWeakObjectPtr<class UAudioComponent>> TalentPauseMusicComponents;
-	FTSTicker::FDelegateHandle TalentPauseClientTicker;
+	/**
+	 * Client-side overlays (talent point toast, warning toast, talent pause countdown, pause music) with their runtime
+	 * state - moved into a component on 22.12.2026. Created on first use, not replicated, not part of any Blueprint.
+	 */
+	UPROPERTY(Transient)
+	TObjectPtr<class UTalentPauseOverlayComponent> TalentOverlay;
+	class UTalentPauseOverlayComponent* EnsureTalentOverlay();
 
 	// Helper functions for scroll zoom logic
 	void HandleScrollZoomIn();

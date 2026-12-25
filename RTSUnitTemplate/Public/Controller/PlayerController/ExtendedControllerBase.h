@@ -171,27 +171,42 @@ public:
 	// New variant that operates on a specific unit (no UFUNCTION to avoid UHT overloading conflicts)
 	bool DropWorkAreaForUnit(class AUnitBase* UnitBase, bool bWorkAreaIsSnapped, USoundBase* InDropWorkAreaFailedSound);
 
+	/** Shared rejection of a dropped work area (sound, destroy, reset the unit, send it home). Always true. */
+	bool RejectWorkAreaDrop(class AUnitBase* UnitBase, class AWorkArea* DraggedWorkArea, USoundBase* InDropWorkAreaFailedSound);
+	/** DropWorkAreaForUnit step (22.12.2026, moved out unchanged): Defense areas of the AI are pushed toward the nearest enemy base before any placement check (see body). */
+	void PushDefenseAreaTowardEnemy(AUnitBase* UnitBase, AWorkArea* DraggedWorkArea);
+	/** DropWorkAreaForUnit step (22.12.2026, moved out unchanged): Areas that must stand ON a resource place: snap to a free place or reject. Unset = continue, set = DropWorkAreaForUnit returns this value. */
+	TOptional<bool> DropOnResourcePlace(AUnitBase* UnitBase, AWorkArea* DraggedWorkArea, USoundBase* InDropWorkAreaFailedSound);
+	/** DropWorkAreaForUnit step (22.12.2026, moved out unchanged): A work area must never come down on top of an existing building or another work area (push away or reject). Unset = continue, set = DropWorkAreaForUnit returns this value. */
+	TOptional<bool> CheckDropAgainstBuildings(AUnitBase* UnitBase, AWorkArea* DraggedWorkArea, bool bIsExtensionArea, bool bWorkAreaIsSnapped);
+	/** DropWorkAreaForUnit step (22.12.2026, moved out unchanged): Placement rules of normal (non-extension, non-resource) areas incl. the AI relocation search. Unset = continue, set = DropWorkAreaForUnit returns this value. */
+	TOptional<bool> PlaceStandardWorkArea(AUnitBase* UnitBase, AWorkArea* DraggedWorkArea, bool bIsExtensionArea, bool bWorkAreaIsSnapped, USoundBase* InDropWorkAreaFailedSound);
+	/** DropWorkAreaForUnit step (22.12.2026, moved out unchanged): Placement rules of extension areas: forced snap, overlap with the initiator, energy wall, wall span, height. Unset = continue, set = DropWorkAreaForUnit returns this value. */
+	TOptional<bool> PlaceExtensionWorkArea(AUnitBase* UnitBase, AWorkArea* DraggedWorkArea, bool bWorkAreaIsSnapped, USoundBase* InDropWorkAreaFailedSound);
+	/** DropWorkAreaForUnit step (22.12.2026, moved out unchanged): The drop succeeded for a worker: finalize the area and send the worker (Shift = queue the next area). Unset = continue, set = DropWorkAreaForUnit returns this value. */
+	TOptional<bool> DispatchWorkerToDroppedArea(AUnitBase* UnitBase, AWorkArea* DraggedWorkArea, bool bIsExtensionArea);
+
 	/**
-	 * AUS. Der Versuch ist gemessen und GESCHEITERT - nicht wieder einschalten, ohne vorher
-	 * die Ursache unten zu beheben.
+	 * OFF. The attempt was measured and FAILED - do not re-enable it without first
+	 * fixing the cause below.
 	 *
-	 * Idee war: Bauplaetze ablehnen, zu denen der Arbeiter keinen Weg hat. Die uebrigen
-	 * Platzierungspruefungen betreffen nur den Platz selbst (Navmesh, Steigung, Klippe,
-	 * Sperrzone); ob der Arbeiter hinkommt, fragt keine davon.
+	 * The idea was: reject build sites the worker has no path to. The other
+	 * placement checks only concern the site itself (navmesh, slope, cliff,
+	 * no-build zone); none of them asks whether the worker can get there.
 	 *
-	 * Messung mit reiner Logzeile (2026-08-14): Singularianer 30 Bauplaetze, alle 30 voll
-	 * erreichbar. Xeno 36 Bauplaetze, davon 11 ohne jeden Weg. Der Befund ist echt.
+	 * Measurement with a log line only (2026-08-14): Singularians 30 build sites, all 30 fully
+	 * reachable. Xeno 36 build sites, 11 of them without any path. The finding is real.
 	 *
-	 * Messung MIT Eingriff: Xeno nur noch 6 angenommene Bauplaetze, 165 Ablehnungen, am
-	 * Spielende 0 Xeno-Gebaeude - die Fraktion bricht vollstaendig zusammen. Der Grund steht
-	 * in den Logzeilen: bei JEDER Ablehnung stand der Arbeiter auf derselben Position
-	 * (3818, -6648), die Ziele lagen 2456 bis 5674 entfernt. Nicht die Bauplaetze sind
-	 * unerreichbar - der ARBEITER steht abseits des Navmesh, also schlaegt jede Pfadsuche von
-	 * ihm aus fehl und der Waechter lehnt wahllos alles ab.
+	 * Measurement WITH intervention: Xeno only 6 accepted build sites, 165 rejections, at the
+	 * end of the game 0 Xeno buildings - the faction collapses completely. The reason is in
+	 * the log lines: on EVERY rejection the worker stood on the same position
+	 * (3818, -6648), the targets were 2456 to 5674 away. It is not the build sites that are
+	 * unreachable - the WORKER is off the navmesh, so every path search from
+	 * him fails and the guard rejects everything indiscriminately.
 	 *
-	 * Bevor das hier wieder auf true darf: die Startposition erst auf das Navmesh projizieren
-	 * und die Pruefung ueberspringen, wenn der Arbeiter selbst nicht darauf steht. Dann misst
-	 * sie den Bauplatz statt den Arbeiter.
+	 * Before this may be true again: project the start position onto the navmesh first
+	 * and skip the check if the worker himself is not on it. Then it measures
+	 * the build site instead of the worker.
 	 */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
 	bool bCheckBuildSiteReachability = false;
@@ -199,24 +214,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	bool TryConnectEnergyWall(class AUnitBase* UnitBase, class AWorkArea* DraggedWorkArea, bool bIsSnapped = false);
 
-	/** Duerfen diese beiden Gebaeude eine Energiewand bilden? Blueprint-Fassung, unveraendert. */
+	/** May these two buildings form an energy wall? Blueprint version, unchanged. */
 	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
 	bool IsCompatibleForEnergyWall(class ABuildingBase* Initiator, class ABuildingBase* Target) const;
 
 	/**
-	 * Dieselbe Pruefung mit Begruendung.
+	 * The same check with a reason.
 	 *
-	 * bOutOnlyHeightFailed sagt, ob ALLE anderen Bedingungen erfuellt waren und allein der
-	 * Hoehenunterschied die Verbindung verhindert. Nur dann darf die Vorschau rot werden - sonst
-	 * wuerde jedes beliebige unpassende Gebaeude in der Naehe einen Fehlalarm ausloesen.
+	 * bOutOnlyHeightFailed tells whether ALL other conditions were met and only the
+	 * height difference prevents the connection. Only then may the preview turn red - otherwise
+	 * any unsuitable building nearby would trigger a false alarm.
 	 *
-	 * Bewusst KEIN UFUNCTION: Blueprint erlaubt keine rohen Zeiger auf bool/float, und die
-	 * Blueprint-Fassung oben soll ihre Signatur behalten.
+	 * Deliberately NOT a UFUNCTION: Blueprint does not allow raw pointers to bool/float, and the
+	 * Blueprint version above should keep its signature.
 	 */
 	bool IsCompatibleForEnergyWallDetailed(class ABuildingBase* Initiator, class ABuildingBase* Target,
 	                                       bool& bOutOnlyHeightFailed, float& OutHeightDiff) const;
 
-	// Spezialisierter Trace für Energiewände (Extensions). Prüft auf Blockaden durch Einheiten, Gebäude oder Hindernisse.
+	// Specialized trace for energy walls (extensions). Checks for blocking units, buildings or obstacles.
 	bool WallTrace(class ABuildingBase* Unit, AActor* TargetActor, FVector& OutStart, FVector& OutEnd, float& OutTraceZOffset, AActor* IgnoreBuilding = nullptr);
 
 	class ABuildingBase* GetBuildingBaseFromActor(AActor* Actor) const;
@@ -310,6 +325,9 @@ public:
 
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void ActivateFourthAbilities(AGASUnit* UnitBase, EGASAbilityInputID InputID, const FHitResult& HitResult = FHitResult());
+
+	/** Shared body of ActivateDefault/Second/Third/FourthAbilities: spectator check, server throttle, activation from Abilities. */
+	void ActivateAbilityArrayThrottled(AGASUnit* UnitBase, EGASAbilityInputID InputID, const TArray<TSubclassOf<UGameplayAbilityBase>>* Abilities, const FHitResult& HitResult);
 	
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void ActivateAbilities(AGASUnit* UnitBase, EGASAbilityInputID InputID, const TArray<TSubclassOf<UGameplayAbilityBase>>& Abilities);
@@ -327,14 +345,14 @@ public:
 	float SnapGap = 50.f;
 
 	/**
-	 * Zusaetzliche Reichweite, ab der eine gezogene Baustelle an einem Gebaeude einrastet.
+	 * Additional range within which a dragged construction site snaps to a building.
 	 *
-	 * Zaehlt zu SnapGap und den halben Ausmassen beider Koerper dazu, ist also schon groessenabhaengig.
-	 * Von 100 auf 180 angehoben: ein eingerastetes Snap senkt beim Loslassen die Sperrweite auf 35
-	 * Prozent, ohne Snap gilt die volle MinBuildingClearance von 400 - und genau daran scheiterte das
-	 * Anlegen eines Reaktors neben ein bestehendes Gebaeude. Frueher einrasten heisst hier also nicht
-	 * nur bequemer, sondern weniger Fehlalarm beim Droppen. SnapReleaseDistance (400) bleibt deutlich
-	 * groesser, die Hysterese zum Wieder-Loesen bleibt damit erhalten.
+	 * Adds to SnapGap and the half extents of both bodies, so it is already size dependent.
+	 * Raised from 100 to 180: a snapped site lowers the blocking distance on release to 35
+	 * percent, without a snap the full MinBuildingClearance of 400 applies - and exactly that
+	 * made placing a reactor next to an existing building fail. Snapping earlier therefore means not
+	 * only more comfortable but fewer false alarms on drop. SnapReleaseDistance (400) stays clearly
+	 * larger, so the hysteresis for releasing again is preserved.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap)
 	float SnapDistance = 180.f;
@@ -344,16 +362,16 @@ public:
 	float SnapReleaseDistance = 400.f;
 
 	/**
-	 * Wie tief eine Baustelle in ein Gebaeude oder eine andere Baustelle hineinragen darf, bevor die
-	 * Platzierung abgelehnt wird - in cm.
+	 * How far a construction site may reach into a building or another site before the
+	 * placement is rejected - in cm.
 	 *
-	 * Vorher zaehlte JEDE Beruehrung als Ueberlappung: GetOverlappingActors meldet auch einen Kontakt
-	 * von wenigen Millimetern, und damit wurde eine Baustelle dicht neben einem Gebaeude verworfen,
-	 * obwohl sie sichtbar frei stand. Gemessen wird jetzt die tatsaechliche Durchdringung der beiden
-	 * Grundflaechen in XY; erst oberhalb dieses Wertes blockiert sie. 0 stellt das alte, strenge
-	 * Verhalten wieder her.
+	 * Before, EVERY touch counted as overlap: GetOverlappingActors also reports a contact
+	 * of a few millimetres, so a site right next to a building was discarded
+	 * although it visibly stood free. Now the actual penetration of the two
+	 * footprints in XY is measured; it only blocks above this value. 0 restores the old, strict
+	 * behaviour.
 	 *
-	 * Gilt NICHT fuer No-Build-Zonen - dort ist absichtlich schon der Rand die Grenze.
+	 * Does NOT apply to no-build zones - there the edge is intentionally already the limit.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap, meta = (ClampMin = "0.0", ClampMax = "500.0"))
 	float PlacementOverlapTolerance = 60.f;
@@ -377,58 +395,58 @@ public:
 	float BuildCliffObstacleMargin = 450.f;
 
 	/**
-	 * Groesster Hoehenunterschied (Sockel zu Sockel), bei dem zwei Gebaeude noch eine Energiewand
-	 * bilden duerfen.
+	 * Largest height difference (base to base) at which two buildings may still form an energy
+	 * wall.
 	 *
-	 * Hiess bis 22.09.2026 EnergyWallSnapZTolerance. Das "Snap" im Namen war irrefuehrend: der Wert
-	 * hat mit dem Einrasten nichts zu tun, er entscheidet allein darueber, OB eine Wand entstehen
-	 * darf. Fuer bereits gesetzte Werte liegt eine Umleitung in DefaultEngine.ini unter
-	 * [CoreRedirects] - ohne die waere ein im Editor gesetzter Wert beim Umbenennen verloren.
+	 * Was called EnergyWallSnapZTolerance until 22.09.2026. The "Snap" in the name was misleading:
+	 * the value has nothing to do with snapping, it alone decides WHETHER a wall may be
+	 * created. For values already set there is a redirect in DefaultEngine.ini under
+	 * [CoreRedirects] - without it a value set in the editor would be lost on renaming.
 	 *
-	 * Wird er ueberschritten, faerbt sich die Vorschau ROT, statt nur nicht einzurasten. Vorher
-	 * passierte schlicht nichts und der Spieler erfuhr den Grund nie.
+	 * If exceeded, the preview turns RED instead of merely not snapping. Before,
+	 * simply nothing happened and the player never learned why.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap)
 	float EnergyWallMaxHeightDifference = 10.f;
 
 	/**
-	 * Groesster Bodenhoehenunterschied, bei dem ein Anbau ueberhaupt noch ABGELEGT werden darf.
+	 * Largest ground height difference at which an extension may still be PLACED at all.
 	 *
-	 * NICHT verwechseln mit EnergyWallMaxHeightDifference: der entscheidet, ob zwei fertige
-	 * Gebaeude eine Wand bilden duerfen. DIESER Wert entscheidet, ob der Bauplatz ueberhaupt
-	 * gesetzt werden kann - wird er ueberschritten, wird die Flaeche zerstoert und die Faehigkeit
-	 * abgebrochen. Er ist damit der Wert, den der Spieler als "Turm laesst sich nicht setzen"
-	 * erlebt, und deshalb faerbt er auch die Vorschau rot.
+	 * Do NOT confuse with EnergyWallMaxHeightDifference: that one decides whether two finished
+	 * buildings may form a wall. THIS value decides whether the build site can be
+	 * placed at all - if exceeded, the area is destroyed and the ability
+	 * aborted. It is thus the value the player experiences as "tower cannot be placed",
+	 * and therefore it also colours the preview red.
 	 *
-	 * Beim eingerasteten Setzen gilt der doppelte Wert (siehe DropWorkAreaForUnit).
+	 * When placing snapped, twice the value applies (see DropWorkAreaForUnit).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap)
 	float ExtensionGroundZThreshold = 10.f;
 
 	/**
-	 * Spielraum der Streckenpruefung einer Energiewand, in Einheiten.
+	 * Slack of the span check of an energy wall, in units.
 	 *
-	 * NEGATIV macht die Sperre nachsichtiger: der Kandidat darf dann um diesen Betrag naeher an
-	 * die Wandstrecke heranreichen, ohne sie zu blockieren. Gerechnet wird gegen die SICHTBARE
-	 * Ausdehnung, nicht gegen die Aktorbounds - die schliessen Anbauten und Effekte mit ein.
+	 * NEGATIVE makes the lock more lenient: the candidate may then come this much closer to
+	 * the wall span without blocking it. Computed against the VISIBLE
+	 * extent, not the actor bounds - those include extensions and effects.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap)
 	float WallSpanClearance = -50.f;
 
 	/**
-	 * Halbe Breite der Energiewand fuer die Pfadpruefung, in Einheiten. Die Strecke Turm-Turm wird
-	 * um diesen Betrag verbreitert und gegen den Grundriss jedes Gebaeudes geprueft (Kapsel,
-	 * BoxCollision-Box, Mesh-Box - siehe RTSUnitGeometry). WallSpanClearance kommt dazu.
+	 * Half width of the energy wall for the path check, in units. The tower-tower segment is widened
+	 * by this amount and checked against the footprint of every building (capsule,
+	 * BoxCollision box, mesh box - see RTSUnitGeometry). WallSpanClearance is added.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = BuildingSnap, meta = (ClampMin = "0.0"))
 	float WallPathHalfWidth = 50.f;
 
 	/**
-	 * Der tatsaechlich geltende Grenzwert: die Ueberschreibung des Gebaeudes, sonst der Wert oben.
+	 * The limit actually in effect: the building's override, otherwise the value above.
 	 *
-	 * Ueber diese eine Stelle lesen BEIDE Verwender - die Rotfaerbung der Vorschau und die
-	 * Ablagepruefung. Frueher stand die Rechnung zweimal getrennt da, und genau deshalb hing die
-	 * Rotfaerbung an einer anderen Groesse als die Ablehnung.
+	 * BOTH users read through this one place - the red colouring of the preview and the
+	 * placement check. The calculation used to exist twice, and exactly that is why the
+	 * red colouring depended on a different quantity than the rejection.
 	 */
 	float GetEffectiveExtensionGroundZThreshold(const class ABuildingBase* Initiator) const;
 	
@@ -559,31 +577,31 @@ public:
 	float AIExtractorMaxDistFromBase = 7000.f;
 
 	/**
-	 * Mindestabstand einer Basis zu einem Vorkommen, wenn sie auf einem AIExpansionSite-Marker entsteht.
+	 * Minimum distance of a base to a deposit when it is created on an AIExpansionSite marker.
 	 *
-	 * Der Markerpfad ueberspringt bewusst die allgemeine Abstandsaufloesung und den grossen
-	 * ResourcePlacementDistance-Test (1000 uu), weil ein Marker absichtlich NEBEN eine Lagerstaette
-	 * gesetzt wird und die Basis sonst jedes Mal 1076 uu vom Marker weggeschoben wurde.
+	 * The marker path deliberately skips the general distance resolution and the large
+	 * ResourcePlacementDistance test (1000 uu), because a marker is intentionally placed NEXT TO a
+	 * deposit and the base was otherwise pushed 1076 uu away from the marker every time.
 	 *
-	 * Dieser kleinere Wert ist die verbliebene Untergrenze: nah ist erlaubt, DRAUF nicht. Gemessen am
-	 * 09.09.2026 in Helix_Basin_KITraining_AH: alle sechs Marker stehen 190-255 uu von einem
-	 * Primary-Vorkommen, die Basen landeten also direkt darauf und begruben die Lagerstaette.
+	 * This smaller value is the remaining lower bound: close is allowed, ON TOP is not. Measured on
+	 * 09.09.2026 in Helix_Basin_KITraining_AH: all six markers are 190-255 uu from a
+	 * Primary deposit, so the bases landed right on it and buried the deposit.
 	 *
-	 * 0 schaltet die Sperre ab und stellt das alte Verhalten wieder her.
+	 * 0 disables the lock and restores the old behaviour.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|AI Placement", meta=(ClampMin="0.0"))
 	float MarkerMinResourceDistance = 600.f;
 
 	/**
-	 * Duerfen Basen NUR auf handgesetzten AIExpansionSite-Markern entstehen?
+	 * May bases be created ONLY on hand-placed AIExpansionSite markers?
 	 *
-	 * True (Vorgabe): kein fuer dieses Team freigegebener Marker, keine Expansion. Das ist die
-	 * gewuenschte Kontrolle - verlangt aber, dass jedes Level Marker mitbringt. Gemessen am
-	 * 19.08.: Level_2_Survive hat keinen einzigen, dort expandiert die KI damit gar nicht mehr.
+	 * True (default): no marker released for this team, no expansion. That is the
+	 * desired control - but requires every level to bring markers. Measured on
+	 * 19.08.: Level_2_Survive has not a single one, so the AI does not expand there at all.
 	 *
-	 * False: hat ein Level fuer dieses Team keinen Marker, greift wieder die alte Suche nach der
-	 * naechsten unbeanspruchten Lagerstaette. Level MIT Markern bleiben in beiden Faellen streng
-	 * auf diese begrenzt.
+	 * False: if a level has no marker for this team, the old search for the
+	 * nearest unclaimed deposit applies again. Levels WITH markers remain strictly
+	 * limited to them in both cases.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bRequireExpansionSiteMarkers = true;
@@ -686,20 +704,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTS|Building")
 	TSubclassOf<UBuildPlacementPreviewComponent> BuildPlacementPreviewClass;
 
-	/** Zieht einen Punkt senkrecht auf die Landschaft herunter. Liefert false, wenn unter dem Punkt
-	 *  keine Landschaft liegt - dann bleibt der Aufrufer beim urspruenglichen Treffer. */
+	/** Pulls a point vertically down onto the landscape. Returns false if there is no landscape
+	 *  under the point - then the caller keeps the original hit. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	bool SnapPointToLandscape(FVector InPoint, FVector& OutPoint, ECollisionChannel Kanal = ECC_Visibility) const;
+	bool SnapPointToLandscape(FVector InPoint, FVector& OutPoint, ECollisionChannel Channel = ECC_Visibility) const;
 
-	/** Mausstrahl direkt gegen die LANDSCHAFT. Anders als TraceMouseToGround kein Einzeltreffer und
-	 *  keine Navmesh-Projektion: beides laesst den Punkt an Einheiten haengen bzw. scheitern. */
+	/** Mouse ray directly against the LANDSCAPE. Unlike TraceMouseToGround no single hit and
+	 *  no navmesh projection: both make the point stick to units or fail. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	bool TraceMouseToLandscape(FVector& OutPoint, FHitResult& OutHit, ECollisionChannel Kanal = ECC_Visibility) const;
+	bool TraceMouseToLandscape(FVector& OutPoint, FHitResult& OutHit, ECollisionChannel Channel = ECC_Visibility) const;
 
 	/**
-	 * Schnittpunkt des Mausstrahls mit der waagerechten Ebene auf Hoehe PlaneZ.
+	 * Intersection of the mouse ray with the horizontal plane at height PlaneZ.
 	 *
-	 * Fuer alles, was nicht der Gelaendehoehe folgen soll - etwa die gezogene Formationslinie.
+	 * For everything that should not follow the terrain height - e.g. the dragged formation line.
 	 */
 	bool TraceMouseToHorizontalPlane(float PlaneZ, FVector& OutPoint) const;
 	bool MaintainOrReleaseCurrentSnap(AWorkArea* DraggedWorkArea, const FVector& MouseGround, bool bHit);
