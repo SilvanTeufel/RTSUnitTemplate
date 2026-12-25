@@ -89,30 +89,30 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (DisplayName = "SpringArmRotator", Keywords = "RTSUnitTemplate SpringArmRotator"), Category = RTSUnitTemplate)
 		FRotator SpringArmRotator = FRotator(-50, 0, 0);
 
-	// ---- Winkel auf gedrueckte Taste, danach zurueck -------------------------------------
+	// ---- Angle on held key, then back -------------------------------------
 	//
-	// Gedacht fuer ein kurzes Hineinschauen: Taste halten, Winkel frei verstellen, loslassen -
-	// und die Kamera findet von selbst in ihren Ausgangswinkel zurueck. Der Ausgangswinkel wird
-	// beim DRUECKEN gemerkt, nicht fest verdrahtet: wer seine Kamera vorher dauerhaft anders
-	// eingestellt hat, bekommt seinen eigenen Winkel zurueck und nicht den der Vorgabe.
+	// Meant for a short look: hold the key, adjust the angle freely, release -
+	// and the camera finds its way back to its starting angle by itself. The starting angle is
+	// remembered on PRESS, not hardwired: whoever permanently set up their camera differently
+	// before gets their own angle back and not that of the default.
 
-	/** Laeuft die Rueckfahrt gerade? Nur lesen. */
+	/** Is the return currently running? Read only. */
 	UPROPERTY(BlueprintReadOnly, Category = RTSUnitTemplate)
 	bool bIsReturningCameraAngle = false;
 
-	/** Wird die Taste gerade gehalten? Nur lesen. */
+	/** Is the key currently held? Read only. */
 	UPROPERTY(BlueprintReadOnly, Category = RTSUnitTemplate)
 	bool bIsAdjustingCameraAngle = false;
 
-	/** Pitch-Grad je Mauseinheit waehrend des Haltens. */
+	/** Pitch degrees per mouse unit while held. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float AngleAdjustPitchSpeed = 0.35f;
 
-	/** Yaw-Grad je Mauseinheit waehrend des Haltens. */
+	/** Yaw degrees per mouse unit while held. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float AngleAdjustYawSpeed = 0.35f;
 
-	/** Grenzen fuer den Pitch waehrend des Verstellens, damit die Kamera nicht durchkippt. */
+	/** Limits for the pitch while adjusting, so the camera does not flip over. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float AngleAdjustMinPitch = -85.f;
 
@@ -120,71 +120,71 @@ public:
 	float AngleAdjustMaxPitch = -5.f;
 
 	/**
-	 * Dreht die Richtung der Hochachse beim Verstellen (mittlere Maustaste gehalten).
+	 * Reverses the direction of the vertical axis while adjusting (middle mouse button held).
 	 *
-	 * Aus (Vorgabe): Maus nach OBEN hebt den Blick an, Maus nach unten senkt ihn.
-	 * An: genau umgekehrt.
+	 * Off (default): mouse UP raises the view, mouse down lowers it.
+	 * On: exactly the other way around.
 	 *
-	 * Als Schalter und nicht fest im Code, weil sich die Vorliebe ohne neuen Build umstellen
-	 * laesst - ein Build verlangt jedes Mal, den Editor zu schliessen.
+	 * A switch and not fixed in code because the preference can then be changed without a new build -
+	 * a build requires closing the editor every time.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bInvertCameraAnglePitch = false;
 
-	/** Tempo der Rueckfahrt in Grad je Sekunde. */
+	/** Speed of the return in degrees per second. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float AngleReturnSpeed = 180.f;
 
 	/**
-	 * Wie schnell der Winkel dem Mausziel folgt (exponentiell, Einheit 1/s).
+	 * How fast the angle follows the mouse target (exponential, unit 1/s).
 	 *
-	 * Das Ruckeln kam daher, dass jedes Maus-Delta sofort und ungefiltert im Winkel landete -
-	 * Maus-Deltas kommen aber stossweise. Jetzt wandert nur ein ZIEL mit der Maus, und der
-	 * sichtbare Winkel laeuft dem Ziel hinterher. Exponentiell, weil das von selbst weich
-	 * anfaengt und weich auslaeuft, ohne eine eigene Beschleunigungsrechnung.
+	 * The stutter came from every mouse delta landing immediately and unfiltered in the angle -
+	 * but mouse deltas arrive in bursts. Now only a TARGET moves with the mouse, and the
+	 * visible angle runs after the target. Exponential, because that starts softly and
+	 * ends softly by itself, without an acceleration calculation of its own.
 	 *
-	 * Groesser = direkter und haerter, kleiner = weicher und traeger. Unter etwa 8 faengt es an,
-	 * sich schwammig anzufuehlen; 0 schaltet die Glaettung ganz ab.
+	 * Larger = more direct and harder, smaller = softer and more sluggish. Below about 8 it starts to
+	 * feel mushy; 0 turns smoothing off completely.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float AngleAdjustInterpSpeed = 14.f;
 
 	/**
-	 * Faehrt der Winkel beim Loslassen der Taste in den Ausgangswinkel zurueck?
+	 * Does the angle return to the starting angle when the key is released?
 	 *
-	 * An die mittlere Maustaste gehaengt, weil das freie Drehen dort bereits liegt (RotateFree) -
-	 * so braucht es keine neue Eingabeaktion. Aus bedeutet: freies Drehen bleibt eine dauerhafte
-	 * Verstellung, wie bisher.
+	 * Attached to the middle mouse button because free rotation is already there (RotateFree) -
+	 * so no new input action is needed. Off means: free rotation stays a permanent
+	 * adjustment, as before.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bReturnCameraAngleOnRelease = true;
 
-	/** Taste gedrueckt: merkt den aktuellen Winkel und gibt das Verstellen frei. */
+	/** Key pressed: remembers the current angle and enables adjusting. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void BeginCameraAngleAdjust();
 
-	/** Taste losgelassen: startet die Rueckfahrt zum gemerkten Winkel. */
+	/** Key released: starts the return to the remembered angle. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void EndCameraAngleAdjust();
 
-	/** Mausbewegung waehrend des Haltens. */
+	/** Mouse movement while held. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void AddCameraAngleInput(float PitchInput, float YawInput);
 
 private:
-	/** Der beim Druecken gemerkte Winkel, Ziel der Rueckfahrt. */
+	/** The angle remembered on press, target of the return. */
 	FRotator SavedCameraAngle = FRotator::ZeroRotator;
 
-	/** Das mit der Maus wandernde Ziel. Der sichtbare Winkel laeuft ihm geglaettet hinterher. */
+	/** The target moving with the mouse. The visible angle follows it smoothed. */
 	FRotator TargetCameraAngle = FRotator::ZeroRotator;
 
-	/** Gefuehrte Scrollgeschwindigkeit fuer PanMoveCameraSmoothed. */
+	/** Tracked scroll speed for PanMoveCameraSmoothed. */
 	FVector CurrentPanVelocity = FVector::ZeroVector;
 
-	/** Fuehrt die Rueckfahrt aus; wird aus Tick gerufen. */
+	/** Performs the return; called from Tick. */
 	void TickCameraAngleReturn(float DeltaTime);
 
-	/** Fuehrt den sichtbaren Winkel an das Mausziel heran; wird aus Tick gerufen. */
+	/** Moves the visible angle towards the mouse target; called from Tick. */
 	void TickCameraAngleSmoothing(float DeltaTime);
 
 public:
@@ -205,29 +205,29 @@ public:
 		void PanMoveCamera(const FVector& NewPanDirection);
 
 	/**
-	 * Wie PanMoveCamera, aber mit Anlauf und Auslauf.
+	 * Like PanMoveCamera, but with acceleration and deceleration.
 	 *
-	 * Das ruckartige Gefuehl am Bildschirmrand kam vom harten Ein/Aus: sobald die Maus die Kante
-	 * beruehrte, lief die Kamera mit voller Geschwindigkeit los, und beim Verlassen stand sie
-	 * schlagartig. Hier wird stattdessen eine Geschwindigkeit gefuehrt, die dem Ziel folgt.
+	 * The jerky feel at the screen edge came from the hard on/off: as soon as the mouse touched
+	 * the edge, the camera started at full speed, and on leaving it stopped
+	 * abruptly. Here a speed that follows the target is tracked instead.
 	 */
 	UFUNCTION( BlueprintCallable, Category = RTSUnitTemplate)
 		void PanMoveCameraSmoothed(const FVector& NewPanDirection, float DeltaTime);
 
-	/** Setzt die gefuehrte Scrollgeschwindigkeit sofort auf null. */
+	/** Sets the tracked scroll speed to zero immediately. */
 	UFUNCTION( BlueprintCallable, Category = RTSUnitTemplate)
 		void ResetPanVelocity();
 
 	/**
-	 * Anlauf am Bildschirmrand (1/s). Groesser = schneller auf Tempo.
-	 * Bei 0 verhaelt sich das Randscrollen wieder wie frueher, also ohne Anlauf.
+	 * Acceleration at the screen edge (1/s). Larger = faster up to speed.
+	 * At 0 edge scrolling behaves as before again, i.e. without acceleration.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		float EdgeScrollAcceleration = 9.f;
 
 	/**
-	 * Auslauf, wenn die Maus die Kante verlaesst (1/s). Absichtlich hoeher als der Anlauf -
-	 * ein langes Nachgleiten fuehlt sich wie ein Steuerungsfehler an, nicht wie Weichheit.
+	 * Deceleration when the mouse leaves the edge (1/s). Deliberately higher than the acceleration -
+	 * a long glide afterwards feels like a control bug, not like softness.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		float EdgeScrollDeceleration = 14.f;
@@ -253,18 +253,18 @@ public:
 		float Margin = 15;
 
 	/**
-	 * Randbreite fuer das Randscrollen, solange die Maus ueber einem Knopf (oder einem anderen
-	 * bedienbaren Element) des HUD liegt. Knoepfe am Bildschirmrand - etwa im ResourceWidget - waren
-	 * sonst nicht zu treffen, ohne dass die Kamera wegfuhr. Ganz an den Rand geschoben scrollt es
-	 * weiterhin.
+	 * Edge width for edge scrolling while the mouse is over a button (or another
+	 * operable element) of the HUD. Buttons at the screen edge - e.g. in the ResourceWidget - could
+	 * otherwise not be hit without the camera moving away. Pushed all the way to the edge it still
+	 * scrolls.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		float MarginOverButtons = 2.f;
 
 	/**
-	 * Kommt die Maus gerade von einem Knopf (vor hoechstens 0,3 s) in die Randzone, scrollt es erst
-	 * nach dieser Verweildauer (Sekunden). Ueber den Knopf hinausgefahren heisst sonst sofort
-	 * Kamerafahrt - die Knoepfe des ResourceWidgets liegen nur wenige Pixel unter dem Rand.
+	 * If the mouse comes from a button (at most 0.3 s ago) into the edge zone, scrolling starts only
+	 * after this dwell time (seconds). Moving past the button would otherwise immediately move the
+	 * camera - the ResourceWidget's buttons are only a few pixels below the edge.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		float EdgeScrollDelayAfterButton = 0.4f;
@@ -306,13 +306,13 @@ public:
 		float AutoZoomSpeed = 25.f;
 
 	/**
-	 * Faktor, mit dem die pro-Frame-Schritte der Kamera auf 60 FPS normiert werden.
+	 * Factor by which the camera's per-frame steps are normalised to 60 FPS.
 	 *
-	 * Zoom, Rotation und Bewegungsbeschleunigung wurden urspruenglich pro Frame addiert,
-	 * nicht pro Sekunde - damit lief die Kamera auf einer schnellen Maschine um ein
-	 * Vielfaches schneller. Bei 60 FPS liefert das hier 1.0, die vorhandenen Werte behalten
-	 * also genau ihre eingestellte Wirkung; bei 200 FPS 0.3, bei 30 FPS 2.0.
-	 * Nach oben begrenzt, damit ein einzelner Hitch die Kamera nicht wegschleudert.
+	 * Zoom, rotation and movement acceleration were originally added per frame,
+	 * not per second - so the camera ran many times faster on a fast machine.
+	 * At 60 FPS this yields 1.0, so the existing values keep exactly their configured
+	 * effect; at 200 FPS 0.3, at 30 FPS 2.0.
+	 * Capped upwards so a single hitch does not fling the camera away.
 	 */
 	float GetFrameScale() const;
 
@@ -368,22 +368,22 @@ public:
 		bool RotateCamera(float Direction, float Add, bool stopCam = false);
 
 	/**
-	 * Dreht den Federarm sanft auf einen Ziel-Yaw und nimmt dabei immer den kuerzeren Weg.
+	 * Smoothly rotates the spring arm to a target yaw, always taking the shorter way.
 	 *
-	 * Bewusst NICHT ueber RotateCamera: das rampt ueber CurrentRotationValue auf eine feste
-	 * Schrittweite hoch und dreht dann gleichfoermig weiter - gut fuer gehaltene Tasten, aber
-	 * es schiesst ueber ein Ziel hinaus und pendelt. Hier wird stattdessen ein Anteil der
-	 * Restdifferenz pro Sekunde abgebaut: schnell bei grosser Abweichung, sanft auslaufend
-	 * kurz vor dem Ziel.
+	 * Deliberately NOT via RotateCamera: that ramps up to a fixed step via CurrentRotationValue
+	 * and then keeps rotating uniformly - good for held keys, but it overshoots a target
+	 * and oscillates. Here instead a share of the remaining difference is removed per second:
+	 * fast for large deviation, gently fading out
+	 * just before the target.
 	 *
-	 * @param TargetYaw    Ziel-Yaw in Weltgrad.
-	 * @param InterpSpeed  Wie zuegig nachgezogen wird (1/s). 0 = keine Bewegung.
-	 * @param DeltaTime    Vergangene Zeit; die Drehung ist damit bildratenunabhaengig.
-	 * @param Toleranz     Ab welcher Restdifferenz das Ziel als erreicht gilt (Grad).
-	 * @return true, sobald die Restdifferenz unter der Toleranz liegt.
+	 * @param TargetYaw    Target yaw in world degrees.
+	 * @param InterpSpeed  How quickly to follow (1/s). 0 = no movement.
+	 * @param DeltaTime    Elapsed time; the rotation is thus frame-rate independent.
+	 * @param Toleranz     Below which remaining difference the target counts as reached (degrees).
+	 * @return true once the remaining difference is below the tolerance.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-		bool RotateCamYawTowards(float TargetYaw, float InterpSpeed, float DeltaTime, float Toleranz = 0.5f);
+		bool RotateCamYawTowards(float TargetYaw, float InterpSpeed, float DeltaTime, float Tolerance = 0.5f);
 	
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "RotateCamLeft", Keywords = "RTSUnitTemplate RotateCamLeft"), Category = TopDownRTSCamLib)
 		bool RotateCamLeftTo(float Position, float Add);

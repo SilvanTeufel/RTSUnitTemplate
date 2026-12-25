@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Camera/AdvancedCameraBase.h"
+#include "Core/RTSLog.h"
 
 AAdvancedCameraBase::AAdvancedCameraBase(const FObjectInitializer& ObjectInitializer)
 : Super(ObjectInitializer)
@@ -42,21 +43,18 @@ void AAdvancedCameraBase::CustomSpawnPlatform()
 		if (CustomAttachedPlatform)
 		{
 			CustomAttachedPlatform->AttachToComponent(CameraComp, FAttachmentTransformRules::KeepWorldTransform);
-			UE_LOG(LogTemp, Log, TEXT("CustomSpawnPlatform: Platform spawned and attached successfully."));
 		}
 		else
 		{
-			UE_LOG(LogTemp, Warning, TEXT("CustomSpawnPlatform: Failed to spawn platform."));
 		}
 	}else
 	{
 		if (CustomAttachedPlatform)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("CustomSpawnPlatform: Platform already exists."));
 		}
 		else if (CustomSpawnPlatformClass == nullptr)
 		{
-			UE_LOG(LogTemp, Error, TEXT("CustomSpawnPlatform: No platform class specified."));
+			UE_LOG(LogRTSCamera, Error, TEXT("CustomSpawnPlatform: No platform class specified."));
 		}
 	}
 }

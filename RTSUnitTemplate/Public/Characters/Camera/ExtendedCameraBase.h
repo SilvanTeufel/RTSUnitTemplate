@@ -102,7 +102,7 @@ public:
 	// Override the BeginPlay function
 	virtual void BeginPlay() override;
 
-	/** Raeumt den Tab-Hinweis vom Viewport - er haengt an Slate, nicht am Aktor. */
+	/** Removes the Tab hint from the viewport - it hangs on Slate, not on the actor. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION(Client, Reliable)
@@ -131,9 +131,9 @@ public:
 	void SwitchControllerStateMachine(const FInputActionValue& InputActionValue, int32 NewCameraState);
 
 	// ============================================================================================
-	// Tastaturbelegung (09.11.2026). Die Tasten, die frueher fest als W_Pressed, 1_Pressed ... im
-	// IMC hingen, laufen jetzt ueber URTSKeyBindingSubsystem: der Controller reicht jede Taste an
-	// HandleBoundKey weiter, und ApplyInputMappingContext nimmt genau diese Tasten aus dem IMC.
+	// Key bindings (09.11.2026). The keys that were previously hard-wired as W_Pressed, 1_Pressed ... in
+	// the IMC now go through URTSKeyBindingSubsystem: the controller passes each key on to
+	// HandleBoundKey, and ApplyInputMappingContext removes exactly these keys from the IMC.
 
 	/**
 	 * Off = the camera keeps the old fixed keys from the IMC and ignores the layout. For projects
@@ -182,19 +182,19 @@ protected:
 public:
 
 	// ============================================================================================
-	// LUX-ANPASSUNG (16.08.2026) â€” Linksklick feuert in der Direktsteuerung.
-	// Siehe Input_LeftClick_Pressed/Released in der .cpp. Beim Uebernehmen ins Original-Template
-	// mitnehmen. Bewusst OHNE UFUNCTION/UPROPERTY - reine C++-Member, damit der UHT-Parser
-	// nichts davon einsammelt.
+	// LUX-ANPASSUNG (16.08.2026) - left click fires in direct control.
+	// See Input_LeftClick_Pressed/Released in the .cpp. Carry this over when merging into the original
+	// template. Deliberately WITHOUT UFUNCTION/UPROPERTY - pure C++ members so the UHT parser
+	// does not pick up any of it.
 	// ============================================================================================
-	// true, wenn der Linksklick statt der Klick-Routine die Faehigkeit ausgeloest hat. Wird beim
-	// Loslassen gebraucht, um das Halten sauber zu beenden.
+	// true if the left click triggered the ability instead of the click routine. Needed on
+	// release to end the hold cleanly.
 	bool bLuxLeftClickWasAbility = false;
 
-	// Gemeinsame Bedingung fuer Press und Release: CameraUnit gesetzt, Direktsteuerung aktiv,
-	// folgt nicht der Maus, und Shift ist NICHT gedrueckt (Shift = alte Routine).
+	// Shared condition for press and release: CameraUnit set, direct control active,
+	// not following the mouse, and Shift is NOT pressed (Shift = old routine).
 	bool LuxUseLeftClickAsAbility(class ACameraControllerBase* CameraControllerBase) const;
-	// ===================== ENDE LUX-ANPASSUNG ===================================================
+	// ===================== ENDE LUX-ANPASSUNG ======================================================
 
 	/** Handles Enhanced Keyboard Inputs */
 
@@ -230,19 +230,19 @@ public:
 	void Input_Ctrl_Released(const FInputActionValue& InputActionValue, int32 CamState);
 
 	/**
-	 * Bleibt die Maus beim Oeffnen der Tab-/Esc-Oberflaeche im Fenster eingesperrt?
+	 * Does the mouse stay locked in the window when opening the Tab/Esc interface?
 	 *
-	 * Tab und Esc schalten auf GameAndUI um und setzten dabei fest EMouseLockMode::DoNotLock.
-	 * Damit war die Projekteinstellung DefaultViewportMouseLockMode=LockAlways nach dem ersten
-	 * Tastendruck wirkungslos - der Zeiger konnte aus dem Fenster wandern.
+	 * Tab and Esc switch to GameAndUI and hard-coded EMouseLockMode::DoNotLock.
+	 * So the project setting DefaultViewportMouseLockMode=LockAlways had no effect after the first
+	 * key press - the pointer could leave the window.
 	 *
-	 * An (Vorgabe): der in den Projekteinstellungen gewuenschte Einschluss bleibt erhalten.
-	 * Aus: altes Verhalten, der Zeiger darf im UI-Modus aus dem Fenster.
+	 * On (default): the lock wanted in the project settings is preserved.
+	 * Off: old behaviour, the pointer may leave the window in UI mode.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bKeepMouseLockedInUiMode = true;
 
-	/** Setzt den GameAndUI-Modus samt gewuenschtem Maus-Einschluss. */
+	/** Sets the GameAndUI mode including the desired mouse lock. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void ApplyGameAndUiInputMode();
 
@@ -289,20 +289,20 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	UAttributeTreeWidget* AttributeTreeWidget;
 
-	// ENTFERNT am 20.09.2026: Server_InvestAttributeTreeNode und Server_ResetAttributeTree.
-	// Ersetzt durch die beiden Team-Fassungen unten - kein Blueprint rief sie auf (geprueft).
+	// REMOVED on 20.09.2026: Server_InvestAttributeTreeNode and Server_ResetAttributeTree.
+	// Replaced by the two team versions below - no Blueprint called them (checked).
 
 	/**
-	 * Investiert EINEN Punkt des Teams in den Knoten und wendet ihn sofort auf alle passenden
-	 * Einheiten an.
+	 * Invests ONE point of the team into the node and applies it immediately to all matching
+	 * units.
 	 *
-	 * Die Teamnummer wird NICHT uebergeben, sondern auf dem Server aus dem eigenen Controller
-	 * gelesen - ein Client koennte sonst in den Baum einer fremden Fraktion investieren.
+	 * The team number is NOT passed in but read on the server from the own controller
+	 * - a client could otherwise invest into the tree of another faction.
 	 */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void Server_InvestTeamAttributeTreeNode(FName NodeId);
 
-	/** Setzt den Baum des EIGENEN Teams zurueck: erstattet in den Teamtopf, leert alle Einheiten. */
+	/** Resets the tree of the OWN team: refunds to the team pool, clears all units. */
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void Server_ResetTeamAttributeTree();
 
@@ -323,27 +323,27 @@ public:
 	UWinConditionWidget* WinConditionWidget;
 
 	/**
-	 * Rueckfall, falls kein HUD das WinConditionWidget erzeugt hat.
+	 * Fallback in case no HUD created the WinConditionWidget.
 	 *
-	 * Gesetzt wird WinConditionWidget bisher AUSSCHLIESSLICH von den MainHUD-Blueprints
-	 * (BP_MainHUD_Singu_AH, _Xeno_AH, _Spectator_AH). Auf Karten, die ein anderes HUD fahren -
-	 * der Prologue etwa laeuft mit dem WeaponSelectionHUD -, blieb der Zeiger null, und
-	 * ShowWinConditionWidget kehrte still zurueck: der GOAL-Knopf tat nichts, ohne dass
-	 * irgendetwas nach Fehler aussah.
+	 * So far WinConditionWidget is set EXCLUSIVELY by the MainHUD Blueprints
+	 * (BP_MainHUD_Singu_AH, _Xeno_AH, _Spectator_AH). On maps running a different HUD
+	 * - the prologue e.g. runs with the WeaponSelectionHUD - the pointer stayed null, and
+	 * ShowWinConditionWidget returned silently: the GOAL button did nothing without
+	 * anything looking like an error.
 	 *
-	 * Ist diese Klasse gesetzt, legt ShowWinConditionWidget das Widget bei Bedarf selbst an.
-	 * Hat ein HUD es bereits erzeugt, bleibt es unberuehrt - es entsteht also nie ein zweites.
+	 * If this class is set, ShowWinConditionWidget creates the widget itself when needed.
+	 * If a HUD already created it, it stays untouched - so there is never a second one.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = RTSUnitTemplate)
 	TSubclassOf<class UWinConditionWidget> WinConditionWidgetClass;
 
 	/**
-	 * Das vom Rueckfall selbst erzeugte Widget - getrennt gemerkt, NICHT dasselbe Feld.
+	 * The widget created by the fallback itself - stored separately, NOT the same field.
 	 *
-	 * Ein HUD kann WinConditionWidget spaeter mit seinem eigenen ueberschreiben (auf Level_3a
-	 * gemessen: beim Knopfdruck der Rueckfall, 20 s spaeter das HUD). Ohne diesen zweiten Zeiger
-	 * haette man den Ueberblick ueber das erste verloren und es haenge als Waise im Viewport -
-	 * zwei uebereinanderliegende Anzeigen.
+	 * A HUD can later overwrite WinConditionWidget with its own (measured on Level_3a:
+	 * the fallback on button press, the HUD 20 s later). Without this second pointer
+	 * one would have lost track of the first, and it would hang as an orphan in the viewport
+	 * two displays on top of each other.
 	 */
 	UPROPERTY()
 	UWinConditionWidget* FallbackWinConditionWidget = nullptr;
@@ -405,53 +405,53 @@ public:
 	void UpdateTabModeUI();
 
 	/**
-	 * Talent- und AbilityChooser fuer die Tab-Ansichten zeigen.
+	 * Show talent and ability chooser for the Tab views.
 	 *
-	 * Absichtlich getrennt von SetUserWidget: dieses haengt ueber SetWidgets am Auswahlknopf
-	 * und darf den AbilityChooser NICHT aufklappen, der Tab-Weg hier dagegen schon.
+	 * Deliberately separate from SetUserWidget: that one is attached to the selection button via SetWidgets
+	 * and must NOT expand the AbilityChooser, the Tab path here however should.
 	 */
 	void ShowChoosersForTabMode(class AUnitBase* TargetUnit);
 
 	/**
-	 * Zurueck auf die Startansicht (TabMode 1) und die Oberflaeche entsprechend aufraeumen.
+	 * Back to the start view (TabMode 1) and clean up the interface accordingly.
 	 *
-	 * 1 und nicht 0: das ist der Wert, mit dem das Spiel startet und auf den auch
-	 * ACustomControllerBase zuruecksetzt. Der naechste Tab-Druck geht von dort aus weiter.
+	 * 1 and not 0: that is the value the game starts with and the one
+	 * ACustomControllerBase resets to. The next Tab press continues from there.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void ShowStartScreen();
 
-	// --- Hinweis "Tab fuer die naechste Ansicht" (19.09.2026) ---------------------------------
+	// --- Hint "Tab for the next view" (19.09.2026) --------------------------------------------
 	//
-	// Die Tab-Taste blaettert durch fuenf Ansichten (0 = Standard, 1 Resource, 2 Control,
-	// 3 WinCondition, 4 Attributbaum). Dass es ueberhaupt weitergeht, stand nirgends - deshalb
-	// blendet UpdateTabHint() den Hinweis unten rechts ein, sobald TabMode != 0 ist. In der
-	// Standardansicht bleibt er bewusst aus.
+	// The Tab key cycles through five views (0 = default, 1 Resource, 2 Control,
+	// 3 WinCondition, 4 attribute tree). That it goes on at all was written nowhere - therefore
+	// UpdateTabHint() shows the hint at the bottom right as soon as TabMode != 0. In the
+	// default view it deliberately stays off.
 	//
-	// Bewusst als Slate-Inhalt am Viewport statt als Widget im HUD-Blueprint: so gilt er ohne
-	// Verdrahtung fuer BEIDE Fraktions-HUDs und fuer jede Karte. Schrift und Farbe sind
-	// einstellbar, damit das Plugin nicht hart auf Projektinhalte zeigt - der Standardpfad
-	// trifft die ChakraPetch des Projekts, laeuft aber ins Leere statt in einen Fehler, wenn
-	// ein anderes Projekt die Schrift nicht hat.
+	// Deliberately as Slate content on the viewport instead of a widget in the HUD Blueprint: this way it
+	// works without wiring for BOTH faction HUDs and for every map. Font and colour are
+	// configurable so the plugin does not point hard at project content - the default path
+	// hits the project's ChakraPetch but degrades to nothing instead of an error if
+	// another project does not have the font.
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tab")
 	FText TabHintText = FText::FromString(TEXT("PRESS TAB FOR NEXT SCREEN"));
 
-	/** Beschriftung des Knopfes, der zurueck auf die Startansicht fuehrt. */
+	/** Label of the button that leads back to the start view. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tab")
 	FText TabBackText = FText::FromString(TEXT("BACK TO GAME"));
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tab")
 	FSoftObjectPath TabHintFontPath = FSoftObjectPath(TEXT("/Game/AIGenerated/Fonts/ChakraPetch-SemiBold_Font.ChakraPetch-SemiBold_Font"));
 
-	/** TEXT_LIGHT aus dem Designsystem. */
+	/** TEXT_LIGHT from the design system. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tab")
 	FLinearColor TabHintColor = FLinearColor(0.82f, 0.89f, 0.96f, 1.f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tab")
 	int32 TabHintFontSize = 16;
 
-	/** Abstand zur unteren rechten Ecke. */
+	/** Distance to the lower right corner. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tab")
 	FMargin TabHintPadding = FMargin(0.f, 0.f, 48.f, 28.f);
 
@@ -459,6 +459,15 @@ public:
 
 private:
 	TSharedPtr<class SWidget> TabHintSlateWidget;
+
+	// Shared bodies of the HandleState_* key handlers (the BlueprintCallable functions stay as thin wrappers).
+	// PressedState is one of the controller's W/S/A/D/Zoom state fields (1 = pressed, 2 = released).
+	void BeginMoveKey(ACameraControllerBase* CameraControllerBase, int& PressedState);
+	void BeginMoveKey_NoCtrl(ACameraControllerBase* CameraControllerBase, int& PressedState);
+	void BeginZoomKey(ACameraControllerBase* CameraControllerBase, int& ZoomState, CameraData::CameraState ZoomCameraState);
+	void BeginHoldRotate(ACameraControllerBase* CameraControllerBase, bool& RotatingFlag, CameraData::CameraState HoldCameraState);
+	/** _NoCtrl rotation: while locked on a unit with tag the direction is mirrored (the other flag turns). */
+	void SetRotate_NoCtrl(ACameraControllerBase* CameraControllerBase, bool& RotatingFlag, bool& MirroredFlag, bool bOn, CameraData::CameraState HoldCameraState);
 
 public:
 
@@ -470,11 +479,11 @@ public:
 	void UpdateViewportBlur(bool bEnable);
 
 	/**
-	 * Schliesst das Kartenmenue vollstaendig - Sichtbarkeit, Steuerungssperre UND Blur.
+	 * Closes the map menu completely - visibility, control lock AND blur.
 	 *
-	 * Genau diese drei Schritte macht auch Input_Esc_Pressed. Wer nur die Sichtbarkeit
-	 * setzt, laesst den Blur stehen und die Steuerung gesperrt; der Spieler sieht dann ein
-	 * verschwommenes Bild und kommt nicht ans Spiel.
+	 * Input_Esc_Pressed does exactly these three steps too. Whoever only sets the
+	 * visibility leaves the blur in place and the controls locked; the player then sees a
+	 * blurred image and cannot get to the game.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void CloseMapMenu();
@@ -570,52 +579,52 @@ public:
 	// Add other state handling functions as needed...
 	
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_MoveW_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_MoveW_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopMoveW_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopMoveW_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_MoveS_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_MoveS_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopMoveS_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopMoveS_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_MoveA_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_MoveA_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopMoveA_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopMoveA_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_MoveD_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_MoveD_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopMoveD_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopMoveD_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_ZoomIn_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_ZoomIn_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopZoomIn_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopZoomIn_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_ZoomOut_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_ZoomOut_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopZoomOut_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopZoomOut_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_RotateLeft_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_RotateLeft_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopRotateLeft_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopRotateLeft_NoCtrl(ACameraControllerBase* CameraControllerBase);
 	
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_RotateRight_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_RotateRight_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-	void HandleState_StopRotateRight_NoStrg(ACameraControllerBase* CameraControllerBase);
+	void HandleState_StopRotateRight_NoCtrl(ACameraControllerBase* CameraControllerBase);
 
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void HandleState_TPressed(ACameraControllerBase* CameraControllerBase);
