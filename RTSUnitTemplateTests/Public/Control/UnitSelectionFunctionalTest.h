@@ -11,8 +11,8 @@ class ACustomControllerBase;
 class AHUDBase;
 
 /**
- * Funktionaler Test für die Einheiten-Selektion (Einzel- und Gruppen-Selektion).
- */
+  * Functional test for unit selection (single and group selection).
+  */
 UCLASS()
 class RTSUNITTEMPLATETESTS_API AUnitSelectionFunctionalTest : public AFunctionalTest
 {

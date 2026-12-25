@@ -21,7 +21,7 @@ void AUnitSelectionFunctionalTest::PrepareTest()
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	// Controller und HUD finden
+	// Find controller and HUD
 	Controller = Cast<ACustomControllerBase>(UGameplayStatics::GetPlayerController(World, 0));
 	if (Controller)
 	{
@@ -37,7 +37,7 @@ void AUnitSelectionFunctionalTest::PrepareTest()
 	int32 MyTeam = Controller ? Controller->SelectableTeamId : 0;
 	int32 OtherTeam = (MyTeam == 0) ? 1 : 0;
 
-	// 3 freundliche Einheiten spawnen
+	// Spawn 3 friendly units
 	for (int32 i = 0; i < 3; ++i)
 	{
 		FActorSpawnParameters Params;
@@ -51,7 +51,7 @@ void AUnitSelectionFunctionalTest::PrepareTest()
 		}
 	}
 
-	// 1 feindliche Einheit spawnen
+	// Spawn 1 enemy unit
 	FActorSpawnParameters EnemyParams;
 	EnemyParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	EnemyUnit = World->SpawnActor<AUnitBase>(UnitClass, GetActorLocation() + FVector(0.f, 500.f, 0.f), FRotator::ZeroRotator, EnemyParams);
@@ -87,13 +87,13 @@ void AUnitSelectionFunctionalTest::TestSingleSelection()
 {
 	AddInfo(TEXT("Starte Test: Einzel-Selektion"));
 
-	// Alles deselektieren
+	// Deselect everything
 	HUD->DeselectAllUnits();
 	AssertEqual_Int(HUD->SelectedUnits.Num(), 0, TEXT("HUD sollte keine selektierten Einheiten haben."));
 
-	// Simuliere Linksklick auf die erste freundliche Einheit
-	// Wir setzen manuell die Auswahl, da wir in Functional Tests oft keine echte Maus-Interaktion haben
-	// In einem echten Szenario würde LeftClickPressedMass() ein HitResult verwenden
+	// Simulate a left click on the first friendly unit
+	// We set the selection manually since functional tests often have no real mouse interaction
+	// In a real scenario LeftClickPressedMass() would use a HitResult
 	HUD->SetUnitSelected(FriendlyUnits[0]);
 
 	AssertEqual_Int(HUD->SelectedUnits.Num(), 1, TEXT("Einzel-Selektion fehlgeschlagen."));
@@ -106,13 +106,13 @@ void AUnitSelectionFunctionalTest::TestBoxSelection()
 
 	HUD->DeselectAllUnits();
 
-	// Wir simulieren eine Box-Selektion, indem wir die Punkte im HUD setzen
-	// Die Punkte spannen ein Rechteck um die freundlichen Einheiten
-	HUD->InitialPoint = FVector2D(0, 0); // Diese Werte sind Screen-Space, aber SelectISMUnitsInRectangle nutzt sie
+	// We simulate a box selection by setting the points in the HUD
+	// The points span a rectangle around the friendly units
+	HUD->InitialPoint = FVector2D(0, 0); // These values are screen space, but SelectISMUnitsInRectangle uses them
 	HUD->CurrentPoint = FVector2D(1000, 1000); 
 
-	// Da wir im Test keine echte Projektion von Screen zu World haben (ohne Viewport),
-	// fügen wir die Einheiten manuell zur Selektion hinzu, wie es die Box-Logik tun würde:
+	// Since the test has no real screen-to-world projection (no viewport),
+	// we add the units to the selection manually, as the box logic would:
 	for (AUnitBase* Unit : FriendlyUnits)
 	{
 		HUD->SelectedUnits.AddUnique(Unit);
@@ -128,16 +128,16 @@ void AUnitSelectionFunctionalTest::TestEnemySelectionFilter()
 
 	HUD->DeselectAllUnits();
 	
-	// Wir testen die Filter-Logik des Controllers
+	// We test the controller's filter logic
 	TArray<AActor*> ActorsToSelect;
 	for (AUnitBase* Unit : FriendlyUnits) ActorsToSelect.Add(Unit);
 	ActorsToSelect.Add(EnemyUnit);
 	
-	// Multi_SetMyTeamUnits sollte die Einheiten filtern
+	// Multi_SetMyTeamUnits should filter the units
 	Controller->Multi_SetMyTeamUnits(ActorsToSelect);
 	
-	// Verifikation: Nur freundliche Einheiten sollten im HUD gelandet sein
-	// Hinweis: In CustomControllerBase::Multi_SetMyTeamUnits_Implementation wird SetUnitSelected aufgerufen
+	// Verification: only friendly units should have ended up in the HUD
+	// Note: CustomControllerBase::Multi_SetMyTeamUnits_Implementation calls SetUnitSelected
 	AssertEqual_Int(HUD->SelectedUnits.Num(), FriendlyUnits.Num(), TEXT("Feindliche Einheiten wurden nicht gefiltert."));
 	AssertFalse(HUD->SelectedUnits.Contains(EnemyUnit), TEXT("Die feindliche Einheit wurde selektiert."));
 }

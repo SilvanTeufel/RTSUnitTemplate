@@ -25,7 +25,7 @@ AReplicationStressTest::AReplicationStressTest()
 	TestTimeout = 60.0f;
 	bAutoStartInPIE = false;
 	
-	// Erh�he das Framework-Zeitlimit von AFunctionalTest
+	// Raise the framework time limit of AFunctionalTest
 	TimeLimit = 100.0f;
 	
 }
@@ -40,7 +40,7 @@ void AReplicationStressTest::PostInitializeComponents()
 void AReplicationStressTest::BeginPlay()
 {
 	Super::BeginPlay();
-	// Erm�glicht den Start im normalen PIE ohne Framework-Controller
+	// Allows starting in normal PIE without a framework controller
 	if (bAutoStartInPIE && !IsRunning())
 	{
 		PrepareTest();
@@ -52,12 +52,12 @@ void AReplicationStressTest::PrepareTest()
 {
 	Super::PrepareTest();
 
-	// 1. Zeitlimit gro�z�gig setzen
+	// 1. Set a generous time limit
 	TimeLimit = TestTimeout + 20.0f;
 
 	if (HasAuthority())
 	{
-		// Wir nutzen hier Display statt Warning, um nicht selbst Warnungen zu triggern
+		// We use Display instead of Warning here so as not to trigger warnings ourselves
 		UE_LOG(LogTemp, Display, TEXT("STRESS TEST: Server startet Spawning von %d Einheiten..."), StaticLoadUnitCount);
 		SpawnUnits(StaticLoadUnitCount);
 	}
@@ -91,20 +91,20 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 	// --- NEU: Netzwerk- & Performance-Monitoring ---
 	if (UNetDriver* NetDriver = GetWorld()->GetNetDriver())
 	{
-		// 1. Bandbreite messen (kumuliert über alle Verbindungen)
+		// 1. Measure bandwidth (accumulated over all connections)
 		uint32 TotalOutRate = NetDriver->OutBytesPerSecond;
 		float OutRateKB = TotalOutRate / 1024.0f;
 
-		// 2. Frame-Time messen (Ersatz für die EOS-Warnungen)
+		// 2. Measure frame time (replacement for the EOS warnings)
 		float CurrentFPS = 1.0f / (DeltaSeconds > 0.f ? DeltaSeconds : 0.001f);
 
-		// Alle 1 Sekunde einen Status-Bericht ausgeben
+		// Output a status report every 1 second
 		if (TimeSinceStart - LastMonitorTime >= 1.0f)
 		{
 			UE_LOG(LogTemp, Display, TEXT("STATS [%.1fs]: Net-Out: %.2f KB/s, Server-FPS: %.1f"), 
 				TimeSinceStart, OutRateKB, CurrentFPS);
 			
-			// Optional: Manueller Fail bei extremer Last (> 5 MB/s)
+			// Optional: manual fail on extreme load (> 5 MB/s)
 			if (OutRateKB > 5000.0f) 
 			{
 				// FinishTest(EFunctionalTestResult::Failed, TEXT("Netzwerk-Last zu hoch (> 5MB/s)!"));
@@ -113,8 +113,8 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 			LastMonitorTime = TimeSinceStart;
 		}
 
-		// 3. Performance-Warnung selbst loggen (wird im Report angezeigt)
-		if (DeltaSeconds > 0.1f) // > 100ms Frame (entspricht der EOS Warnung)
+		// 3. Log the performance warning ourselves (shown in the report)
+		if (DeltaSeconds > 0.1f) // > 100ms frame (corresponds to the EOS warning)
 		{
 			UE_LOG(LogTemp, Display, TEXT("PERF-WARNUNG: Schwerer Lag-Spike erkannt: %.1fms"), DeltaSeconds * 1000.0f);
 		}
@@ -127,7 +127,7 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 		{
 			int32 AgentCount = Bubble->Agents.Items.Num();
 			
-			// Dynamische Schätzung: Nutze sizeof für mehr Präzision + 10% Overhead-Puffer
+			// Dynamic estimate: use sizeof for more precision + 10% overhead buffer
 			float ItemSize = (float)sizeof(FUnitReplicationItem);
 			float EstimatedSizeKB = (AgentCount * ItemSize * 1.1f) / 1024.0f;
 			
@@ -149,7 +149,7 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 		}
 	}
 
-	// 1. Suche nach dem Replicator (f�r alle zug�nglich)
+	// 1. Look for the replicator (accessible to all)
 	AUnitRegistryReplicator* Reg = nullptr;
 	if (TActorIterator<AUnitRegistryReplicator> It(GetWorld()); It)
 	{
@@ -161,7 +161,7 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 		int32 Registered, Total;
 		Reg->GetRegistrationCounts(Registered, Total);
 
-		// 2. Zustandsmaschine (f�r alle zug�nglich)
+		// 2. State machine (accessible to all)
 		switch (CurrentState)
 		{
 		case ETestState::WaitingForStaticLoad:
@@ -194,7 +194,7 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 				{
 					FinishTest(EFunctionalTestResult::Succeeded, TEXT("Stress-Test erfolgreich abgeschlossen!"));
 					CurrentState = ETestState::Finished;
-					return; // Beende Tick hier
+					return; // End the tick here
 				}
 			}
 			break;
@@ -202,7 +202,7 @@ void AReplicationStressTest::Tick(float DeltaSeconds)
 		}
 	}
 
-	// 3. Server Logik f�r Spawning
+	// 3. Server logic for spawning
 	if (HasAuthority())
 	{
 		if (!bBurstSpawned && TimeSinceStart >= BurstDelay)
@@ -233,7 +233,7 @@ void AReplicationStressTest::SpawnUnits(int32 Count)
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	// Nutze das gew�hlte Blueprint oder Fallback auf Basisklasse
+	// Use the chosen Blueprint or fall back to the base class
 	TSubclassOf<AUnitBase> UnitClass = UnitClassToSpawn ? UnitClassToSpawn : TSubclassOf<AUnitBase>(AUnitBase::StaticClass());
 	
 	FActorSpawnParameters SpawnParams;
@@ -247,8 +247,8 @@ void AReplicationStressTest::SpawnUnits(int32 Count)
 		FVector Loc = StartLoc + FVector((i / Side) * 200.0f, (i % Side) * 200.0f, 0.0f);
 		if (AUnitBase* NewUnit = World->SpawnActor<AUnitBase>(UnitClass, Loc, FRotator::ZeroRotator, SpawnParams))
 		{
-			// WICHTIG: Index manuell setzen, da wir am GameMode vorbeigehen
-			// Nutze einen hohen Bereich f�r Test-Einheiten
+			// IMPORTANT: set the index manually since we bypass the GameMode
+			// Use a high range for test units
 			static int32 TestUnitCounter = 10000; 
 			NewUnit->SetUnitIndex(TestUnitCounter++);
 		}

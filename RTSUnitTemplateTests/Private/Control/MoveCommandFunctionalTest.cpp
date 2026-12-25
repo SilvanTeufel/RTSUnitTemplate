@@ -58,19 +58,19 @@ void AMoveCommandFunctionalTest::TestSimpleMove()
 
 	FVector TargetLoc = GetActorLocation() + FVector(1000.f, 0.f, 0.f);
 
-	// Simuliere Rechtsklick via Controller
-	// Da RunUnitsAndSetWaypointsMass ein FHitResult erwartet:
+	// Simulate right click via controller
+	// Since RunUnitsAndSetWaypointsMass expects an FHitResult:
 	FHitResult Hit;
 	Hit.ImpactPoint = TargetLoc;
 	Hit.Location = TargetLoc;
 	Hit.bBlockingHit = true;
 
-	// Einheit selektieren
+	// Select unit
 	TArray<AUnitBase*> Units;
 	Units.Add(TestUnit);
 	
-	// Da der Controller normalerweise die selektierten Einheiten aus dem HUD holt,
-	// stellen wir sicher, dass das HUD sie kennt.
+	// Since the controller normally gets the selected units from the HUD,
+	// we make sure the HUD knows them.
 	if (AHUDBase* HUD = Cast<AHUDBase>(Controller->GetHUD()))
 	{
 		HUD->DeselectAllUnits();
@@ -79,7 +79,7 @@ void AMoveCommandFunctionalTest::TestSimpleMove()
 
 	Controller->RunUnitsAndSetWaypointsMass(Hit);
 
-	// Verifikation auf Mass-Ebene
+	// Verification at Mass level
 	UMassEntitySubsystem* MassSubsystem = GetWorld()->GetSubsystem<UMassEntitySubsystem>();
 	if (MassSubsystem && TestUnit->MassActorBindingComponent)
 	{
@@ -105,22 +105,22 @@ void AMoveCommandFunctionalTest::TestQueuedMove()
 {
 	AddInfo(TEXT("Starte Test: Command Queuing (Shift)"));
 
-	// Shift simulieren (ACustomControllerBase hat oft IsShiftPressed oder prüft Input)
-	// Wir nutzen die Tatsache, dass wir direkt auf die Wegpunkt-Liste zugreifen können
+	// Simulate shift (ACustomControllerBase often has IsShiftPressed or checks input)
+	// We use the fact that we can access the waypoint list directly
 	
 	FVector Target1 = GetActorLocation() + FVector(1000.f, 0.f, 0.f);
 	FVector Target2 = GetActorLocation() + FVector(1000.f, 1000.f, 0.f);
 
-	// Ersten Befehl absetzen
+	// Issue first order
 	FHitResult Hit1;
 	Hit1.ImpactPoint = Target1;
 	Controller->RunUnitsAndSetWaypointsMass(Hit1);
 
-	// Zweiten Befehl mit Shift absetzen
-	// Da ACustomControllerBase::RunUnitsAndSetWaypointsMass intern IsInputKeyDown(EKeys::LeftShift) prüfen könnte,
-	// müssen wir evtl. den State im Controller setzen, falls zugänglich.
-	// Da IsShiftPressed in CustomControllerBase.h nicht public ist (oder gar nicht existiert als Variable),
-	// prüfen wir UnitBase->RunLocationArray
+	// Issue second order with shift
+	// Since ACustomControllerBase::RunUnitsAndSetWaypointsMass could check IsInputKeyDown(EKeys::LeftShift) internally,
+	// we may have to set the state in the controller, if accessible.
+	// Since IsShiftPressed in CustomControllerBase.h is not public (or does not even exist as a variable),
+	// we check UnitBase->RunLocationArray
 	
 	TestUnit->RunLocationArray.Add(Target2);
 

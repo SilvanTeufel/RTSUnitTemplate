@@ -13,12 +13,12 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FServerKickProcessorAuthorityTest, "RTSUnitTemplate.Mass.ServerKickProcessorAuthority", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 /**
- * Dieser Test stellt sicher, dass der ServerReplicationKickProcessor 
- * nur auf dem Server oder im Standalone-Modus ausgefuehrt wird.
+ * This test ensures that the ServerReplicationKickProcessor
+ * is only executed on the server or in standalone mode.
  */
 bool FServerKickProcessorAuthorityTest::RunTest(const FString& Parameters)
 {
-	// 1. Instanziierung des Prozessors
+	// 1. Instantiate the processor
 	UServerReplicationKickProcessor* Processor = NewObject<UServerReplicationKickProcessor>();
 	if (!Processor)
 	{
@@ -26,8 +26,8 @@ bool FServerKickProcessorAuthorityTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// 2. Pruefung der Execution Flags
-	// Diese Flags steuern, ob Mass den Prozessor ueberhaupt in den Pipeline-Graph aufnimmt
+	// 2. Check the execution flags
+	// These flags control whether Mass includes the processor in the pipeline graph at all
 	const int32 Flags = (int32)Processor->GetExecutionFlags();
 	
 	const bool bHasClientFlag = (Flags & (int32)EProcessorExecutionFlags::Client) != 0;
@@ -38,8 +38,8 @@ bool FServerKickProcessorAuthorityTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("ServerReplicationKickProcessor muss das Server-Flag haben"), bHasServerFlag);
 	TestTrue(TEXT("ServerReplicationKickProcessor muss das Standalone-Flag haben"), bHasStandaloneFlag);
 
-	// 3. Verifizierung der Processing Phase
-	// Er sollte in PrePhysics laufen
+	// 3. Verify the processing phase
+	// It should run in PrePhysics
 	TestEqual(TEXT("Processor sollte in PrePhysics laufen"), Processor->GetProcessingPhase(), EMassProcessingPhase::PrePhysics);
 
 	return true;

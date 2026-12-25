@@ -29,11 +29,11 @@ public:
 	UPROPERTY(EditAnywhere, Replicated, Category = "RTS Test")
 	float TestTimeout = 60.0f;
 
-	/** WÄHLE HIER DEIN EINHEITEN-BLUEPRINT AUS (z.B. BP_Unit) */
+	/** CHOOSE YOUR UNIT BLUEPRINT HERE (e.g. BP_Unit) */
 	UPROPERTY(EditAnywhere, Category = "RTS Test")
 	TSubclassOf<class AUnitBase> UnitClassToSpawn;
 
-	/** Startet den Test automatisch beim Drücken von Play im Editor */
+	/** Starts the test automatically when pressing Play in the editor */
 	UPROPERTY(EditAnywhere, Category = "RTS Test")
 	bool bAutoStartInPIE = false;
 

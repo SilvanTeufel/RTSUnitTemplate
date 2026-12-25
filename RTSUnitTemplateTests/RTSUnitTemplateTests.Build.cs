@@ -19,7 +19,9 @@ public class RTSUnitTemplateTests : ModuleRules
             "MassCommon",
             "MassNavigation",
             "MassActors",
-            "MassReplication"
+            "MassReplication",
+            "GameplayAbilities",
+            "GameplayTags"
         });
 
         PrivateDependencyModuleNames.AddRange(new string[]
@@ -27,5 +29,11 @@ public class RTSUnitTemplateTests : ModuleRules
             "Slate",
             "SlateCore"
         });
+
+        // Editor tools (RTS.Tools.RemoveBlueprintPrints) - only in editor builds.
+        if (Target.bBuildEditor)
+        {
+            PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "BlueprintGraph", "Kismet", "AssetRegistry" });
+        }
     }
 }
