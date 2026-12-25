@@ -41,18 +41,18 @@ private:
 	FTimerHandle AccelerationTimerHandle;
 	FTimerHandle StartAbilitiesActivationTimer;
 	bool bStartAbilitiesActivationScheduled = false;
-	/** Ist mindestens eine StartAbility wirklich angelaufen? Erst danach kann sie "fertig" sein. */
+	/** Has at least one StartAbility really started? Only then can it be "finished". */
 	bool bStartAbilitiesLaunched = false;
 	/**
-	 * Spielzeit seit dem Erschaffen beim ERSTEN Aktivierungsversuch, -1 = noch keiner.
+	 * Game time since creation at the FIRST activation attempt, -1 = none yet.
 	 *
-	 * Die Uhr fuer Nachversuche und fuer den KI-Riegel laeuft ab hier und NICHT ab dem
-	 * Erschaffen: PossessedBy und BeginPlay rechnen GatherControllerTimer auf die Verzoegerung
-	 * drauf, der erste Versuch kann also erst nach 20 s und mehr kommen. Ein Fenster ab
-	 * Erschaffungszeit waere dann laengst abgelaufen, bevor ueberhaupt etwas versucht wurde.
+	 * The clock for retries and for the AI latch runs from here and NOT from
+	 * creation: PossessedBy and BeginPlay add GatherControllerTimer to the delay,
+	 * so the first attempt can come only after 20 s or more. A window from
+	 * creation time would then have long expired before anything was even tried.
 	 */
 	float StartAbilitiesFirstAttemptTime = -1.f;
-	/** Das Nachversuchsfenster ist abgelaufen, ohne dass etwas aktivierte. */
+	/** The retry window has expired without anything activating. */
 	bool bStartAbilitiesGaveUp = false;
 	bool bAbilitiesGranted = false;
 	FVector TargetVelocity;
@@ -161,8 +161,8 @@ public:
 	/** Migrates a legacy IsWorker = true into UnitRole and re-derives the IsWorker mirror. Idempotent. */
 	void SyncUnitRoleMirror();
 
-	/** Wiedereintrittsschutz fuer die Bauuebergabe - siehe AAbilityUnit::SetUnitState. */
-	bool bUebergabeLaeuft = false;
+	/** Re-entry guard for the build handover - see AAbilityUnit::SetUnitState. */
+	bool bHandoverRuns = false;
 	
 	UFUNCTION(NetMulticast, Reliable, BlueprintCallable, Category = Ability)
 	void TeleportToValidLocation(const FVector& Destination, float MaxZDifference = 1000.f, float ZOffset = 70.f);
@@ -310,43 +310,43 @@ public:
 	float StartAbilitiesActivationDelay = 0.1f;
 
 	/**
-	 * Wie lange nach dem Erschaffen die Aktivierung nachversucht wird, in Sekunden.
+	 * How long after creation the activation is retried, in seconds.
 	 *
-	 * StartAbilitiesActivationDelay ist eine Wette auf die Uhr. Frueher gab es genau EINEN
-	 * Nachversuch, zusammen also 0,2 s - braucht der Spielstart laenger (viele Einheiten, ein
-	 * spaeter beitretender Client, langsame Maschine), lief die StartAbility nie. Bei
-	 * GA_ActivateAbilities_Build_Barracks bedeutet das: die Faehigkeiten werden nicht
-	 * freigeschaltet, und zwar fuer alle.
+	 * StartAbilitiesActivationDelay is a bet on the clock. There used to be exactly ONE
+	 * retry, so 0.2 s in total - if the game start takes longer (many units, a
+	 * late joining client, slow machine), the StartAbility never ran. With
+	 * GA_ActivateAbilities_Build_Barracks this means: the abilities are not
+	 * unlocked, for everyone.
 	 *
-	 * Im Normalfall aendert das nichts - der erste Versuch klappt. 0 schaltet das Nachversuchen
-	 * ab und stellt das alte Verhalten wieder her.
+	 * In the normal case this changes nothing - the first attempt succeeds. 0 turns retrying
+	 * off and restores the old behaviour.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = Ability, meta=(ClampMin="0.0"))
 	float StartAbilitiesRetryWindow = 10.0f;
 
 	/**
-	 * Laufen die StartAbilities noch? Solange das stimmt, laesst die KI die Einheit in Ruhe.
+	 * Are the StartAbilities still running? As long as that is true, the AI leaves the unit alone.
 	 *
-	 * Der BroodHive hat GA_UpgradeBuildingExtension_Slime_Free als StartAbility. Die KI drueckte
-	 * aber, sobald sie Rohstoffe hatte, eigene Faehigkeiten auf demselben Gebaeude - und weil
-	 * ActivateAbilityByInputID jede weitere Faehigkeit ablehnt, solange eine laeuft, kam die
-	 * StartAbility nicht zum Zug. Sie soll EINMAL durchlaufen, bevor die KI eingreift.
+	 * The BroodHive has GA_UpgradeBuildingExtension_Slime_Free as StartAbility. But as soon as the AI had
+	 * resources, it pressed its own abilities on the same building - and because
+	 * ActivateAbilityByInputID rejects any further ability while one is running, the
+	 * StartAbility never got its turn. It should run ONCE before the AI intervenes.
 	 *
-	 * Drei Zustaende, in dieser Reihenfolge geprueft:
-	 *   keine StartAbilities        -> nie blockieren
-	 *   Zeitfenster abgelaufen      -> nicht mehr blockieren (siehe StartAbilitiesBlockTimeout)
-	 *   noch nicht losgelaufen      -> blockieren
-	 *   losgelaufen und noch aktiv  -> blockieren
+	 * Three states, checked in this order:
+	 *   no StartAbilities        -> never block
+	 *   time window expired      -> no longer block (see StartAbilitiesBlockTimeout)
+	 *   not started yet          -> block
+	 *   started and still active -> block
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = Ability)
 	bool AreStartAbilitiesPending() const;
 
 	/**
-	 * Nach so vielen Sekunden seit dem Erschaffen wird nicht mehr blockiert - Sicherheitsnetz.
+	 * After this many seconds since creation nothing is blocked any more - safety net.
 	 *
-	 * Ohne das koennte eine StartAbility, die nie aktiviert (fehlende Vorbedingung, kaputte
-	 * Klasse), die KI fuer den Rest der Partie von diesem Gebaeude aussperren. 0 schaltet das
-	 * Netz ab und blockiert dann wirklich unbegrenzt.
+	 * Without it, a StartAbility that never activates (missing precondition, broken
+	 * class) could lock the AI out of this building for the rest of the match. 0 turns the
+	 * net off and then really blocks indefinitely.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = Ability, meta=(ClampMin="0.0"))
 	float StartAbilitiesBlockTimeout = 15.0f;
@@ -357,13 +357,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = Ability)
 	void SpendAbilityPoints( EGASAbilityInputID AbilityID, int AbilityIndex);
 
-	/** Setzt einen Faehigkeits-Slot direkt aus der Vorlage des AbilityChoosers (02.09.2026).
+	/** Sets an ability slot directly from the AbilityChooser's template (02.09.2026).
 	 *
-	 *  Anders als SpendAbilityPoints verlangt und verbraucht das keine AbilityPoints: die Wahl
-	 *  im Chooser ist eine Vorlage je Tierklasse und soll unabhaengig vom Punktestand gelten,
-	 *  sonst muesste der Spieler nach jeder neuen Einheit erneut klicken.
+	 *  Unlike SpendAbilityPoints this neither requires nor consumes AbilityPoints: the choice
+	 *  in the chooser is a template per animal class and should apply regardless of points,
+	 *  otherwise the player would have to click again for every new unit.
 	 *
-	 *  Gibt true zurueck, wenn sich dadurch etwas geaendert hat. */
+	 *  Returns true if this changed something. */
 	UFUNCTION(BlueprintCallable, Category = Ability)
 	bool ApplyAbilityFromTemplate(EGASAbilityInputID AbilityID, int32 AbilityIndex);
 

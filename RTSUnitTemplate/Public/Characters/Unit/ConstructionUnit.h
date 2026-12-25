@@ -31,46 +31,46 @@ public:
 	bool ScaleZ = false;
 
 	/**
-	 * Faktor auf die Passform der Baustelle (02.10.2026). Die Passform macht die Baustelle etwa
-	 * doppelt so gross wie ihren Bauplatz (x2 im BuildStateProcessor); 0,5 bringt sie auf
-	 * Gebaeudegroesse und laesst die Groessenunterschiede zwischen den Gebaeuden bestehen. Wirkt vor
+	 * Factor on the fit of the construction site (02.10.2026). The fit makes the construction site about
+	 * twice as large as its building plot (x2 in BuildStateProcessor); 0.5 brings it to
+	 * building size and keeps the size differences between buildings. Applies before
 	 * Min/MaxConstructionScale.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = Construction, meta = (ClampMin = "0.01"))
 	float ConstructionScaleMultiplier = 1.f;
 
 	/**
-	 * Untergrenze der Baustellen-Skalierung beim Baustart (Aktorskalierung je Achse). Die Baustelle
-	 * wird an die WorkArea angepasst; ohne Grenze wird sie bei kleinen Bauplaetzen winzig. 0 = aus.
-	 * Wirkt auch auf das Pulsieren, das um diese Skalierung schwingt.
+	 * Lower limit of the construction site scaling at construction start (actor scale per axis). The site
+	 * is fitted to the WorkArea; without a limit it becomes tiny for small plots. 0 = off.
+	 * Also affects the pulsing, which oscillates around this scale.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = Construction, meta = (ClampMin = "0.0"))
 	float MinConstructionScale = 0.f;
 
-	/** Obergrenze der Baustellen-Skalierung beim Baustart, gegen riesige Baustellen. 0 = aus. */
+	/** Upper limit of the construction site scaling at construction start, against huge sites. 0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = Construction, meta = (ClampMin = "0.0"))
 	float MaxConstructionScale = 0.f;
 
 	/**
-	 * Wendet MinConstructionScale/MaxConstructionScale an - gemessen an der BREITE (X/Y), die ganze
-	 * Skalierung wird dann gleichmaessig um denselben Faktor veraendert.
+	 * Applies MinConstructionScale/MaxConstructionScale - measured on the WIDTH (X/Y), the whole
+	 * scale is then changed uniformly by the same factor.
 	 *
-	 * NICHT je Achse: mit ScaleZ folgt die Hoehe dem Gebaeude, bei hohen schmalen Gebaeuden
-	 * (ApexChamber: Z ~2) schnitt eine Achsenklemme die Hoehe auf den Deckel ab und drueckte die
-	 * Baustelle flach (02.10.2026).
+	 * NOT per axis: with ScaleZ the height follows the building, for tall narrow buildings
+	 * (ApexChamber: Z ~2) an axis clamp cut the height to the cap and squashed the
+	 * construction site flat (02.10.2026).
 	 */
 	FVector ClampConstructionScale(const FVector& InScaleRaw) const
 	{
 		const FVector InScale = InScaleRaw * ConstructionScaleMultiplier;
-		const float Breite = FMath::Max(FMath::Abs(InScale.X), FMath::Abs(InScale.Y));
-		if (Breite <= KINDA_SMALL_NUMBER)
+		const float Width = FMath::Max(FMath::Abs(InScale.X), FMath::Abs(InScale.Y));
+		if (Width <= KINDA_SMALL_NUMBER)
 		{
 			return InScale;
 		}
-		float Ziel = Breite;
-		if (MinConstructionScale > 0.f) Ziel = FMath::Max(Ziel, MinConstructionScale);
-		if (MaxConstructionScale > 0.f) Ziel = FMath::Min(Ziel, MaxConstructionScale);
-		return InScale * (Ziel / Breite);
+		float GoalLocation = Width;
+		if (MinConstructionScale > 0.f) GoalLocation = FMath::Max(GoalLocation, MinConstructionScale);
+		if (MaxConstructionScale > 0.f) GoalLocation = FMath::Min(GoalLocation, MaxConstructionScale);
+		return InScale * (GoalLocation / Width);
 	}
 
 	// Whether the work/build area for this construction site
@@ -121,23 +121,23 @@ public:
 	void SeedIndicatorFootprint(const AWorkArea* InWorkArea);
 
 	/**
-	 * Skaliert die GANZE Baustelle auf den Grundriss des kuenftigen Gebaeudes.
+	 * Scales the WHOLE construction site to the footprint of the future building.
 	 *
-	 * SeedIndicatorFootprint legt den Grundriss nur fuer den gezeichneten Indikator ab - die
-	 * Einheit selbst blieb so gross wie die Bauhelfer-Drohne. Diese Skalierung geht ueber den
-	 * AKTOR, deshalb zieht alles mit, was aus der Kapsel kommt: Trefferbereich, Hover,
-	 * Gesundheitsleiste, Angriffs- und Reparaturreichweite.
+	 * SeedIndicatorFootprint only stores the footprint for the drawn indicator - the
+	 * unit itself stayed as big as the builder drone. This scaling goes via the
+	 * ACTOR, so everything derived from the capsule follows: hit area, hover,
+	 * health bar, attack and repair range.
 	 *
-	 * MUSS VOR FinishSpawning laufen, damit der Wert im ersten Spawn-Paket zu den Clients
-	 * kommt und die Mass-Bindung die bereits skalierte Kapsel erfasst.
+	 * MUST run BEFORE FinishSpawning so the value arrives at the clients in the first spawn packet
+	 * and the Mass binding captures the already scaled capsule.
 	 */
 	void ApplyBuildingFootprintScale(const AWorkArea* InWorkArea);
 
-	/** Aus, wenn eine Baustelle ihre gestaltete Groesse behalten soll. */
+	/** Off if a construction site is to keep its designed size. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bMatchBuildingFootprintScale = true;
 
-	/** Grenzen gegen entartete Werte, falls ein Grundriss oder eine Kapsel unsinnig klein ist. */
+	/** Limits against degenerate values in case a footprint or a capsule is absurdly small. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float MinBuildingFootprintScale = 0.5f;
 
@@ -149,10 +149,10 @@ public:
 	// other non-mesh primitives whose asymmetric bounds used to skew the
 	// GetComponentsBoundingBox-based centering. Returns an invalid box when no mesh bounds exist.
 	//
-	// InFrame (01.10.2026): optionaler Bezugsrahmen. Ohne ihn (Vorgabe) kommt wie bisher die
-	// achsparallele WELTbox heraus. Mit ihm wird jede Komponente in diesem Rahmen vermessen -
-	// der Hover uebergibt Aktorort + Aktordrehung (Skalierung 1) und bekommt so die Mesh-Box im
-	// Aktorrahmen, aus der er eine mitgedrehte Box bauen kann.
+	// InFrame (01.10.2026): optional reference frame. Without it (default) the
+	// axis-aligned WORLD box comes out as before. With it every component is measured in this frame -
+	// the hover passes actor location + actor rotation (scale 1) and thus gets the mesh box in the
+	// actor frame, from which it can build a rotated box.
 	static FBox ComputeVisualBounds(const AUnitBase* Unit, const FTransform* InFrame = nullptr);
 
 	// Center a construction unit's visual bounds on AnchorXY — pass the WorkArea ACTOR location,

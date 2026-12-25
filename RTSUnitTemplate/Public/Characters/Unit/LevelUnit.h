@@ -215,18 +215,18 @@ public:
 	void RaiseToLevel(int32 TargetLevel);
 
 	/**
-	 * Darf ein Stufenaufstieg die Gesundheit wieder auffuellen?
+	 * May a level-up refill health?
 	 *
-	 * Vorgabe AUS. Bis zum 21.09.2026 stand eine Einheit nach jedem Aufstieg wieder bei voller
-	 * Gesundheit - im Dauergefecht ein unbeabsichtigter Vollheiler. Die Auffuellung entsteht
-	 * nicht an einer einzelnen Stelle, sondern als Nebenwirkung der Attributsaufwertung
-	 * (MaxHealth steigt, der Gesundheitswert wandert mit). Deshalb wird der Stand hier gemerkt
-	 * und nach dem Aufstieg wiederhergestellt, statt an der Ursache herumzuraten.
+	 * Default OFF. Until 21.09.2026 a unit was back at full
+	 * health after every level-up - an unintended full healer in sustained combat. The refill does not
+	 * originate in a single place, but as a side effect of the attribute upgrade
+	 * (MaxHealth rises, the health value moves along). That is why the value is remembered here
+	 * and restored after the level-up, instead of guessing at the cause.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Level")
 	bool bFullHealOnLevelUp = false;
 
-	/** Stellt den vor dem Aufstieg gemerkten Gesundheitsstand wieder her. Siehe bFullHealOnLevelUp. */
+	/** Restores the health value remembered before the level-up. See bFullHealOnLevelUp. */
 	void RestoreHealthAfterLevelUp(float HealthBeforeLevelUp);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Leveling")
@@ -275,17 +275,17 @@ public:
 	// ---------------------------------------------------------------------
 	//  Radial Attribute Tree (alternative to the TalentChooser)
 	//
-	//  EIGENER Punktevorrat, getrennt vom TalentChooser.
+	//  OWN point pool, separate from the TalentChooser.
 	//
-	//  Bis zum 10.09.2026 zahlte der Baum aus LevelData.TalentPoints - demselben Topf, aus dem
-	//  auch der TalentChooser, das einheitenspezifische Attributfenster und vor allem
-	//  AutoLevelUp() bedient werden. AutoLevelUp investiert selbsttaetig, bis der Topf leer ist,
-	//  also standen im Baum staendig 0 Punkte: die Vergabe im Zeittakt legte 5 nach, das
-	//  Selbstaufwerten gab sie sofort wieder aus. Genau das war das gemeldete "irgendwas setzt
-	//  die Punkte automatisch auf 0" und das Springen zwischen 5 und 10.
+	//  Until 10.09.2026 the tree paid from LevelData.TalentPoints - the same pot that also
+	//  serves the TalentChooser, the unit-specific attribute window and above all
+	//  AutoLevelUp(). AutoLevelUp invests on its own until the pot is empty,
+	//  so the tree constantly showed 0 points: the timed grant added 5, the
+	//  self-upgrade spent them again at once. Exactly that was the reported "something sets
+	//  the points to 0 automatically" and the jumping between 5 and 10.
 	//
-	//  Der Baum fuehrt deshalb seinen eigenen Vorrat. Die Attributwerte selbst bleiben geteilt -
-	//  Stamina, AttackPower und die uebrigen kennen keine Herkunft -, nur die PUNKTE sind getrennt.
+	//  The tree therefore keeps its own pool. The attribute values themselves stay shared -
+	//  Stamina, AttackPower and the others know no origin -, only the POINTS are separate.
 	// ---------------------------------------------------------------------
 
 	/** DataTable of FAttributeTreeNodeRow describing the ring-shaped tree. Set in the editor (present on server & client). */
@@ -296,54 +296,54 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Attribute Tree")
 	TArray<FAttributeTreeNodeState> AttributeTreeNodes;
 
-	// ENTFERNT am 20.09.2026: AttributeTreePoints, UsedAttributeTreePoints und
+	// REMOVED on 20.09.2026: AttributeTreePoints, UsedAttributeTreePoints and
 	// GrantAttributeTreePoints.
 	//
-	// Der Vorrat gehoert jetzt dem TEAM (AUpgradeGameState::FTeamAttributeTree). Zwei Toepfe -
-	// einer je Einheit, einer je Team - waeren zwei Wahrheiten ueber dieselbe Sache; genau daraus
-	// entstand der gemeldete Fehler, dass die Anzeige 3 Punkte zeigte, sich aber nur 2 vergeben
-	// liessen. Die Einheit fuehrt weiterhin AttributeTreeNodes: das ist ihre Buchhaltung darueber,
-	// was bei IHR angekommen ist, und die Grundlage der Nachvergabe.
+	// The pool now belongs to the TEAM (AUpgradeGameState::FTeamAttributeTree). Two pots -
+	// one per unit, one per team - would be two truths about the same thing; exactly that
+	// caused the reported bug that the display showed 3 points but only 2 could be
+	// assigned. The unit still keeps AttributeTreeNodes: that is its bookkeeping of
+	// what has arrived at IT, and the basis of the re-grant.
 
 	/**
-	 * Wendet EINE Stufe des Knotens auf diese Einheit an - ohne Punktkosten.
+	 * Applies ONE level of the node to this unit - without point cost.
 	 *
-	 * Gegenstueck zu InvestInAttributeTreeNode: dort zahlt die Einheit selbst, hier hat das TEAM
-	 * bereits bezahlt (AUpgradeGameState::InvestTeamAttributeTreeNode) und diese Einheit bekommt
-	 * nur noch die Wirkung. Der Tag des Knotens entscheidet weiterhin, ob sie gemeint ist.
+	 * Counterpart to InvestInAttributeTreeNode: there the unit pays itself, here the TEAM has
+	 * already paid (AUpgradeGameState::InvestTeamAttributeTreeNode) and this unit only
+	 * gets the effect. The node's tag still decides whether it is meant.
 	 *
-	 * @return true, wenn die Stufe tatsaechlich angewendet wurde.
+	 * @return true if the level was actually applied.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Attribute Tree")
 	bool ApplyAttributeTreeNodeFromTeam(FName NodeId);
 
 	/**
-	 * Holt alle bereits investierten Stufen des eigenen Teams nach.
+	 * Catches up on all levels already invested by the own team.
 	 *
-	 * Das ist die Nachvergabe fuer neu gespawnte Einheiten: sie kommen mitten in die Partie und
-	 * haetten sonst nichts von dem, was das Team laengst bezahlt hat. Bringt jeden Knoten auf den
-	 * Stand des Teams und ueberspringt, was diese Einheit schon hat - mehrfaches Aufrufen ist
-	 * deshalb unschaedlich.
+	 * This is the re-grant for newly spawned units: they arrive mid-match and
+	 * would otherwise have none of what the team has long paid for. Brings every node to the
+	 * team's state and skips what this unit already has - calling it several times is
+	 * therefore harmless.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Attribute Tree")
 	void SyncAttributeTreeFromTeam();
 
 private:
 	/**
-	 * Wartet auf die Teamnummer und holt dann nach.
+	 * Waits for the team number and then catches up.
 	 *
-	 * BeginPlay allein traegt nicht: TeamId wird an vielen Stellen erst NACH dem Spawn gesetzt
-	 * (UnitSpawnPlatform, BuildingBase, UnitBase::SetTeamId und weitere). Eine Nachvergabe direkt
-	 * in BeginPlay liefe deshalb regelmaessig gegen TeamId = 0 und taete nichts, ohne dass das
-	 * irgendwo auffiele. Diese Schleife versucht es erneut, bis die Nummer da ist.
+	 * BeginPlay alone is not enough: TeamId is set in many places only AFTER the spawn
+	 * (UnitSpawnPlatform, BuildingBase, UnitBase::SetTeamId and others). A re-grant directly
+	 * in BeginPlay would therefore regularly run against TeamId = 0 and do nothing, without
+	 * that being noticed anywhere. This loop retries until the number is there.
 	 */
 	UFUNCTION()
 	void RetrySyncAttributeTreeFromTeam();
 
-	/** Laeuft, bis die Teamnummer steht - siehe RetrySyncAttributeTreeFromTeam. */
+	/** Runs until the team number is set - see RetrySyncAttributeTreeFromTeam. */
 	FTimerHandle AttributeTreeSyncTimer;
 
-	/** Verbleibende Versuche der Nachvergabe. */
+	/** Remaining attempts of the re-grant. */
 	int32 AttributeTreeSyncAttemptsLeft = 20;
 
 public:
@@ -361,12 +361,12 @@ public:
 	bool CanInvestInAttributeTreeNode(FName NodeId) const;
 
 	/**
-	 * Gibt es ueberhaupt noch einen Knoten, in den diese Einheit investieren KANN?
+	 * Is there still any node this unit CAN invest in?
 	 *
-	 * Nicht dasselbe wie AttributeTreePoints > 0: ein Knoten gehoert ueber TalentTag/UnitTags zu
-	 * bestimmten Einheitentypen (DoesAttributeTreeNodeMatchUnit). Eine Einheit ohne passenden
-	 * Knoten behaelt ihre Punkte fuer immer - wer nur den Vorrat abfragt, bekommt dauerhaft
-	 * "ja". Genau daran hoerte am 19.09.2026 das Pulsieren des Knopfes nie auf.
+	 * Not the same as AttributeTreePoints > 0: via TalentTag/UnitTags a node belongs to
+	 * certain unit types (DoesAttributeTreeNodeMatchUnit). A unit without a matching
+	 * node keeps its points forever - whoever only queries the pool gets a permanent
+	 * "yes". Exactly that is why the button never stopped pulsing on 19.09.2026.
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = RTSUnitTemplate)
 	bool HasInvestableAttributeTreeNode() const;
@@ -378,16 +378,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Attribute Tree")
 	bool DoesAttributeTreeNodeMatchUnit(const FAttributeTreeNodeRow& Row) const;
 
-	// ENTFERNT am 20.09.2026: InvestInAttributeTreeNode. Investiert wird ueber das Team -
-	// siehe ApplyAttributeTreeNodeFromTeam und Server_InvestTeamAttributeTreeNode.
+	// REMOVED on 20.09.2026: InvestInAttributeTreeNode. Investing goes through the team -
+	// see ApplyAttributeTreeNodeFromTeam and Server_InvestTeamAttributeTreeNode.
 
 	/**
-	 * Server-authoritative: leert die Knoten und erstattet die Punkte des Baums zurueck.
+	 * Server-authoritative: clears the nodes and refunds the tree's points.
 	 *
-	 * Ruft zusaetzlich ResetTalents(). Das ist ABSICHT und kein Rueckfall in den gemeinsamen Topf:
-	 * beide Wege schreiben in DIESELBEN Attribute (Stamina, AttackPower, ...), und es wird nirgends
-	 * mitgefuehrt, welcher Punkt welchen Anteil gestellt hat. Wer die Attribute auf null setzt,
-	 * muss deshalb auch die Talentpunkte erstatten - sonst waeren sie ersatzlos weg.
+	 * Additionally calls ResetTalents(). This is INTENTIONAL and no relapse into the shared pot:
+	 * both ways write into the SAME attributes (Stamina, AttackPower, ...), and nowhere is it
+	 * tracked which point contributed which share. Whoever sets the attributes to zero
+	 * must therefore also refund the talent points - otherwise they would be lost without replacement.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Attribute Tree")
 	void ResetAttributeTree();
@@ -397,13 +397,13 @@ protected:
 	bool ApplyAttributeTreeStat(EAttributeTreeStat Stat);
 
 	/**
-	 * Hebt ein Attribut an, OHNE Talentpunkte anzufassen - der Weg des Baums.
+	 * Raises an attribute WITHOUT touching talent points - the tree's way.
 	 *
-	 * InvestPointInto* prueft LevelData.TalentPoints und zieht davon ab; genau ueber diese
-	 * Funktionen lief der Baum bisher und teilte sich damit den Vorrat. Hier wird nur der
-	 * Gameplay-Effekt gelegt, die Abrechnung macht InvestInAttributeTreeNode aus seinem eigenen
-	 * Vorrat. Rueckgabe false, wenn das Attribut schon an MaxTalentsPerStat steht oder der Effekt
-	 * fehlt - der Knoten darf trotzdem weiterwachsen, siehe dort.
+	 * InvestPointInto* checks LevelData.TalentPoints and deducts from it; the tree used
+	 * to go through exactly these functions and thereby shared the pool. Here only the
+	 * gameplay effect is applied, InvestInAttributeTreeNode does the accounting from its own
+	 * pool. Returns false if the attribute is already at MaxTalentsPerStat or the effect
+	 * is missing - the node may grow further anyway, see there.
 	 */
 	bool ApplyAttributeTreeEffectOnly(EAttributeTreeStat Stat);
 
@@ -413,25 +413,25 @@ public:
 	bool OpenHealthWidget = false;
 
 	/**
-	 * Laeuft gerade eine bewusste Talent-/Attributbaum-Investition auf dieser Einheit?
+	 * Is a deliberate talent/attribute tree investment currently running on this unit?
 	 *
-	 * WOFUER: eine Investition aendert echte Attribute, und ueber die Ausdauer auch die
-	 * Gesundheit. Fuer AUnitBase::OnAttributeChanged und den Sichtbarkeitsprozessor sieht das aus
-	 * wie Schaden oder Heilung - schlagartig standen ueberall Healthbars. Am Attribut allein ist
-	 * der Anlass nicht unterscheidbar; den kennt nur die investierende Stelle. Also markiert sie
-	 * ihn, statt dass die Anzeige raet.
+	 * WHAT FOR: an investment changes real attributes, and via stamina also the
+	 * health. To AUnitBase::OnAttributeChanged and the visibility processor this looks like
+	 * damage or healing - suddenly healthbars appeared everywhere. From the attribute alone the
+	 * occasion cannot be told apart; only the investing spot knows it. So it marks
+	 * it, instead of the display guessing.
 	 *
-	 * KEIN ZEITFENSTER, sondern ein Klammergriff um den Aufruf: die Attributaenderung passiert
-	 * synchron in ApplyGameplayEffectToSelf. Ein frueherer Versuch mit einer Sekunde Sperrzeit ging
-	 * daneben, weil AutoLevelUp() im Regenerationstakt laeuft und damit ausserhalb des Fensters
-	 * landen konnte. Ein Zaehler statt eines bool, damit verschachtelte Investitionen
-	 * (AutoLevelUp investiert mehrfach hintereinander) sich nicht gegenseitig freigeben.
+	 * NOT A TIME WINDOW but a bracket around the call: the attribute change happens
+	 * synchronously in ApplyGameplayEffectToSelf. An earlier attempt with a one-second lockout
+	 * failed, because AutoLevelUp() runs on the regeneration tick and so could land
+	 * outside the window. A counter instead of a bool, so that nested investments
+	 * (AutoLevelUp invests several times in a row) do not release each other.
 	 *
-	 * Schaden und Heilung im Gefecht bleiben unberuehrt - dort steht der Zaehler auf 0.
+	 * Damage and healing in combat remain untouched - there the counter is 0.
 	 */
 	int32 ActiveInvestments = 0;
 
-	/** true, solange eine Investition laeuft. Fuer Blueprints und den Sichtbarkeitsprozessor. */
+	/** true while an investment is running. For Blueprints and the visibility processor. */
 	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
 	bool IsInvestmentActive() const { return ActiveInvestments > 0; }
 

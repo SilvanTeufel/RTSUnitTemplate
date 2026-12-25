@@ -48,7 +48,7 @@ void AHealingUnit::MultiCastStartHealingEvent_Implementation()
 bool AHealingUnit::SetNextUnitToChaseHeal()
 {
 
-	// Entferne alle Einheiten, die ungültig, tot oder außerhalb der Sichtweite sind.
+	// Remove all units that are invalid, dead or out of sight range.
 	UnitsToChase.RemoveAll([this](const AActor* Actor) -> bool {
 		const AUnitBase* Unit = Cast<AUnitBase>(Actor);
 		return !Unit || Unit->GetUnitState() == UnitData::Dead || GetDistanceTo(Unit) > MassActorBindingComponent->SightRadius;

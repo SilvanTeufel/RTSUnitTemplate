@@ -1,6 +1,7 @@
 ﻿// Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Unit/GASUnit.h"
+#include "Core/RTSLog.h"
 #include "EngineUtils.h"
 #include "GameModes/RTSGameModeBase.h"
 #include "GAS/AttributeSetBase.h"
@@ -196,13 +197,13 @@ void AGASUnit::OnRep_PlayerState()
 
 void AGASUnit::OnRep_ToggleUnitDetection()
 {
-	//UE_LOG(LogTemp, Warning, TEXT("OnRep_ToggleUnitDetection: %d"), ToggleUnitDetection);
+	//UE_LOG(LogRTSUnit, Warning, TEXT("OnRep_ToggleUnitDetection: %d"), ToggleUnitDetection);
 }
 
 
 void AGASUnit::SetupAbilitySystemDelegates()
 {
-	//UE_LOG(LogTemp, Warning, TEXT("SetupAbilitySystemDelegates!"));
+	//UE_LOG(LogRTSUnit, Warning, TEXT("SetupAbilitySystemDelegates!"));
 	if (AbilitySystemComponent)
 	{
 		// Register a delegate to be called when an ability is activated
@@ -212,7 +213,7 @@ void AGASUnit::SetupAbilitySystemDelegates()
 	else
 	{
 		// Log error if AbilitySystemComponent is null
-		//UE_LOG(LogTemp, Warning, TEXT("SetupAbilitySystemDelegates: AbilitySystemComponent is null."));
+		//UE_LOG(LogRTSUnit, Warning, TEXT("SetupAbilitySystemDelegates: AbilitySystemComponent is null."));
 	}
 }
 
@@ -220,12 +221,6 @@ void AGASUnit::SetupAbilitySystemDelegates()
 // This is your handler for when an ability is activated
 void AGASUnit::OnAbilityActivated(UGameplayAbility* ActivatedAbility)
 {
-	if (CVarRTS_AbilitySlotLog.GetValueOnGameThread() != 0)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[AbilitySlot] %s %s TAKE %s (previous %s, startAbility=%d, queue=%d)"),
-			HasAuthority() ? TEXT("SERVER") : TEXT("CLIENT"), *GetName(), *GetNameSafe(ActivatedAbility),
-			*GetNameSafe(ActivatedAbilityInstance), bActivatingStartAbility ? 1 : 0, AbilityQueueSize);
-	}
 	// Abilities that run beside the slot (unlocks, extension placement) must not take it: the unlock otherwise sat
 	// there as the current ability (power icon) and the production queue waited behind it.
 	if (UGameplayAbilityBase* Side = Cast<UGameplayAbilityBase>(ActivatedAbility); Side && Side->bRunsBesideAbilitySlot)
@@ -362,66 +357,66 @@ void AGASUnit::EnforceCastingInvariant()
 	AMassUnitBase* MassSelf = Cast<AMassUnitBase>(this);
 	if (!SelfUnit || !MassSelf) return;
 
-	// bBlueprintCastActive zaehlt gleichwertig: Abilities, die ihren Cast selbst im Blueprint starten
-	// (erst laufen, dann casten), melden sich ueber AddCastingFallback genau in dem Moment an, in dem
-	// der Cast beginnt. Ohne das galt ihr Cast als verwaist und wurde nach zwei Takten geloest -
-	// GA_Mine_AH starb dadurch reproduzierbar bei etwa 20 Prozent der Cast-Zeit.
+	// bBlueprintCastActive counts equally: abilities that start their cast themselves in the Blueprint
+	// (walk first, then cast) register via AddCastingFallback exactly at the moment
+	// the cast begins. Without this their cast counted as orphaned and was released after two ticks -
+	// GA_Mine_AH reproducibly died this way at about 20 percent of the cast time.
 	const bool bCastAbilityActive =
 		ActivatedAbilityInstance
 		&& (ActivatedAbilityInstance->bUseCastingFallbackProcessor
 			|| ActivatedAbilityInstance->bBlueprintCastActive)
 		&& ActivatedAbilityInstance->IsActive();
 
-	// Tote Einheiten sind ausgenommen. Ohne diese Pruefung wird eine Ability, die den Tod ihres
-	// Traegers ueberlebt, alle 0,5 s erneut "nachgezogen": SwitchEntityTag(Casting) auf einem toten
-	// Aktor. Gemessen am 19.08. an einem einzelnen Singularianer-DataCenter - 4094 Korrekturen in
-	// EINER Partie, alle mit Zustand=36 (Dead), waehrend andere Partien bei 50 lagen. Der Zustand in
-	// der Logzeile war der Hinweis; ohne ihn sah es nach Rauschen aus.
+	// Dead units are excluded. Without this check, an ability that survives the death of its
+	// owner is "pulled along" every 0.5 s: SwitchEntityTag(Casting) on a dead
+	// actor. Measured on 19.08. on a single Singularian DataCenter - 4094 corrections in
+	// ONE match, all with Zustand=36 (Dead), while other matches were at 50. The state in
+	// the log line was the clue; without it it looked like noise.
 	if (SelfUnit->GetUnitState() == UnitData::Dead)
 	{
 		CastInvariantStrikes = 0;
 		return;
 	}
 
-	// Laeuft ueberhaupt eine Ability? Unabhaengig von den Fallback-Kennzeichen.
+	// Is an ability running at all? Independent of the fallback flags.
 	//
-	// Regel 2 loeste den Cast bisher auf, sobald WEDER bUseCastingFallbackProcessor NOCH
-	// bBlueprintCastActive gesetzt war - auch wenn die Ability laut GAS lief. Abilities, die ihren
-	// Cast im Eltern-Blueprint starten und sich nicht ueber AddCastingFallback anmelden, wurden
-	// dadurch nach zwei Durchlaeufen (rund 1 s) aus dem Casting geworfen. Gemessen am 20.08. an
-	// GA_Projectile_Snipershot_Hero_AH: castTime 1,0 stirbt genau daran, waehrend Multishot mit 0,5
-	// vorher fertig ist - deshalb sah es nach einem Unterschied zwischen den Abilities aus.
+	// Rule 2 so far released the cast as soon as NEITHER bUseCastingFallbackProcessor NOR
+	// bBlueprintCastActive was set - even if the ability was running according to GAS. Abilities that
+	// start their cast in the parent Blueprint and do not register via AddCastingFallback were
+	// thereby thrown out of casting after two passes (about 1 s). Measured on 20.08. on
+	// GA_Projectile_Snipershot_Hero_AH: castTime 1.0 dies exactly from that, while Multishot with 0.5
+	// finishes before - hence it looked like a difference between the abilities.
 	//
-	// Regel 1 (INS Casting zwingen) bleibt bewusst an den Kennzeichen: nur wer sich anmeldet, wird
-	// nachgezogen. Hier geht es allein darum, einen laufenden Cast nicht abzuwuergen.
-	const bool bIrgendeineAbilityAktiv = ActivatedAbilityInstance && ActivatedAbilityInstance->IsActive();
+	// Rule 1 (force INTO casting) deliberately stays on the flags: only whoever registers is
+	// pulled along. Here it is only about not choking off a running cast.
+	const bool bAnyAbilityActive = ActivatedAbilityInstance && ActivatedAbilityInstance->IsActive();
 
-	const bool bImCasting = (SelfUnit->GetUnitState() == UnitData::Casting);
+	const bool bSelfIsCasting = (SelfUnit->GetUnitState() == UnitData::Casting);
 
-	// Regel 1: aktive Cast-Ability ohne Casting-Zustand.
-	// Regel 2: kein aktiver Cast, Einheit haengt trotzdem im Casting.
-	const bool bVerstoss = (bCastAbilityActive && !bImCasting) || (!bIrgendeineAbilityAktiv && bImCasting);
+	// Rule 1: active cast ability without casting state.
+	// Rule 2: no active cast, unit still hangs in casting.
+	const bool bViolation = (bCastAbilityActive && !bSelfIsCasting) || (!bAnyAbilityActive && bSelfIsCasting);
 
-	if (!bVerstoss)
+	if (!bViolation)
 	{
 		CastInvariantStrikes = 0;
 		return;
 	}
 
-	// Ein einzelner Durchlauf kann ein legitimes Umschaltfenster sein (Aktivierung laeuft gerade,
-	// EndCast ist unterwegs). Erst zwei Treffer in Folge gelten als Verstoss.
+	// A single pass can be a legitimate switching window (activation currently running,
+	// EndCast on its way). Only two hits in a row count as a violation.
 	if (++CastInvariantStrikes < 2) return;
 	CastInvariantStrikes = 0;
 
 	if (bCastAbilityActive)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[CastInvariant] %s: '%s' laeuft, Einheit castet aber NICHT (Zustand=%d) - wird nachgezogen"),
+		UE_LOG(LogRTSUnit, Warning, TEXT("[CastInvariant] %s: '%s' laeuft, Einheit castet aber NICHT (Zustand=%d) - wird nachgezogen"),
 			*GetName(), *GetNameSafe(ActivatedAbilityInstance), (int32)SelfUnit->GetUnitState());
 		MassSelf->SwitchEntityTag(FMassStateCastingTag::StaticStruct());
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[CastInvariant] %s: keine Cast-Ability aktiv, Einheit haengt im Casting - wird geloest"),
+		UE_LOG(LogRTSUnit, Warning, TEXT("[CastInvariant] %s: keine Cast-Ability aktiv, Einheit haengt im Casting - wird geloest"),
 			*GetName());
 		MassSelf->SwitchEntityTag(FMassStateIdleTag::StaticStruct());
 	}
@@ -465,8 +460,6 @@ bool AGASUnit::ReleaseStrandedStartAbility(bool bPlayerWaiting)
 	{
 		return false;
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[AbilityQueue] %s: start ability '%s' held the production slot for %.1f s - released (it keeps running)."),
-		*GetName(), *GetNameSafe(ActivatedAbilityInstance), Held);
 	if (CurrentSnapshot.AbilityClass == ActivatedAbilityInstance->GetClass())
 	{
 		CurrentSnapshot = FQueuedAbility();
@@ -513,14 +506,14 @@ bool AGASUnit::ActivateAbilityByInputID(
 	APlayerController* InstigatorPC)
 {
 	
-	// [AbilityAktivierung] Diese Funktion hatte fuenf stille Ausstiege. Gemessen am 18.08.: von 32
-	// gefeuerten LaravalPod-Regeln wurden in einer Verlustpartie nur 20 zu einem Bauplatz, in der
-	// Siegpartie alle 34 - die Differenz verschwand genau hier, ohne eine einzige Logzeile. Der
-	// Kommentar weiter unten ("Name it instead of failing silently") zeigt, dass die Zeilen
-	// vorgesehen waren; geschrieben wurden sie nie.
+	// [AbilityAktivierung] This function had five silent exits. Measured on 18.08.: of 32
+	// fired LaravalPod rules, only 20 became a building site in a losing match, in the
+	// winning match all 34 - the difference vanished exactly here, without a single log line. The
+	// comment further down ("Name it instead of failing silently") shows that the lines were
+	// planned; they were never written.
 	if (!AbilitySystemComponent)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: kein AbilitySystemComponent"),
+		UE_LOG(LogRTSUnit, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: kein AbilitySystemComponent"),
 			*GetName(), TeamId, (int32)InputID);
 		return false;
 	}
@@ -532,7 +525,7 @@ bool AGASUnit::ActivateAbilityByInputID(
 
 	if (!AbilityToActivate)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: kein Eintrag an diesem Index (Array=%d)"),
+		UE_LOG(LogRTSUnit, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: kein Eintrag an diesem Index (Array=%d)"),
 			*GetName(), TeamId, (int32)InputID, AbilitiesArray.Num());
 		return false;
 	}
@@ -544,14 +537,14 @@ bool AGASUnit::ActivateAbilityByInputID(
 		Ability = AbilityB;
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: %s ist keine UGameplayAbilityBase"),
+		UE_LOG(LogRTSUnit, Warning, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: %s ist keine UGameplayAbilityBase"),
 			*GetName(), TeamId, (int32)InputID, *GetNameSafe(AbilityToActivate));
 		return false;
 	}
 
 	if (Ability->bQueueOnlyOnce && IsAbilityPendingInTeam(AbilityToActivate))
 	{
-		UE_LOG(LogTemp, Log, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: %s laeuft oder wartet schon (einmalig)"),
+		UE_LOG(LogRTSUnit, Log, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: %s laeuft oder wartet schon (einmalig)"),
 			*GetName(), TeamId, (int32)InputID, *GetNameSafe(AbilityToActivate));
 		return false;
 	}
@@ -577,7 +570,7 @@ bool AGASUnit::ActivateAbilityByInputID(
 			return true;
 		}
 		const bool bSideActivated = AbilitySystemComponent->TryActivateAbilityByClass(AbilityToActivate);
-		UE_LOG(LogTemp, Log, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d %s beside the slot: %s (slot %s)"),
+		UE_LOG(LogRTSUnit, Log, TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d %s beside the slot: %s (slot %s)"),
 			*GetName(), TeamId, (int32)InputID, bSideActivated ? TEXT("AKTIVIERT") : TEXT("ABGELEHNT"),
 			*GetNameSafe(AbilityToActivate), *GetNameSafe(ActivatedAbilityInstance));
 		if (bSideActivated && SideAbilityInstance && SideAbilityInstance->IsActive() && HitResult.IsValidBlockingHit())
@@ -603,11 +596,11 @@ bool AGASUnit::ActivateAbilityByInputID(
 		}
 		// A stale ActivatedAbilityInstance locks the unit out of EVERY ability, which looks exactly like
 		// "casting does not start any more". Name it instead of failing silently.
-		const AUnitBase* AlsUnitBusy = Cast<AUnitBase>(this);
-		UE_LOG(LogTemp, Warning,
+		const AUnitBase* AsUnitBusy = Cast<AUnitBase>(this);
+		UE_LOG(LogRTSUnit, Warning,
 			TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT: '%s' laeuft noch (Zustand=%d, Warteschlange=%d/%d)"),
 			*GetName(), TeamId, (int32)InputID, *GetNameSafe(ActivatedAbilityInstance),
-			AlsUnitBusy ? (int32)AlsUnitBusy->GetUnitState() : -1, AbilityQueueSize, MaxAbilityQueueSize);
+			AsUnitBusy ? (int32)AsUnitBusy->GetUnitState() : -1, AbilityQueueSize, MaxAbilityQueueSize);
 		return false;
 	}
 	else
@@ -618,24 +611,24 @@ bool AGASUnit::ActivateAbilityByInputID(
 		bool bIsActivated = AbilitySystemComponent->TryActivateAbilityByClass(AbilityToActivate);
 		if (!bIsActivated)
 		{
-			// GAS nennt keinen Grund. Der Zustand ist der aussagekraeftigste Hinweis, den es hier
-			// gibt: steht er auf Casting (7), war es der Riegel in
-			// UGameplayAbilityBase::CanActivateAbility, der waehrend eines laufenden Casts JEDE
-			// weitere Aktivierung dieser Einheit ablehnt. Sonst bleiben Kosten und Abklingzeit.
-			const AUnitBase* AlsUnitGas = Cast<AUnitBase>(this);
-			UE_LOG(LogTemp, Warning,
+			// GAS gives no reason. The state is the most telling hint there is here:
+			// if it is Casting (7), it was the latch in
+			// UGameplayAbilityBase::CanActivateAbility, which during a running cast rejects EVERY
+			// further activation of this unit. Otherwise cost and cooldown remain.
+			const AUnitBase* AsUnitGas = Cast<AUnitBase>(this);
+			UE_LOG(LogRTSUnit, Warning,
 				TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d ABGELEHNT von GAS: %s (Zustand=%d)"),
 				*GetName(), TeamId, (int32)InputID, *GetNameSafe(AbilityToActivate),
-				AlsUnitGas ? (int32)AlsUnitGas->GetUnitState() : -1);
+				AsUnitGas ? (int32)AsUnitGas->GetUnitState() : -1);
 		}
 		else
 		{
-			// Erfolgsfall benennen (02.09.2026): der Klassenname stand bisher nur im
-			// Ablehnungszweig. Fuer die Auswertung "welche Faehigkeit erzeugt eine Baustelle"
-			// wird er aber genau hier gebraucht - zusammen mit [NetzDruck] ... Geist=0/1.
-			// Zwei geratene Maskenkriterien waren wirkungslos; das dritte soll aus dieser
-			// Paarung folgen statt geraten zu werden.
-			UE_LOG(LogTemp, Log,
+			// Name the success case (02.09.2026): the class name so far only appeared in the
+			// rejection branch. But for the evaluation "which ability creates a building site"
+			// it is needed exactly here - together with [NetzDruck] ... Geist=0/1.
+			// Two guessed mask criteria had no effect; the third should follow from this
+			// pairing instead of being guessed.
+			UE_LOG(LogRTSUnit, Log,
 				TEXT("[AbilityAktivierung] %s (Team %d) InputID=%d AKTIVIERT: %s"),
 				*GetName(), TeamId, (int32)InputID, *GetNameSafe(AbilityToActivate));
 		}
@@ -695,12 +688,6 @@ bool AGASUnit::ActivateAbilityByInputID(
 
 void AGASUnit::OnAbilityEnded(UGameplayAbility* EndedAbility)
 {
-	if (CVarRTS_AbilitySlotLog.GetValueOnGameThread() != 0)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[AbilitySlot] %s %s END %s (slot %s, queue=%d)"),
-			HasAuthority() ? TEXT("SERVER") : TEXT("CLIENT"), *GetName(), *GetNameSafe(EndedAbility),
-			*GetNameSafe(ActivatedAbilityInstance), AbilityQueueSize);
-	}
 	if (EndedAbility && SideAbilityInstance == EndedAbility)
 	{
 		SideAbilityInstance->ClickCount = 0;
@@ -807,20 +794,20 @@ void AGASUnit::ActivateNextQueuedAbility()
 				// A cooldown-blocked entry therefore goes back to the FRONT and is retried. Any other
 				// failure keeps the old drop behaviour, so an entry that can never activate (missing
 				// resources, disabled ability) cannot stall the queue forever.
-				// VORUEBERGEHENDE Hindernisse duerfen den Eintrag nicht kosten. Neben dem Cooldown
-				// gehoert dazu ein gerade laufender Cast: der Riegel in
-				// UGameplayAbilityBase::CanActivateAbility lehnt Cast-Abilities ab, solange die Einheit
-				// castet - und unmittelbar nach einem Abbruch steht sie dort noch fuer den Bruchteil
-				// einer Sekunde. Ohne diese Ausnahme wird der bereits entnommene Eintrag verworfen, der
-				// Timer holt sofort den naechsten, der genauso scheitert, und die Warteschlange blutet
-				// Eintrag fuer Eintrag aus. Von aussen sieht das aus, als haette ein einziges Abbrechen
-				// die GANZE Queue geleert - vom Nutzer am 16.08.2026 genau so gemeldet.
+				// TRANSIENT obstacles must not cost the entry. Besides the cooldown
+				// that includes a currently running cast: the latch in
+				// UGameplayAbilityBase::CanActivateAbility rejects cast abilities while the unit
+				// is casting - and immediately after an abort it still stands there for a fraction
+				// of a second. Without this exception the already dequeued entry is discarded, the
+				// timer immediately fetches the next, which fails just the same, and the queue bleeds out
+				// entry by entry. From outside it looks as if a single abort
+				// had emptied the WHOLE queue - reported exactly like that by the user on 16.08.2026.
 				const AUnitBase* SelfUnit = Cast<AUnitBase>(this);
-				const bool bNurVoruebergehend =
+				const bool bTemporaryOnly =
 					IsAbilityOnCooldownByClass(Next.AbilityClass)
 					|| (SelfUnit && SelfUnit->GetUnitState() == UnitData::Casting);
 
-				if (bNurVoruebergehend)
+				if (bTemporaryOnly)
 				{
 					TArray<FQueuedAbility> Pending;
 					FQueuedAbility Item;

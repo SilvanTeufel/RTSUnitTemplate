@@ -91,44 +91,44 @@ class RTSUNITTEMPLATE_API AMassUnitBase : public AAbilityUnit
 public:
 
 	/**
-	 * Zeichnet das HUD die Healthbars selbst (AHUDBase::bEnableHealthBars)?
+	 * Does the HUD draw the healthbars itself (AHUDBase::bEnableHealthBars)?
 	 *
-	 * WOFUER: ist das der Fall, darf die Healthbar-WidgetComponent je Einheit weder sichtbar
-	 * sein noch ticken - sie zeigte sonst denselben Balken ein zweites Mal und kostet dabei
-	 * das Meiste. Gemessen am 17.09.2026 auf LevelSix mit 255 Einheiten: der Spiel-Thread
-	 * braucht 16,37 ms von 16,39 ms Bildzeit, davon 11,59 ms in TickActors, und von den 816
-	 * Ticks entfallen 255 auf genau diese WidgetComponents. Eine WidgetComponent kostet nicht
-	 * nur den Tick, sondern ein eigenes Render-Target.
+	 * WHAT FOR: if so, the healthbar WidgetComponent per unit must be neither visible
+	 * nor ticking - otherwise it showed the same bar a second time and costs the most
+	 * doing so. Measured on 17.09.2026 on LevelSix with 255 units: the game thread
+	 * needs 16.37 ms of 16.39 ms frame time, of which 11.59 ms in TickActors, and of the 816
+	 * ticks 255 fall on exactly these WidgetComponents. A WidgetComponent costs not
+	 * only the tick but its own render target.
 	 *
-	 * WARUM ALS EIGENE FUNKTION: die Entscheidung stand bisher an vier Stellen verteilt, und
-	 * drei weitere Stellen setzten die Sichtbarkeit wieder auf true, ohne sie zu pruefen -
-	 * unter anderem der Besitzer einer Squad-Healthbar. Genau daraus entstand das gemeldete
-	 * "die Balken poppen manchmal auf": eine Stelle schaltet aus, eine andere wieder ein.
+	 * WHY AS A SEPARATE FUNCTION: the decision was so far spread over four places, and
+	 * three further places set visibility back to true without checking it -
+	 * among others the owner of a squad healthbar. Exactly this produced the reported
+	 * "the bars sometimes pop up": one place turns them off, another turns them on again.
 	 *
-	 * Das Ergebnis wird nach dem ersten Treffer gemerkt. Beim BeginPlay der Einheiten gibt es
-	 * den PlayerController samt HUD naemlich oft noch nicht - die Pruefung lief dann ins Leere
-	 * und die Widgets blieben an.
+	 * The result is remembered after the first hit. At the units' BeginPlay the
+	 * PlayerController including HUD often does not exist yet - the check then came up empty
+	 * and the widgets stayed on.
 	 */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Performance")
-	bool ZeichnetHudDieHealthbars() const;
+	bool DoesHudDrawHealthbars() const;
 
-	/** Schaltet die Healthbar-WidgetComponent passend zum HUD. Liefert true, wenn das HUD zeichnet. */
-	bool HealthbarWidgetNachHudSchalten();
+	/** Switches the healthbar WidgetComponent to match the HUD. Returns true if the HUD draws. */
+	bool SwitchHealthbarWidgetToHud();
 
-	/** Sichtbarkeit UND Tick der Healthbar-WidgetComponent gemeinsam setzen. */
-	void SetzeHealthbarWidgetAktiv(bool bAktiv);
+	/** Set visibility AND tick of the healthbar WidgetComponent together. */
+	void SetHealthbarWidgetActive(bool bIsActive);
 
 protected:
 	/**
-	 * Die Pose nur auswerten, wenn das Mesh tatsaechlich gezeichnet wird.
+	 * Only evaluate the pose if the mesh is actually drawn.
 	 *
-	 * Aus fuer Einheiten, deren Knochen auch unsichtbar gebraucht werden. Siehe BeginPlay().
+	 * Off for units whose bones are needed even when invisible. See BeginPlay().
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RTSUnitTemplate|Performance")
 	bool bOnlyTickPoseWhenRendered = true;
 
-	/** -1 = noch nicht ermittelt, 0 = nein, 1 = ja. Siehe ZeichnetHudDieHealthbars(). */
-	mutable int8 HudZeichnetHealthbars = -1;
+	/** -1 = not determined yet, 0 = no, 1 = yes. See DoesHudDrawHealthbars(). */
+	mutable int8 HudDrawsHealthbars = -1;
 
 public:
 	// Helper to apply/clear follow target from parent class
@@ -148,26 +148,26 @@ public:
 	virtual FTransform GetMassActorTransform() const override;
 
 	/**
-	 * Zieht den Aktor SOFORT auf die Mass-Lage nach, unabhaengig von der Drosselung.
+	 * Pulls the actor to the Mass pose IMMEDIATELY, regardless of throttling.
 	 *
-	 * WOFUER: UActorTransformSyncProcessor uebertraegt die Mass-Lage bei hohen Einheitenzahlen nur
-	 * noch alle bis zu 0,5 s auf den Aktor (siehe ActorSyncScaleStartUnits). Fuer das ZEICHNEN ist
-	 * das folgenlos - ISM-Einheiten werden ueber die Instanz gezeichnet, nicht ueber den Aktor.
-	 * Wer nur eine POSITION braucht, nimmt GetMassActorLocation() und ist damit immer exakt.
+	 * WHAT FOR: UActorTransformSyncProcessor transfers the Mass pose to the actor only
+	 * up to every 0.5 s at high unit counts (see ActorSyncScaleStartUnits). For DRAWING this
+	 * has no consequence - ISM units are drawn via the instance, not via the actor.
+	 * Whoever only needs a POSITION takes GetMassActorLocation() and is thus always exact.
 	 *
-	 * Diese Funktion ist fuer den dritten Fall: wenn der Aktor SELBST an der richtigen Stelle stehen
-	 * muss, weil etwas an ihm haengt oder von ihm ausgeht - ein Projektil aus einem Mesh-Socket, ein
-	 * angehefteter Effekt, eine Fahrzeugverladung. Einmal vorher aufgerufen kostet sie nichts
-	 * Nennenswertes, weil sie je Schuss und nicht je Bild laeuft.
+	 * This function is for the third case: when the actor ITSELF has to stand at the right place,
+	 * because something hangs on it or originates from it - a projectile from a mesh socket, an
+	 * attached effect, loading into a vehicle. Called once beforehand it costs nothing
+	 * significant, because it runs per shot and not per frame.
 	 *
-	 * Fuer DAUERHAFT angeheftete Sichtbares (Niagara_A/Niagara_B) reicht ein einmaliges Nachziehen
-	 * NICHT - solche Einheiten werden stattdessen gar nicht erst gedrosselt, siehe
+	 * For PERMANENTLY attached visible things (Niagara_A/Niagara_B) a one-time catch-up is
+	 * NOT enough - such units are not throttled in the first place instead, see
 	 * UActorTransformSyncProcessor::BrauchtAktorJedesBild.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void SyncActorTransformFromMass();
 
-	/** Wahr, wenn ein angehefteter Niagara-Effekt sichtbar ist und deshalb jedes Bild mitgefuehrt werden muss. */
+	/** True if an attached Niagara effect is visible and therefore must be carried along every frame. */
 	virtual bool HasActiveAttachedEffect() const;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mass|Visual")
 	class UDataTable* ISMAnimationDataTable = nullptr;
@@ -261,31 +261,31 @@ public:
 	FVector SpawnStoredLocation = FVector::ZeroVector;
 
 	/**
-	 * Der Patrouillenpunkt, den der SERVER gewuerfelt hat - damit der Client denselben ansteuert.
+	 * The patrol point the SERVER rolled - so the client heads for the same one.
 	 *
-	 * Warum das noetig ist: UPatrolRandomStateProcessor und UUnitStateProcessor laufen mit
-	 * `Server | Standalone`, also NICHT auf dem Client. Eine Einheit im Zustand PatrolRandom
-	 * bekommt dort zwar das Tag (HandleUnitSpawned setzt es), aber kein Prozessor verarbeitet
-	 * es - sie bleibt stehen. Gemessen am 14.09.2026: Zustand, NextWaypoint und
-	 * TargetWaypointLocation waren auf dem Client vollstaendig vorhanden, es fehlte
-	 * ausschliesslich das Ziel.
+	 * Why this is necessary: UPatrolRandomStateProcessor and UUnitStateProcessor run with
+	 * `Server | Standalone`, i.e. NOT on the client. A unit in state PatrolRandom
+	 * gets the tag there (HandleUnitSpawned sets it), but no processor processes
+	 * it - it stays standing. Measured on 14.09.2026: state, NextWaypoint and
+	 * TargetWaypointLocation were fully present on the client, only
+	 * the target was missing.
 	 *
-	 * Den Punkt auf dem Client selbst zu wuerfeln waere falsch - Server und Client liefen zu
-	 * verschiedenen Zielen. Deshalb waehlt ihn weiterhin allein der Server
-	 * (SetNewRandomPatrolTarget) und schickt ihn hierueber; der Client folgt nur.
+	 * Rolling the point on the client itself would be wrong - server and client would walk to
+	 * different targets. So the server alone still chooses it
+	 * (SetNewRandomPatrolTarget) and sends it through here; the client just follows.
 	 *
-	 * ZeroVector = kein Patrouillenziel gesetzt.
+	 * ZeroVector = no patrol target set.
 	 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = RTSUnitTemplate)
 	FVector PatrolTargetLocation = FVector::ZeroVector;
 
-	// Das WUNSCHTEMPO, mit dem der Server gerade zu diesem Punkt laeuft.
+	// The DESIRED SPEED with which the server is currently walking to this point.
 	//
-	// Ohne diesen Wert kann der Client nicht unterscheiden, ob der Server unterwegs ist oder
-	// steht. Gemessen am 14.09.2026: der Server stand acht Sekunden lang bewegungslos in
-	// PatrolRandom mit DesiredSpeed=0, waehrend der replizierte Punkt weiter auf ein laengst
-	// aufgegebenes Ziel zeigte - der Client rannte dorthin und wurde vom Positionsabgleich
-	// staendig zurueckgerissen. Das war das Zappeln und die endlose Laufanimation.
+	// Without this value the client cannot tell whether the server is on the way or
+	// standing. Measured on 14.09.2026: the server stood motionless for eight seconds in
+	// PatrolRandom with DesiredSpeed=0 while the replicated point kept pointing at a target
+	// long abandoned - the client ran there and was constantly yanked back by position
+	// reconciliation. That was the jitter and the endless walk animation.
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = RTSUnitTemplate)
 	float PatrolDesiredSpeed = 0.f;
 
@@ -545,10 +545,10 @@ public:
 	
 	// Updates MoveTarget and ClientPrediction fragments to reflect a new location and desired speed
 	UFUNCTION(BlueprintCallable, Category = Mass)
-	// bScharfstellen=false schreibt nur Ziel und Tempo, laesst bHasData aber unangetastet.
-	// Eine scharfe Vorhersage UEBERSTIMMT das Serverziel im UnitMovementProcessor - sie darf
-	// deshalb nur entstehen, wenn es wirklich etwas vorherzusagen gibt.
-	bool UpdatePredictionFragment(const FVector& NewLocation, float DesiredSpeed = 0.f, bool bScharfstellen = true);
+	// bScharfstellen=false only writes target and speed but leaves bHasData untouched.
+	// An armed prediction OVERRIDES the server target in the UnitMovementProcessor - so it may
+	// only arise when there is really something to predict.
+	bool UpdatePredictionFragment(const FVector& NewLocation, float DesiredSpeed = 0.f, bool bArm = true);
 
 	// Stops Mass movement for this unit by setting MoveTarget to Stand on the server
 	UFUNCTION(BlueprintCallable, Category = Mass)
