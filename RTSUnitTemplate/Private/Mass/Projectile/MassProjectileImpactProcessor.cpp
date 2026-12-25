@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Projectile/MassProjectileImpactProcessor.h"
+#include "Core/RTSGroundShockwave.h"
 #include "MassCommonFragments.h"
 #include "Mass/UnitMassTag.h"
 #include "MassExecutionContext.h"
@@ -17,18 +18,18 @@
 #include "Actors/Projectile.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 
-// BEHEBUNG (22.08.2026): Mindestgroesse der Trefferzone von Einheiten.
+// FIX (22.08.2026): minimum size of the units' hit zone.
 //
-// Die Trefferpruefung nimmt den Radius aus dem Mass-Fragment, das ihn wiederum aus der
-// Kollisionskapsel bezieht. Diese Kapseln stehen bei den Xeno-Einheiten deutlich kleiner als das,
-// was der Spieler sieht: Needle-Wing hat CapsuleRadius 30 bei Mesh-Scale 2, MonsterFly 300 bei
-// Kapsel-Scale 0.2 - also effektiv 60. Gemessen ueber 639 Fehlschuesse lag der Zielradius im
-// Median bei 30 uu, waehrend das sichtbare Modell ein Vielfaches davon einnimmt. Der Spieler
-// trifft das Insekt und die Pruefung sieht einen winzigen Zylinder in dessen Mitte vorbeiziehen.
+// The hit test takes the radius from the Mass fragment, which in turn gets it from the
+// collision capsule. For the Xeno units these capsules are much smaller than what
+// the player sees: Needle-Wing has CapsuleRadius 30 at mesh scale 2, MonsterFly 300 at
+// capsule scale 0.2 - so effectively 60. Measured over 639 missed shots, the target radius was
+// 30 uu at the median, while the visible model occupies a multiple of it. The player
+// hits the insect and the test sees a tiny cylinder in its middle go past.
 //
-// Die Kapseln selbst bleiben unangetastet - sie tragen Ausweichen, Klick-Auswahl, Pfadsuche und
-// Einheitenabstaende. Stattdessen bekommt NUR die Projektil-Trefferpruefung eine Untergrenze.
-// Als Konsolenvariable, damit sich der Wert im laufenden Spiel einstellen laesst.
+// The capsules themselves stay untouched - they carry avoidance, click selection, pathfinding and
+// unit spacing. Instead ONLY the projectile hit test gets a lower bound.
+// As a console variable so the value can be tuned in the running game.
 static TAutoConsoleVariable<float> CVarRTS_MinProjectileHitRadius(
 	TEXT("r.RTS.MinProjectileHitRadius"),
 	150.0f,
@@ -70,7 +71,7 @@ void UMassProjectileImpactProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassProjectileImpactProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMassProjectileImpactProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassProjectileImpactProcessor);
 
 	TArray<FMassEntityHandle> Units;
@@ -92,8 +93,8 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 			
 			FVector Location = TransformList[i].GetTransform().GetLocation();
 			
-			// Z-Position für die Kollisionsprüfung anpassen, damit Projektile 
-			// die Brust (oder Flughöhe) treffen statt über die Füße zu fliegen.
+			// Adjust the Z position for the collision check so that projectiles 
+			// hit the chest (or flight height) instead of flying over the feet.
 			if (CharList[i].bIsFlying)
 			{
 				Location.Z = CharList[i].FlyHeight + CharList[i].LastGroundLocation;
@@ -158,6 +159,7 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 								VisualList[i].VisualRelativeTransform * TransformList[i].GetTransform(), Projectile.FlightDirection * Projectile.Speed * 10.f);
 							ProjCDO->GroundHit(Projectile.LandscapeImpactLocation, WorldCtx, Projectile.AreaInfo, Projectile.TeamId);
 							ProjCDO->EndGroundHitMeshState();
+							RTSGroundShockwave::FireProjectileImpact(EntityManager, Projectile.ShooterEntity, Projectile.ProjectileClass, Projectile.LandscapeImpactLocation);
 						}
 					}
 
@@ -178,6 +180,10 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 					continue; // Move to next projectile
 				}
 			}
+
+			// Opt-in per projectile class: ground targets also need a matching height (see AProjectile).
+			const AProjectile* HeightCheckCDO = Projectile.ProjectileClass ? Projectile.ProjectileClass->GetDefaultObject<AProjectile>() : nullptr;
+			const bool bCheckHeightOnGroundTargets = HeightCheckCDO && HeightCheckCDO->bCheckHeightOnGroundTargets;
 
 			// Check distance to all units
 			for (int32 j = 0; j < Units.Num(); ++j)
@@ -221,31 +227,31 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 
 				// Enhanced distance check considering speed to prevent tunneling
 				//
-				// BEHEBUNG (22.08.2026): Die Hoehe darf nicht ueber den Treffer entscheiden.
+				// FIX (22.08.2026): height must not decide the hit.
 				//
-				// Gemessen ueber 3684 Beinahe-Treffer des Spielers: das Projektil fliegt im Median
-				// 152 uu UEBER dem Ziel (bis 550), weil das Schiff hoeher schwebt als die
-				// Bodeneinheiten und der Schuss auf Schiffshoehe waagerecht laeuft. Der Zielradius
-				// betraegt dabei nur 30-60 uu. In einer reinen 3D-Kugelpruefung frisst der
-				// Hoehenanteil damit den halben Radius auf: 173 der 265 echten Beinahe-Treffer
-				// (65%) waeren ohne den Z-Anteil ein Treffer gewesen.
+				// Measured over 3684 near misses of the player: the projectile flies at the median
+				// 152 uu ABOVE the target (up to 550), because the ship hovers higher than the
+				// ground units and the shot runs horizontally at ship height. The target radius
+				// is only 30-60 uu. In a pure 3D sphere test the
+				// height component therefore eats up half the radius: 173 of the 265 real near misses
+				// (65%) would have been a hit without the Z component.
 				//
-				// Der Spieler zielt in der Ebene, also wird auch in der Ebene geprueft - aus der
-				// Kugel wird ein stehender Zylinder. Die Hoehe bleibt eine Schranke, nur eine
-				// grosszuegigere: Trefferradius plus Koerperhoehe des Ziels. Damit trifft ein
-				// Schuss weiterhin nicht quer durch mehrere Etagen, aber der Hoehenversatz
-				// zwischen fliegendem Schuetzen und Bodenziel kostet keinen Treffer mehr.
-				const FVector ZielDelta = ProjPos - UnitLocations[j];
-				const float DistSqEbene = ZielDelta.X * ZielDelta.X + ZielDelta.Y * ZielDelta.Y;
-				const float HoehenAbstand = FMath::Abs(ZielDelta.Z);
+				// The player aims in the plane, so the test is also in the plane - the sphere
+				// becomes an upright cylinder. Height remains a bound, just a more
+				// generous one: hit radius plus body height of the target. So a
+				// shot still does not hit across several floors, but the height offset
+				// between a flying shooter and a ground target no longer costs a hit.
+				const FVector TargetDelta = ProjPos - UnitLocations[j];
+				const float DistSqPlane = TargetDelta.X * TargetDelta.X + TargetDelta.Y * TargetDelta.Y;
+				const float HeightDistance = FMath::Abs(TargetDelta.Z);
 				float SpeedFactor = Projectile.Speed * 10.f * Context.GetDeltaTimeSeconds();
 				float TargetCollisionRadius = UnitCharFrags[j].GetRadiusInDirection(ProjPos - UnitLocations[j], UnitRotations[j]);
 
-				// Untergrenze anwenden - siehe CVarRTS_MinProjectileHitRadius oben.
-				const float MindestZielRadius = CVarRTS_MinProjectileHitRadius.GetValueOnAnyThread();
-				if (MindestZielRadius > 0.f)
+				// Apply the lower bound - see CVarRTS_MinProjectileHitRadius above.
+				const float MinTargetRadius = CVarRTS_MinProjectileHitRadius.GetValueOnAnyThread();
+				if (MinTargetRadius > 0.f)
 				{
-					TargetCollisionRadius = FMath::Max(TargetCollisionRadius, MindestZielRadius);
+					TargetCollisionRadius = FMath::Max(TargetCollisionRadius, MinTargetRadius);
 				}
 
 				
@@ -254,25 +260,25 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 				float CombinedRadius = TargetCollisionRadius + Projectile.CollisionRadius + SpeedFactor + SafetyMargin;
 
 				//
-				// BEHEBUNG (23.08.2026): Bei Bodenzielen entscheidet die Hoehe gar nicht mehr mit.
+				// FIX (23.08.2026): for ground targets the height no longer counts at all.
 				//
-				// Die Schranke oben war schon grosszuegig, hat aber weiter Treffer gekostet: das
-				// Schiff schwebt, das Bodenziel steht, und die Zielhoehe wird nicht aus dem
-				// Transform gelesen sondern aus CapsuleHeight + LastGroundLocation rekonstruiert.
-				// Steht das Ziel auf erhoehter Geometrie oder ist LastGroundLocation noch nicht
-				// nachgefuehrt, sitzt es fuer die Pruefung auf einer falschen Hoehe - und ein
-				// Schuss, der optisch trifft, faellt durch.
+				// The bound above was already generous but kept costing hits: the
+				// ship hovers, the ground target stands, and the target height is not read from the
+				// transform but reconstructed from CapsuleHeight + LastGroundLocation.
+				// If the target stands on raised geometry or LastGroundLocation is not yet
+				// updated, for the test it sits at a wrong height - and a
+				// shot that visually hits falls through.
 				//
-				// Fuer Bodeneinheiten (bIsFlying == false) zaehlt deshalb nur noch die Ebene.
-				// Bei fliegenden Zielen bleibt die Schranke bestehen, sonst wuerde ein Schuss
-				// auf eine Bodeneinheit den Jaeger darueber gleich mit treffen.
-				const bool bZielFliegt = UnitCharFrags[j].bIsFlying;
-				const float HoehenToleranz = CombinedRadius + UnitCharFrags[j].CapsuleHeight;
-				const bool bHoeheTrifft = !bZielFliegt || (HoehenAbstand <= HoehenToleranz);
-				const bool bTrefferGeometrie = (DistSqEbene <= FMath::Square(CombinedRadius))
-					&& bHoeheTrifft;
+				// For ground units (bIsFlying == false) therefore only the plane counts.
+				// For flying targets the bound remains, otherwise a shot
+				// at a ground unit would also hit the fighter above it.
+				const bool bTargetIsFlying = UnitCharFrags[j].bIsFlying;
+				const float HeightTolerance = CombinedRadius + UnitCharFrags[j].CapsuleHeight;
+				const bool bHeightMatches = (!bTargetIsFlying && !bCheckHeightOnGroundTargets) || (HeightDistance <= HeightTolerance);
+				const bool bHitGeometry = (DistSqPlane <= FMath::Square(CombinedRadius))
+					&& bHeightMatches;
 
-				if (bTrefferGeometrie)
+				if (bHitGeometry)
 				{
 					// Impact!
 					if (bIsTarget)
@@ -324,6 +330,7 @@ void UMassProjectileImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 									VisualList[i].VisualRelativeTransform * TransformList[i].GetTransform(), Projectile.FlightDirection * Projectile.Speed * 10.f);
 								ProjCDO->GroundHit(GroundPoint, WorldCtx, Projectile.AreaInfo, Projectile.TeamId);
 								ProjCDO->EndGroundHitMeshState();
+								RTSGroundShockwave::FireProjectileImpact(EntityManager, Projectile.ShooterEntity, Projectile.ProjectileClass, GroundPoint);
 							}
 						}
 						

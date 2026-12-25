@@ -24,9 +24,9 @@ protected:
 private:
 	FMassEntityQuery EntityQuery;
 
-	// Zaehler fuer [TrailDiag]. Bewusst KEIN static: der lebt so lange wie der Prozess und wuerde
-	// nach acht Schuessen bis zum Editor-Neustart schweigen - derselbe Fehler, der die
-	// Server-Rotation aussetzen liess (siehe MassRotateToMouseProcessor.h). Als Member gehoert er
-	// zur Welt und beginnt mit jeder PIE-Sitzung neu.
-	int32 TrailDiagFlugCount = 0;
+	// Counter for [TrailDiag]. Deliberately NOT static: that lives as long as the process and would
+	// stay silent after eight shots until the editor restart - the same mistake that made the
+	// server rotation drop out (see MassRotateToMouseProcessor.h). As a member it belongs
+	// to the world and restarts with every PIE session.
+	int32 TrailDiagFlightCount = 0;
 };

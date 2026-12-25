@@ -1,6 +1,7 @@
 // Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Characters/Unit/PerformanceUnit.h"
+#include "Core/RTSLog.h"
 #include "Actors/LevelVFXSettingsActor.h"
 #include "System/DamageNumberSubsystem.h"
 #include "Actors/AreaDecalComponent.h"   // ground painting is exempt from the fog visibility push
@@ -16,7 +17,7 @@
 #include "Widgets/UnitTimerWidget.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "NiagaraFunctionLibrary.h"
-#include "Subsystems/UnitVisualManager.h"
+#include "System/UnitVisualManager.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Controller/PlayerController/ControllerBase.h"
@@ -40,6 +41,7 @@
 #include "Core/ViewportUtils.h"
 #include "Components/DecalComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Core/RTSGroundShockwave.h"
 
 // Debug category for squad healthbar visibility
 DEFINE_LOG_CATEGORY_STATIC(LogSquadHB, Log, All);
@@ -136,17 +138,17 @@ namespace
 
 void APerformanceUnit::SetCharacterVisibility(bool desiredVisibility)
 {
-	// Blueprints ueber die Fog-Sichtbarkeit informieren - bei JEDEM Aufruf, nicht nur bei
-	// Aenderung. Dieselbe Begruendung wie beim Neu-Setzen der Komponentensichtbarkeit im
-	// UnitVisibilityProcessor: wer nur auf Aenderungen reagiert, verpasst alles, was den
-	// ersten Push nicht miterlebt hat.
+	// Inform Blueprints about fog visibility - on EVERY call, not only on
+	// change. Same rationale as for re-setting component visibility in the
+	// UnitVisibilityProcessor: whoever only reacts to changes misses everything that
+	// did not witness the first push.
 	//
-	// Der konkrete Fehler der ersten Fassung: verglichen wurde gegen einen Startwert false.
-	// Eine GEGNERISCHE Einheit, die im Nebel entsteht, ist von Anfang an unsichtbar - falsch
-	// gleich falsch, das Ereignis feuerte nie, und ihr Anhaengsel behielt den Vorgabewert.
-	// Sichtbar als Schatten, der durch den Nebel wandert.
+	// The concrete bug of the first version: it was compared against an initial value false.
+	// An ENEMY unit that spawns in the fog is invisible from the start - false
+	// equals false, the event never fired, and its attachment kept the default value.
+	// Visible as a shadow wandering through the fog.
 	//
-	// Wiederholen ist billig: im Blueprint wird nur ein bool gesetzt.
+	// Repeating is cheap: in the Blueprint only a bool is set.
 	// ...but not before the actor exists in full. Buildings are created with SpawnActorDeferred, and
 	// a Blueprint's own components (UnitBlobShadow among them) are only built at FinishSpawning. A
 	// push landing in that window ran the event graph against components that did not exist yet -
@@ -210,51 +212,48 @@ void APerformanceUnit::SetCharacterVisibility(bool desiredVisibility)
 			FMassEntityHandle Entity = MassActorBindingComponent->GetEntityHandle();
 			if (Entity.IsValid())
 			{
-				const bool bSichtbar = ComputeInherentVisibility();
-				VisualManager->SetUnitVisualVisible(Entity, bSichtbar);
-				// Schatten immer im Gleichschritt mit der gezeichneten Instanz - sonst bleibt er
-				// im Nebel des Krieges oder nach dem Ausblenden als Fleck auf dem Boden liegen.
-				SetzeBlobSchattenAktiv(bSichtbar);
+				const bool bIsVisible = ComputeInherentVisibility();
+				VisualManager->SetUnitVisualVisible(Entity, bIsVisible);
+				// Shadow always in step with the drawn instance - otherwise it stays
+				// as a blotch on the ground in the fog of war or after hiding.
+				SetBlobShadowActive(bIsVisible);
 			}
 		}
 	}
 }
 
 
-void APerformanceUnit::SetzeBlobSchattenAktiv(bool bAktiv)
+void APerformanceUnit::SetBlobShadowActive(bool bIsActive)
 {
-	// Klasse ueber den Pfad suchen statt sie einzubinden - siehe Kommentar in der Kopfdatei.
-	// FindObject findet sie nur, wenn das Modul bereits geladen ist; LoadObject holt sie sonst nach.
-	static const TCHAR* KlassenPfad = TEXT("/Script/MaterialDrivenShadows.MaterialDrivenShadowComponent");
-	static UClass* SchattenKlasse = nullptr;
-	static bool bSuchteSchonMal = false;
-	if (!bSuchteSchonMal)
+	// Look up the class via path instead of including it - see comment in the header file.
+	// FindObject only finds it if the module is already loaded; otherwise LoadObject fetches it.
+	static const TCHAR* ClassPath = TEXT("/Script/MaterialDrivenShadows.MaterialDrivenShadowComponent");
+	static UClass* ShadowClass = nullptr;
+	static bool bSearchedBefore = false;
+	if (!bSearchedBefore)
 	{
-		bSuchteSchonMal = true;
-		SchattenKlasse = FindObject<UClass>(nullptr, KlassenPfad);
-		if (!SchattenKlasse)
+		bSearchedBefore = true;
+		ShadowClass = FindObject<UClass>(nullptr, ClassPath);
+		if (!ShadowClass)
 		{
-			SchattenKlasse = LoadObject<UClass>(nullptr, KlassenPfad);
+			ShadowClass = LoadObject<UClass>(nullptr, ClassPath);
 		}
-		UE_LOG(LogTemp, Log, TEXT("[BlobSchatten] MaterialDrivenShadowComponent %s"),
-			SchattenKlasse ? TEXT("gefunden - Schatten werden mitgeschaltet")
-			               : TEXT("NICHT gefunden - Plugin fehlt, Schatten bleiben unberuehrt"));
 	}
-	if (!SchattenKlasse)
+	if (!ShadowClass)
 	{
-		return; // Plugin nicht vorhanden - nichts zu tun.
+		return; // Plugin not present - nothing to do.
 	}
 
-	TArray<UActorComponent*> Schatten;
-	GetComponents(SchattenKlasse, Schatten);
-	for (UActorComponent* Komponente : Schatten)
+	TArray<UActorComponent*> Shadow;
+	GetComponents(ShadowClass, Shadow);
+	for (UActorComponent* ComponentRef : Shadow)
 	{
-		if (!Komponente) continue;
-		if (UFunction* Funktion = Komponente->FindFunction(FName(TEXT("SetShadowEnabled"))))
+		if (!ComponentRef) continue;
+		if (UFunction* Function = ComponentRef->FindFunction(FName(TEXT("SetShadowEnabled"))))
 		{
 			struct FParameter { bool bNewEnabled; };
-			FParameter Parameter{ bAktiv };
-			Komponente->ProcessEvent(Funktion, &Parameter);
+			FParameter Parameter{ bIsActive };
+			ComponentRef->ProcessEvent(Function, &Parameter);
 		}
 	}
 }
@@ -263,8 +262,8 @@ void APerformanceUnit::HideMassVisualNow()
 {
 	SetActorHiddenInGame(true);
 
-	// Der Schatten haengt nicht an der Actor-Sichtbarkeit, er muss ausdruecklich weg.
-	SetzeBlobSchattenAktiv(false);
+	// The shadow does not depend on actor visibility, it has to be removed explicitly.
+	SetBlobShadowActive(false);
 
 	if (USkeletalMeshComponent* SkelMesh = GetMesh())
 	{
@@ -293,8 +292,8 @@ void APerformanceUnit::HandleSquadHealthBarVisibility()
 {
 	if (!HealthWidgetComp) return;
 
-	// Eine Entscheidung, eine Stelle - siehe AMassUnitBase::ZeichnetHudDieHealthbars().
-	if (HealthbarWidgetNachHudSchalten())
+	// One decision, one place - see AMassUnitBase::DoesHudDrawHealthbars().
+	if (SwitchHealthbarWidgetToHud())
 	{
 		return;
 	}
@@ -366,9 +365,9 @@ void APerformanceUnit::HandleSquadHealthBarVisibility()
 		}
 	}
 
-	if (!ZeichnetHudDieHealthbars())
+	if (!DoesHudDrawHealthbars())
 	{
-		SetzeHealthbarWidgetAktiv(true);
+		SetHealthbarWidgetActive(true);
 	}
 
 	USquadHealthBar* SquadHB = Cast<USquadHealthBar>(CachedHealthBarWidget);
@@ -398,8 +397,8 @@ void APerformanceUnit::HandleStandardHealthBarVisibility()
 {
 	if (!HealthWidgetComp) return;
 
-	// Eine Entscheidung, eine Stelle - siehe AMassUnitBase::ZeichnetHudDieHealthbars().
-	if (HealthbarWidgetNachHudSchalten())
+	// One decision, one place - see AMassUnitBase::DoesHudDrawHealthbars().
+	if (SwitchHealthbarWidgetToHud())
 	{
 		return;
 	}
@@ -452,28 +451,24 @@ void APerformanceUnit::CheckHealthBarVisibility()
 
 void APerformanceUnit::SpawnDamageIndicator_Implementation(const float Damage, FLinearColor HighColor, FLinearColor LowColor, float ColorOffset)
 {
-	// DIAGNOSE (20.09.2026, Umbau der Schadenszahlen): zaehlt, wieviele Zahlen ueberhaupt
-	// entstehen. Ohne diese Zahl ist ein Vorher/Nachher-Vergleich wertlos - eine Messung, in der
-	// der Pfad gar nicht laeuft, sieht aus wie eine schnelle Messung. Der Zaehler sitzt VOR dem
-	// Nebelfilter-Zweig, damit beide Varianten dieselbe Last ausweisen.
+	// DIAGNOSTIC (20.09.2026, rework of damage numbers): counts how many numbers are created at all.
+	// Without this number a before/after comparison is worthless - a measurement in which
+	// the path does not run at all looks like a fast measurement. The counter sits BEFORE the
+	// fog filter branch so both variants show the same load.
 	static int32 DamageNumberCount = 0;
 	++DamageNumberCount;
-	if ((DamageNumberCount % 100) == 0)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[Schadenszahlen] %d Zahlen angefordert."), DamageNumberCount);
-	}
 
-	// NEBEL DES KRIEGES: unveraendert an dieser Stelle. Die Funktion ist ein NetMulticast, der
-	// Filter wird also je Client ausgewertet - genau so soll es sein.
+	// FOG OF WAR: unchanged at this spot. The function is a NetMulticast, so the
+	// filter is evaluated per client - exactly as it should be.
 	if (IsOnViewport && (!EnableFog || IsVisibleEnemy || IsMyTeam))
 	{
 		if (Damage > 0)
 		{
-			// KEIN Aktor mehr je Treffer.
+			// NO actor per hit anymore.
 			//
-			// Bis zum 20.09.2026 entstand hier je Schadenszahl ein AIndicatorActor mit einer
-			// UWidgetComponent und eigenem Tick. Jetzt wandert die Zahl in einen Ringpuffer im
-			// UDamageNumberSubsystem, und AHUDBase zeichnet einmal je Bild alle zusammen.
+			// Until 20.09.2026 an AIndicatorActor with a
+			// UWidgetComponent and its own tick was created here per damage number. Now the number goes into a ring buffer in the
+			// UDamageNumberSubsystem, and AHUDBase draws them all together once per frame.
 			if (const UWorld* World = GetWorld())
 			{
 				if (UDamageNumberSubsystem* Numbers = World->GetSubsystem<UDamageNumberSubsystem>())
@@ -573,6 +568,15 @@ void APerformanceUnit::MulticastShowRangeRing_Implementation(UMaterialInterface*
 		Decal->SetFadeScreenSize(0.f);
 		Decal->SetFadeOut(Life * 0.6f, Life * 0.4f, true);
 	}
+}
+
+void APerformanceUnit::MulticastGroundShockwave_Implementation(UMaterialInterface* Material, FVector Location, float Radius, float Duration, float Strength, float RingWidth, float Depth)
+{
+	if (!Material || GetNetMode() == NM_DedicatedServer || !CanLocalPlayerPerceiveEffect(Location))
+	{
+		return;
+	}
+	RTSGroundShockwave::Spawn(GetWorld(), Material, Location, Radius, Duration, Depth, Strength, RingWidth);
 }
 
 void APerformanceUnit::PlayFogAwareSound(USoundBase* Sound, FVector Location, float VolumeMultiplier, float PitchMultiplier)
@@ -937,15 +941,15 @@ bool APerformanceUnit::ComputeInherentVisibility() const
 		return false;
 	}
 
-	// Wer den ACTOR versteckt, will die Einheit nicht sehen - auch dann nicht, wenn sie ueber
-	// eine gepoolte ISM-Instanz gezeichnet wird. SetActorHiddenInGame erreicht diese Instanz
-	// naemlich NICHT: sie haengt am UnitVisualISMManagerActor, nicht an der Einheit.
+	// Whoever hides the ACTOR does not want to see the unit - not even if it is drawn via
+	// a pooled ISM instance. SetActorHiddenInGame does NOT reach that instance:
+	// it hangs on the UnitVisualISMManagerActor, not on the unit.
 	//
-	// Gemeldet am 08.09.2026: waehrend einer Replay-Wiedergabe blieb die komplette lebende
-	// Armee sichtbar, obwohl UReplayPlaybackSubsystem alle Einheiten ueber
-	// SetActorHiddenInGame ausgeblendet hatte - Spiel und Replay liefen uebereinander.
-	// Seit der Umstellung auf ISM/Vertexanimation ist die Actor-Sichtbarkeit eben nicht mehr
-	// das, was man sieht. Ueber diesen Weg wirkt sie wieder, und zwar fuer JEDEN Aufrufer.
+	// Reported on 08.09.2026: during a replay playback the complete living
+	// army stayed visible, although UReplayPlaybackSubsystem had hidden all units via
+	// SetActorHiddenInGame - game and replay ran on top of each other.
+	// Since the switch to ISM/vertex animation, actor visibility is no longer
+	// what you see. Through this path it works again, and for EVERY caller.
 	if (IsHidden())
 	{
 		return false;
@@ -963,7 +967,7 @@ bool APerformanceUnit::ComputeInherentVisibility() const
 
 bool APerformanceUnit::IsHiddenForReplay() const
 {
-	// Bewusst OHNE Nebel und OHNE Viewport-Keulung - siehe Kopfkommentar im Header.
+	// Deliberately WITHOUT fog and WITHOUT viewport culling - see header comment in the header.
 	if (!IsInitialized)
 	{
 		return true;

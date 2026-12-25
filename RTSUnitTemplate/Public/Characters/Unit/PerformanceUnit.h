@@ -276,43 +276,43 @@ public:
 	virtual void SetCharacterVisibility(bool desiredVisibility);
 
 	/**
-	 * Versteckt den Koerper SOFORT, auch bei Mass-Einheiten.
+	 * Hides the body IMMEDIATELY, also for Mass units.
 	 *
-	 * AActor::SetHidden reicht dafuer nicht: der sichtbare Koerper einer Mass-Einheit ist eine
-	 * Instanz in einem gepoolten ISM des UUnitVisualManager, kein Actor-Mesh. Ein verstecktes
-	 * Actor-Mesh aendert an der ISM-Instanz nichts - die Einheit bleibt stehen, wo sie war.
+	 * AActor::SetHidden is not enough for that: the visible body of a Mass unit is an
+	 * instance in a pooled ISM of the UUnitVisualManager, not an actor mesh. A hidden
+	 * actor mesh changes nothing about the ISM instance - the unit stays where it was.
 	 *
-	 * Gedacht fuer den Moment, in dem etwas verschwinden soll, bevor die uebliche
-	 * Sichtbarkeitsrechnung (Nebel, Bildausschnitt) das naechste Mal laeuft.
+	 * Meant for the moment when something should disappear before the usual
+	 * visibility computation (fog, view) runs next.
 	 */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	void HideMassVisualNow();
 
 	/**
-	 * Schaltet den Blob-Schatten der MaterialDrivenShadows mit der Sichtbarkeit der Einheit.
+	 * Toggles the blob shadow of MaterialDrivenShadows with the unit's visibility.
 	 *
-	 * Der Schattenkomponent ist ein SceneComponent, kein PrimitiveComponent - SetActorHiddenInGame
-	 * erreicht ihn also nicht, gezeichnet wird er vom Subsystem des Plugins. Ohne diesen Aufruf
-	 * blieb der Schatten stehen, nachdem eine tote Einheit ueber HideActorTime ausgeblendet wurde.
+	 * The shadow component is a SceneComponent, not a PrimitiveComponent - so SetActorHiddenInGame
+	 * does not reach it; it is drawn by the plugin's subsystem. Without this call
+	 * the shadow stayed after a dead unit had been hidden via HideActorTime.
 	 *
-	 * Bewusst ueber Reflection statt ueber einen Direktaufruf: MaterialDrivenShadows liegt nur im
-	 * Spielprojekt, nicht in Lux und nicht in RTSUnitExample. Eine Modulabhaengigkeit hier wuerde
-	 * die beiden anderen Projekte nicht mehr bauen lassen. Fehlt das Plugin, passiert schlicht nichts.
+	 * Deliberately via reflection instead of a direct call: MaterialDrivenShadows exists only in the
+	 * game project, not in Lux and not in RTSUnitExample. A module dependency here would
+	 * stop the other two projects from building. If the plugin is missing, simply nothing happens.
 	 */
-	void SetzeBlobSchattenAktiv(bool bAktiv);
+	void SetBlobShadowActive(bool bIsActive);
 
 	// --------------------------------------------------------------------------------------------
-	// Meldet die Sichtbarkeit dieser Einheit im Nebel des Krieges an Blueprints.
+	// Reports the visibility of this unit in the fog of war to Blueprints.
 	//
-	// Gedacht fuer Anhaengsel, die der Einheit folgen sollen, aber nicht an ihren Komponenten
-	// haengen - im AstraHelix-Projekt etwa der Blob-Schatten aus MaterialDrivenShadows.
-	// Die Komponentensichtbarkeit taugt dafuer NICHT: Mass-Einheiten werden als gepoolte ISM
-	// gezeichnet, ihre Actor-Komponenten bleiben dauerhaft unsichtbar.
+	// Meant for attachments that should follow the unit but do not hang on its components
+	// - in the AstraHelix project e.g. the blob shadow from MaterialDrivenShadows.
+	// Component visibility is NOT suitable for this: Mass units are drawn as pooled ISM,
+	// their actor components stay permanently invisible.
 	//
-	// Der Wert ist bewusst der INHAERENTE (Nebel des Krieges), nicht der lokale mit
-	// Viewport-Anteil: sonst flackert das Anhaengsel, sobald die Einheit kurz aus dem Bild
-	// rutscht. Und er wird auf JEDER Maschine einzeln bestimmt - Server und Client haben
-	// verschiedene Sicht, jeder soll seine eigenen Anhaengsel sehen.
+	// The value is deliberately the INHERENT one (fog of war), not the local one with the
+	// viewport part: otherwise the attachment flickers as soon as the unit briefly slips out of
+	// the image. And it is determined on EVERY machine individually - server and client have
+	// different views, each should see its own attachments.
 	// --------------------------------------------------------------------------------------------
 	UFUNCTION(BlueprintImplementableEvent, Category = "RTSUnitTemplate|Sichtbarkeit")
 	void OnFogVisibilityChanged(bool bVisible);
@@ -326,11 +326,11 @@ public:
 	void VisibilityTickFog();
 
 	/**
-	 * Unreliable, seit dem 20.09.2026.
+	 * Unreliable since 20.09.2026.
 	 *
-	 * Eine verlorene Schadenszahl ist folgenlos - ein verstopfter zuverlaessiger Kanal nicht.
-	 * Bei einem Gefecht mit hunderten Treffern je Sekunde lief hier je Treffer ein garantiert
-	 * zuzustellendes Paket ueber die Leitung.
+	 * A lost damage number is inconsequential - a clogged reliable channel is not.
+	 * In a fight with hundreds of hits per second a guaranteed-delivery packet went over the
+	 * line per hit here.
 	 */
 	UFUNCTION(NetMulticast, Unreliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void SpawnDamageIndicator(const float Damage, FLinearColor HighColor, FLinearColor LowColor, float ColorOffset);
@@ -363,6 +363,10 @@ public:
 	 */
 	UFUNCTION(NetMulticast, Unreliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void MulticastShowRangeRing(UMaterialInterface* Material, FVector Location, float Radius, float Lifetime, FLinearColor Color);
+
+	/** Material ground shock wave at Location (RTSGroundShockwave::Spawn) for everyone who can see the spot - projectile impacts. */
+	UFUNCTION(NetMulticast, Unreliable, Category = RTSUnitTemplate)
+	void MulticastGroundShockwave(UMaterialInterface* Material, FVector Location, float Radius, float Duration, float Strength, float RingWidth, float Depth);
 
 	UFUNCTION(NetMulticast, Reliable, BlueprintCallable, Category = RTSUnitTemplate)
 	void StopNiagaraByID(int32 ID, float FadeTime = 0.15f);
@@ -421,18 +425,18 @@ public:
 	virtual bool ComputeInherentVisibility() const override;
 
 	/**
-	 * Ist die Einheit aus SPIELGRUENDEN versteckt - unabhaengig vom Nebel des Krieges?
+	 * Is the unit hidden for GAMEPLAY reasons - independent of the fog of war?
 	 *
-	 * Fuer die Replay-Aufzeichnung. ComputeInherentVisibility taugt dafuer NICHT: dort steckt
-	 * der Nebel mit drin (`!EnableFog || IsVisibleEnemy || IsMyTeam`), und ein Replay, das den
-	 * Nebel mitschneidet, liesse die halbe gegnerische Armee verschwinden.
+	 * For replay recording. ComputeInherentVisibility is NOT suitable for this: it includes
+	 * the fog (`!EnableFog || IsVisibleEnemy || IsMyTeam`), and a replay that records the
+	 * fog would make half the enemy army disappear.
 	 *
-	 * Erfasst genau die Gruende, die auch im Spiel die KOMPLETTE Einheit samt Niagara
-	 * ausblenden:
-	 * - `!IsInitialized`: das Einladen in einen Transporter setzt es zurueck
-	 *   (ATransportUnit::SetCollisionAndVisibility)
-	 * - `IsHidden()`: jemand hat den Aktor ausdruecklich versteckt
-	 * - Tarnung gegenueber dem fremden Team
+	 * Captures exactly the reasons that also hide the COMPLETE unit including Niagara
+	 * in the game:
+	 * - `!IsInitialized`: loading into a transporter resets it
+	 *   *   (ATransportUnit::SetCollisionAndVisibility)
+	 * - `IsHidden()`: someone explicitly hid the actor
+	 * - cloaking towards the foreign team
 	 */
 	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
 	bool IsHiddenForReplay() const;
