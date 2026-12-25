@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/MassUnitVisualTweenProcessor.h"
+#include "Core/RTSLog.h"
 #include "MassCommonFragments.h"
 #include "MassExecutionContext.h"
 #include "Mass/MassUnitVisualFragments.h"
@@ -50,6 +51,21 @@ void UMassUnitVisualTweenProcessor::ConfigureQueries(const TSharedRef<FMassEntit
     EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadWrite);
     EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     EntityQuery.RegisterWithProcessor(*this);
+}
+
+namespace
+{
+	// Writes one custom data float into every pooled ISM instance of the entity (was a lambda in Execute).
+	void WriteVisualInstanceCustomData(FMassUnitVisualFragment& Visual, int32 Index, float Value)
+	{
+		for (const FMassUnitVisualInstance& DataInstance : Visual.VisualInstances) {
+			UInstancedStaticMeshComponent* ISM = DataInstance.TargetISM.Get();
+			if (ISM && DataInstance.InstanceIndex != INDEX_NONE && ISM->NumCustomDataFloats > Index
+				&& ISM->IsValidInstance(DataInstance.InstanceIndex)) {
+				ISM->SetCustomDataValue(DataInstance.InstanceIndex, Index, Value, true);
+			}
+		}
+	}
 }
 
 void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) {
@@ -342,91 +358,10 @@ void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, F
             // Vertex turret: the turret is part of the ONE unit mesh and the material turns it. Same aim as the
             // yaw chase above (enemy target, relative to the hull), but the angle goes into instance custom data.
             if (!Effect.bVertexTurretRead) {
-                Effect.bVertexTurretRead = true;
-                const AActor* TurretActor = ActorList[i].Get();
-                if (const UMassActorBindingComponent* Binding = TurretActor ? TurretActor->FindComponentByClass<UMassActorBindingComponent>() : nullptr) {
-                    const FMassVertexTurretSettings& Settings = Binding->VertexTurret;
-                    Effect.bVertexTurretEnabled = Settings.bEnabled;
-                    Effect.VertexTurretPivot = Settings.Pivot;
-                    Effect.VertexTurretCustomDataIndex = Settings.CustomDataIndex;
-                    Effect.VertexTurretDuration = Settings.TurnDuration;
-                    Effect.VertexTurretEaseExp = Settings.EaseExponent;
-                    Effect.VertexTurretOffset = Settings.YawOffsetDegrees;
-                    Effect.bVertexTurretReturnToFront = Settings.bReturnToFrontWithoutTarget;
-                    Effect.bDriveValueEnabled = Settings.bWriteDriveValue;
-                    Effect.DriveCustomDataIndex = Settings.DriveCustomDataIndex;
-                    Effect.DriveSpeedForFull = Settings.DriveSpeedForFull;
-
-                    const FMassVertexTurrets3DSettings& Turrets3D = Binding->VertexTurrets3D;
-                    Effect.NumVertexTurrets3D = Turrets3D.bEnabled
-                        ? FMath::Min(Turrets3D.Turrets.Num(), FMassVisualEffectFragment::MaxVertexTurrets3D) : 0;
-                    Effect.VertexTurrets3DFirstIndex = Turrets3D.FirstCustomDataIndex;
-                    Effect.VertexTurrets3DDuration = Turrets3D.TurnDuration;
-                    Effect.VertexTurrets3DHoldAim = Turrets3D.HoldAimSeconds;
-                    Effect.bVertexTurrets3DReturnToFront = Turrets3D.bReturnToFrontWithoutTarget;
-                    for (int32 t = 0; t < Effect.NumVertexTurrets3D; ++t) {
-                        const FMassVertexTurret3D& Turret = Turrets3D.Turrets[t];
-                        Effect.VertexTurret3DPivot[t] = Turret.Pivot;
-                        Effect.VertexTurret3DFilter[t] = static_cast<uint8>(Turret.TargetFilter);
-                        Effect.VertexTurret3DPitchLimits[t] = FVector2f(FMath::Min(Turret.MinPitch, Turret.MaxPitch), FMath::Max(Turret.MinPitch, Turret.MaxPitch));
-                    }
-
-                    // Arm / weapon pitch: only shooters that can also hit the air.
-                    const FMassVertexAimSettings& Aim = Binding->VertexAim;
-                    const AUnitBase* AimUnit = Cast<AUnitBase>(TurretActor);
-                    Effect.bVertexAimEnabled = Aim.bEnabled && AimUnit && AimUnit->UseProjectile && !AimUnit->CanOnlyAttackGround;
-                    Effect.bVertexAimOnlyWhileAttacking = Aim.bOnlyWhileAttacking;
-                    Effect.VertexAimPivot = Aim.Pivot;
-                    Effect.VertexAimCustomDataIndex = Aim.CustomDataIndex;
-                    Effect.VertexAimPitchLimits = FVector2f(FMath::Min(Aim.MinPitch, Aim.MaxPitch), FMath::Max(Aim.MinPitch, Aim.MaxPitch));
-                    Effect.VertexAimDuration = Aim.TurnDuration;
-                    Effect.VertexAimHold = Aim.HoldAimSeconds;
-
-                    const FMassBodySwaySettings& Sway = Binding->BodySway;
-                    Effect.bBodySwayEnabled = Sway.bEnabled;
-                    Effect.bBodySwayHover = Sway.bHover;
-                    Effect.BodySwayIndex = Sway.CustomDataIndex;
-                    Effect.BodySwayStandBob = Sway.StandBobHeight;
-                    Effect.BodySwayMoveBob = Sway.MoveBobHeight;
-                    Effect.BodySwayBobCycles = Sway.BobCyclesPerSecond;
-                    Effect.BodySwayStandRoll = Sway.StandRollDegrees;
-                    Effect.BodySwayMoveRoll = Sway.MoveRollDegrees;
-                    Effect.BodySwayRollCycles = Sway.RollCyclesPerSecond;
-                    Effect.BodySwayAccelTilt = Sway.AccelTiltDegrees;
-                    Effect.BodySwayMaxTilt = Sway.MaxTiltDegrees;
-                    Effect.BodySwayTerrainWobble = Sway.TerrainWobbleDegrees;
-                    Effect.BodySwaySpeedForFull = FMath::Max(1.f, Sway.SpeedForFull);
-                    Effect.BodySwayDecalStandSpeed = Sway.DecalPulseStand;
-                    Effect.BodySwayDecalMoveSpeed = Sway.DecalPulseMove;
-                    Effect.BodySwayRecoilDegrees = Sway.RecoilDegrees;
-                    Effect.BodySwayRecoilReturn = FMath::Max(0.1f, Sway.RecoilReturnSpeed);
-                    Effect.BodySwayTurnBank = Sway.TurnBankDegrees;
-                    Effect.BodySwayTurnAngleForFull = FMath::Max(1.f, Sway.TurnAngleForFullBank);
-                    Effect.BodySwayPhase = FMath::FRandRange(0.f, 100.f);
-                    if (const AMassUnitBase* SwayUnit = Cast<AMassUnitBase>(TurretActor)) {
-                        const float SwayScale = SwayUnit->ISMComponent ? SwayUnit->ISMComponent->GetRelativeScale3D().Z : 1.f;
-                        Effect.BodySwayUnitScale = SwayScale > KINDA_SMALL_NUMBER ? 1.f / SwayScale : 1.f;
-                        const float MeshYaw = SwayUnit->ISMComponent ? FMath::DegreesToRadians(SwayUnit->ISMComponent->GetRelativeRotation().Yaw) : 0.f;
-                        Effect.BodySwayMeshYawCos = FMath::Cos(MeshYaw);
-                        Effect.BodySwayMeshYawSin = FMath::Sin(MeshYaw);
-                    }
-                }
-                // Cast oscillation of a part baked into the main mesh (ring): custom data instead of an ISM.
-                if (const AMassUnitBase* OscUnit = Cast<AMassUnitBase>(TurretActor)) {
-                    Effect.bCastOscVertexMode = OscUnit->CastOscillation.bEnabled && OscUnit->CastOscillation.bVertexInMainMesh;
-                    Effect.CastOscVertexIndex = OscUnit->CastOscillation.VertexCustomDataIndex;
-                    const float MeshScale = OscUnit->ISMComponent ? OscUnit->ISMComponent->GetRelativeScale3D().Z : 1.f;
-                    Effect.CastOscVertexUnitScale = MeshScale > KINDA_SMALL_NUMBER ? 1.f / MeshScale : 1.f;
-                }
+                ReadVertexTurretSettings(Effect, ActorList[i]);
             }
             auto WriteInstanceCustomData = [&Visual](int32 Index, float Value) {
-                for (const FMassUnitVisualInstance& DataInstance : Visual.VisualInstances) {
-                    UInstancedStaticMeshComponent* ISM = DataInstance.TargetISM.Get();
-                    if (ISM && DataInstance.InstanceIndex != INDEX_NONE && ISM->NumCustomDataFloats > Index
-                        && ISM->IsValidInstance(DataInstance.InstanceIndex)) {
-                        ISM->SetCustomDataValue(DataInstance.InstanceIndex, Index, Value, true);
-                    }
-                }
+                WriteVisualInstanceCustomData(Visual, Index, Value);
             };
             // Custom data tweens (MulticastTweenISMCustomData), e.g. the EclipseWing wing fold.
             for (FMassVisualCustomDataTween& DataTween : Tween.CustomDataTweens) {
@@ -447,6 +382,25 @@ void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, F
                     DataTween.WrittenValue = DataTween.CurrentValue;
                 }
             }
+            // Thrusters (UMassActorBindingComponent::ThrusterEffects): ignite above IgniteSpeed, out below ExtinguishSpeed.
+            if (Effect.bThrusterEnabled && DeltaTime > 0.f) {
+                const FVector ThrusterLocation = EntityTransform.GetLocation();
+                const float RawSpeed = Effect.ThrusterLastLocation.IsZero() ? 0.f
+                    : FVector::Dist2D(ThrusterLocation, Effect.ThrusterLastLocation) / DeltaTime;
+                Effect.ThrusterLastLocation = ThrusterLocation;
+                Effect.ThrusterSpeed = FMath::FInterpTo(Effect.ThrusterSpeed, FMath::Min(RawSpeed, 5000.f), DeltaTime, 3.f);
+                const bool bWantOn = Effect.bThrusterOn ? Effect.ThrusterSpeed > Effect.ThrusterExtinguishSpeed
+                    : Effect.ThrusterSpeed >= Effect.ThrusterIgniteSpeed;
+                if (bWantOn != Effect.bThrusterOn || !Effect.bThrusterApplied) {
+                    Effect.bThrusterOn = bWantOn;
+                    Effect.bThrusterApplied = true;
+                    for (int32 c = 0; c < Effect.NumThrusterComponents; ++c) {
+                        if (USceneComponent* Comp = Effect.ThrusterComponents[c].Get()) {
+                            Comp->SetHiddenInGame(!bWantOn, true);
+                        }
+                    }
+                }
+            }
             if (Effect.bDriveValueEnabled && DeltaTime > 0.f) {
                 const FVector DriveLocation = EntityTransform.GetLocation();
                 float WantedDrive = 0.f;
@@ -464,106 +418,7 @@ void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, F
             }
             // Body sway (UMassActorBindingComponent::BodySway): height, pitch and roll of the whole mesh.
             if (Effect.bBodySwayEnabled && DeltaTime > 0.f) {
-                const FVector SwayLocation = EntityTransform.GetLocation();
-                float RawSpeed = 0.f;
-                if (!Effect.BodySwayLastLocation.IsZero()) {
-                    RawSpeed = FVector::Dist2D(SwayLocation, Effect.BodySwayLastLocation) / DeltaTime;
-                }
-                Effect.BodySwayLastLocation = SwayLocation;
-                RawSpeed = FMath::Min(RawSpeed, Effect.BodySwaySpeedForFull * 3.f); // a teleport is no acceleration
-                const float PrevSpeed = Effect.BodySwaySpeed;
-                // ~0.25 s: the stepping network position on a client must not read as shaking.
-                Effect.BodySwaySpeed = FMath::FInterpTo(Effect.BodySwaySpeed, RawSpeed, DeltaTime, 4.f);
-                const float Accel = (Effect.BodySwaySpeed - PrevSpeed) / DeltaTime;
-                const float WantedTilt = FMath::Clamp(-Accel / Effect.BodySwaySpeedForFull * Effect.BodySwayAccelTilt,
-                    -Effect.BodySwayMaxTilt, Effect.BodySwayMaxTilt);
-                Effect.BodySwayTilt = FMath::FInterpTo(Effect.BodySwayTilt, WantedTilt, DeltaTime, 3.f);
-
-                const float MoveAlpha = FMath::Clamp(Effect.BodySwaySpeed / Effect.BodySwaySpeedForFull, 0.f, 1.f);
-                Effect.BodySwayClock += DeltaTime;
-                const float T = Effect.BodySwayClock + Effect.BodySwayPhase;
-                float Height = 0.f, Pitch = Effect.BodySwayTilt, Roll = 0.f;
-                if (Effect.bBodySwayHover) {
-                    const float Bob = FMath::Lerp(Effect.BodySwayStandBob, Effect.BodySwayMoveBob, MoveAlpha);
-                    const float RollAmp = FMath::Lerp(Effect.BodySwayStandRoll, Effect.BodySwayMoveRoll, MoveAlpha);
-                    Height = Bob * FMath::Sin(2.f * PI * Effect.BodySwayBobCycles * T);
-                    Roll = RollAmp * FMath::Sin(2.f * PI * Effect.BodySwayRollCycles * T + 1.3f);
-                    Pitch += 0.35f * RollAmp * FMath::Sin(2.f * PI * Effect.BodySwayRollCycles * 0.73f * T + 0.4f);
-                }
-                if (Effect.BodySwayTerrainWobble > 0.f && MoveAlpha > 0.01f) {
-                    // Two detuned sines per axis = irregular bumps; frequency grows with the speed.
-                    const float W = Effect.BodySwayTerrainWobble * MoveAlpha;
-                    const float F = 1.5f + 2.5f * MoveAlpha;
-                    Pitch += W * (0.6f * FMath::Sin(2.f * PI * F * T) + 0.4f * FMath::Sin(2.f * PI * F * 1.73f * T + 2.1f));
-                    Roll += W * (0.6f * FMath::Sin(2.f * PI * F * 0.81f * T + 0.7f) + 0.4f * FMath::Sin(2.f * PI * F * 2.31f * T));
-                    Height += 0.6f * W * FMath::Sin(2.f * PI * F * 1.37f * T + 1.1f);
-                }
-                // Recoil: the kick lands at once, then springs back.
-                if (!Effect.BodySwayRecoilPending.IsNearlyZero()) {
-                    const float MaxRecoil = Effect.BodySwayRecoilDegrees * 1.5f; // a salvo must not tip it over
-                    Effect.BodySwayRecoil += Effect.BodySwayRecoilPending;
-                    Effect.BodySwayRecoil.X = FMath::Clamp(Effect.BodySwayRecoil.X, -MaxRecoil, MaxRecoil);
-                    Effect.BodySwayRecoil.Y = FMath::Clamp(Effect.BodySwayRecoil.Y, -MaxRecoil, MaxRecoil);
-                    Effect.BodySwayRecoilPending = FVector2f::ZeroVector;
-                } else if (!Effect.BodySwayRecoil.IsNearlyZero(0.01f)) {
-                    const float Decay = FMath::Clamp(DeltaTime * Effect.BodySwayRecoilReturn, 0.f, 1.f);
-                    Effect.BodySwayRecoil *= (1.f - Decay);
-                } else {
-                    Effect.BodySwayRecoil = FVector2f::ZeroVector;
-                }
-                Pitch += Effect.BodySwayRecoil.X;
-                Roll += Effect.BodySwayRecoil.Y;
-                // Banking into turns: right turn (yaw grows) = right side (+Y) down = negative roll. Units turn
-                // within a frame or two, so the bank follows a heading that trails the yaw (~1 s), not the turn rate.
-                if (Effect.BodySwayTurnBank > 0.f) {
-                    const float Yaw = EntityTransform.GetRotation().Rotator().Yaw;
-                    if (!Effect.bBodySwayYawValid) {
-                        Effect.BodySwayHeading = Yaw;
-                        Effect.bBodySwayYawValid = true;
-                    }
-                    const float Gap = FMath::FindDeltaAngleDegrees(Effect.BodySwayHeading, Yaw);
-                    Effect.BodySwayHeading = FRotator::NormalizeAxis(Effect.BodySwayHeading
-                        + Gap * FMath::Clamp(DeltaTime * 2.5f, 0.f, 1.f));
-                    // Gap of TurnAngleForFullBank degrees = full bank.
-                    const float WantedBank = FMath::Clamp(Gap / Effect.BodySwayTurnAngleForFull, -1.f, 1.f)
-                        * Effect.BodySwayTurnBank * FMath::Max(MoveAlpha, 0.5f);
-                    Effect.BodySwayBank = FMath::FInterpTo(Effect.BodySwayBank, WantedBank, DeltaTime, 6.f);
-                    Roll -= Effect.BodySwayBank;
-                }
-                // Actor frame -> mesh frame (ISM yawed in the BP). As a tilt vector (how far +X / +Y sink):
-                // (Pitch, -Roll); rotated by -MeshYaw.
-                {
-                    const float C = Effect.BodySwayMeshYawCos, S = Effect.BodySwayMeshYawSin;
-                    const float TiltX = Pitch, TiltY = -Roll;
-                    Pitch = C * TiltX + S * TiltY;
-                    Roll = -(-S * TiltX + C * TiltY);
-                }
-                const FVector3f SwayWanted(Height * Effect.BodySwayUnitScale, Pitch, Roll);
-                if (!SwayWanted.Equals(Effect.BodySwayWritten, 0.01f)) {
-                    WriteInstanceCustomData(Effect.BodySwayIndex, SwayWanted.X);
-                    WriteInstanceCustomData(Effect.BodySwayIndex + 1, SwayWanted.Y);
-                    WriteInstanceCustomData(Effect.BodySwayIndex + 2, SwayWanted.Z);
-                    Effect.BodySwayWritten = SwayWanted;
-                }
-
-                // Hover pad decal: one phase for all four pads, slower while standing.
-                if (!Effect.bBodySwayDecalSearched) {
-                    Effect.bBodySwayDecalSearched = true;
-                    if (AActor* DecalActor = const_cast<AActor*>(ActorList[i].Get())) {
-                        TInlineComponentArray<UDecalComponent*> Decals(DecalActor);
-                        for (UDecalComponent* Decal : Decals) {
-                            if (Decal && Decal->GetFName() == TEXT("HoverPodDecal")) {
-                                Effect.BodySwayDecalMID = Decal->CreateDynamicMaterialInstance();
-                                break;
-                            }
-                        }
-                    }
-                }
-                if (UMaterialInstanceDynamic* DecalMID = Effect.BodySwayDecalMID.Get()) {
-                    Effect.BodySwayDecalPhase += DeltaTime * FMath::Lerp(Effect.BodySwayDecalStandSpeed, Effect.BodySwayDecalMoveSpeed, MoveAlpha);
-                    Effect.BodySwayDecalPhase = FMath::Fmod(Effect.BodySwayDecalPhase, 1000.f);
-                    DecalMID->SetScalarParameterValue(TEXT("PulsePhase"), Effect.BodySwayDecalPhase);
-                }
+                UpdateBodySway(Effect, Visual, EntityTransform, DeltaTime, ActorList[i]);
             }
 
             // State ground decal: a decal component named "StateGroundDecal" fades in while the unit casts
@@ -646,165 +501,14 @@ void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, F
                 }
             }
             if (Effect.bVertexTurretEnabled) {
-                bool bHasWantedYaw = false;
-                float WantedYaw = 0.f;
-                if (EntityManager.IsEntityActive(TargetEntity)) {
-                    if (const FTransformFragment* TargetXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetEntity)) {
-                        FVector ToTarget = TargetXf->GetTransform().GetLocation() - EntityTransform.TransformPosition(Effect.VertexTurretPivot);
-                        ToTarget.Z = 0.f;
-                        if (ToTarget.SizeSquared() > 25.f) {
-                            WantedYaw = FMath::FindDeltaAngleDegrees(EntityTransform.GetRotation().Rotator().Yaw,
-                                ToTarget.Rotation().Yaw + Effect.VertexTurretOffset);
-                            bHasWantedYaw = true;
-                        }
-                    }
-                }
-                else if (Effect.bVertexTurretReturnToFront) {
-                    bHasWantedYaw = true; // back to the front (0 degrees)
-                }
-                if (bHasWantedYaw) {
-                    float Alpha = 1.f;
-                    if (Effect.VertexTurretDuration > 0.f) {
-                        Alpha = FMath::Clamp(DeltaTime / Effect.VertexTurretDuration, 0.f, 1.f);
-                        if (!FMath::IsNearlyEqual(Effect.VertexTurretEaseExp, 1.f)) {
-                            Alpha = FMath::Pow(Alpha, Effect.VertexTurretEaseExp);
-                        }
-                    }
-                    Effect.VertexTurretYaw = FRotator::NormalizeAxis(Effect.VertexTurretYaw
-                        + FMath::FindDeltaAngleDegrees(Effect.VertexTurretYaw, WantedYaw) * Alpha);
-                }
-                if (CVarTurret3DDiag.GetValueOnGameThread() != 0) {
-                    const AActor* DiagActor = ActorList[i].Get();
-                    const float DiagNow = DiagActor && DiagActor->GetWorld() ? DiagActor->GetWorld()->GetTimeSeconds() : 0.f;
-                    if (DiagNow >= Effect.VertexTurretNextDiagTime) {
-                        Effect.VertexTurretNextDiagTime = DiagNow + 0.5f;
-                        UE_LOG(LogTemp, Warning, TEXT("[VertexTurretDiag] %s target=%d wanted=%d yaw=%.1f written=%.1f idx=%d instances=%d"),
-                            *GetNameSafe(DiagActor), EntityManager.IsEntityActive(TargetEntity) ? 1 : 0, bHasWantedYaw ? 1 : 0,
-                            Effect.VertexTurretYaw, Effect.VertexTurretYawWritten, Effect.VertexTurretCustomDataIndex, Visual.VisualInstances.Num());
-                    }
-                }
-                // No target (and no bReturnToFrontWithoutTarget): hold the last angle (like the yaw chase).
-                if (FMath::Abs(Effect.VertexTurretYaw - Effect.VertexTurretYawWritten) > 0.05f) {
-                    WriteInstanceCustomData(Effect.VertexTurretCustomDataIndex, Effect.VertexTurretYaw);
-                    Effect.VertexTurretYawWritten = Effect.VertexTurretYaw;
-                }
-                // The attack effect (Niagara_A, e.g. a flamethrower) belongs to the turret: while it is shown it keeps
-                // its start offset, turned with the turret around the pivot. Relative to the root = actor space.
-                if (const AMassUnitBase* TurretUnit = Cast<AMassUnitBase>(ActorList[i].Get())) {
-                    UNiagaraComponent* AttackEffect = TurretUnit->Niagara_A;
-                    if (AttackEffect && !AttackEffect->bHiddenInGame) {
-                        const FQuat TurretQuat(FVector::UpVector, FMath::DegreesToRadians(Effect.VertexTurretYaw));
-                        const FTransform& Start = TurretUnit->Niagara_A_Start_Transform;
-                        AttackEffect->SetRelativeLocationAndRotation(
-                            Effect.VertexTurretPivot + TurretQuat.RotateVector(Start.GetLocation() - Effect.VertexTurretPivot),
-                            TurretQuat * Start.GetRotation());
-                    }
-                }
+                UpdateVertexTurret(Effect, Visual, EntityTransform, DeltaTime, EntityManager, ActorList[i], TargetEntity);
             }
 
             // Ball turrets in 3D (UMassActorBindingComponent::VertexTurrets3D): each turret whose filter matches the
             // target turns yaw + pitch toward it; the others go back to the front. Heights as everywhere for
             // projectiles: unit center = LastGroundLocation + FlyHeight (flying) or + CapsuleHeight.
             if (Effect.NumVertexTurrets3D > 0) {
-                const FMassAgentCharacteristicsFragment& OwnChar = CharList[i];
-                FVector Origin = EntityTransform.GetLocation();
-                Origin.Z = OwnChar.LastGroundLocation + (OwnChar.bIsFlying ? OwnChar.FlyHeight : OwnChar.CapsuleHeight);
-                const FQuat HullRotation = EntityTransform.GetRotation();
-
-                bool bHasAimTarget = false;
-                bool bTargetFlying = false;
-                FVector AimPoint = FVector::ZeroVector;
-                if (EntityManager.IsEntityActive(TargetEntity)) {
-                    if (const FTransformFragment* TargetXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetEntity)) {
-                        AimPoint = TargetXf->GetTransform().GetLocation();
-                        if (const FMassAgentCharacteristicsFragment* TargetChar = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetEntity)) {
-                            bTargetFlying = TargetChar->bIsFlying;
-                            AimPoint.Z = TargetChar->LastGroundLocation + (TargetChar->bIsFlying ? TargetChar->FlyHeight : TargetChar->CapsuleHeight);
-                        }
-                        bHasAimTarget = true;
-                    }
-                }
-                // A cast that aims one turret at a point (AMassUnitBase::MulticastAimTurretsAt, e.g. Sovereign Strike).
-                int32 OnlyTurret = INDEX_NONE;
-                if (const AMassUnitBase* OverrideUnit = Cast<AMassUnitBase>(ActorList[i].Get());
-                    OverrideUnit && OverrideUnit->TurretAimOverrideTurret != INDEX_NONE && OverrideUnit->GetWorld()
-                    && OverrideUnit->GetWorld()->GetTimeSeconds() < OverrideUnit->TurretAimOverrideUntil) {
-                    AimPoint = OverrideUnit->TurretAimOverridePoint;
-                    bTargetFlying = false;
-                    bHasAimTarget = true;
-                    OnlyTurret = OverrideUnit->TurretAimOverrideTurret;
-                }
-                const bool bLiveTarget = bHasAimTarget;
-                Effect.VertexTurrets3DClock += DeltaTime;
-                if (bHasAimTarget) {
-                    Effect.VertexTurrets3DLastAimTime = Effect.VertexTurrets3DClock;
-                    Effect.VertexTurrets3DLastAimPoint = AimPoint;
-                    Effect.bVertexTurrets3DLastTargetFlying = bTargetFlying;
-                }
-                else if (Effect.VertexTurrets3DClock - Effect.VertexTurrets3DLastAimTime < Effect.VertexTurrets3DHoldAim) {
-                    AimPoint = Effect.VertexTurrets3DLastAimPoint;
-                    bTargetFlying = Effect.bVertexTurrets3DLastTargetFlying;
-                    bHasAimTarget = true;
-                }
-
-                if (Visual.VisualInstances.Num() > 0) {
-                    const FMassUnitVisualInstance& First = Visual.VisualInstances[0];
-                    if (First.TargetISM.Get() != Effect.VertexTurrets3DISM || First.InstanceIndex != Effect.VertexTurrets3DInstance) {
-                        Effect.VertexTurrets3DISM = First.TargetISM.Get();
-                        Effect.VertexTurrets3DInstance = First.InstanceIndex;
-                        for (int32 t = 0; t < Effect.NumVertexTurrets3D; ++t) {
-                            Effect.VertexTurret3DWritten[t] = FVector2f(-1000.f);
-                        }
-                    }
-                }
-
-                float Alpha = 1.f;
-                if (Effect.VertexTurrets3DDuration > 0.f) {
-                    Alpha = FMath::Clamp(DeltaTime / Effect.VertexTurrets3DDuration, 0.f, 1.f);
-                }
-                uint8 AimMask = 0;
-                for (int32 t = 0; t < Effect.NumVertexTurrets3D; ++t) {
-                    const EMassTurretTargetFilter Filter = static_cast<EMassTurretTargetFilter>(Effect.VertexTurret3DFilter[t]);
-                    const bool bMatches = bHasAimTarget && (OnlyTurret == INDEX_NONE ? (Filter == EMassTurretTargetFilter::Any
-                        || (Filter == EMassTurretTargetFilter::FlyingOnly) == bTargetFlying) : t == OnlyTurret);
-                    bool bHasWanted = false;
-                    FVector2f Wanted = FVector2f::ZeroVector;
-                    if (bMatches) {
-                        const FVector PivotWorld = Origin + HullRotation.RotateVector(Effect.VertexTurret3DPivot[t]);
-                        const FVector Local = HullRotation.UnrotateVector(AimPoint - PivotWorld);
-                        if (Local.SizeSquared() > 25.f) {
-                            const FVector2f& Limits = Effect.VertexTurret3DPitchLimits[t];
-                            Wanted.X = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
-                            Wanted.Y = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Local.Z, Local.Size2D())), Limits.X, Limits.Y);
-                            bHasWanted = true;
-                            AimMask |= (1 << t);
-                        }
-                    }
-                    else if (Effect.bVertexTurrets3DReturnToFront) {
-                        bHasWanted = true;
-                    }
-                    FVector2f& Angles = Effect.VertexTurret3DAngles[t];
-                    if (bHasWanted) {
-                        Angles.X = FRotator::NormalizeAxis(Angles.X + FMath::FindDeltaAngleDegrees(Angles.X, Wanted.X) * Alpha);
-                        Angles.Y = Angles.Y + (Wanted.Y - Angles.Y) * Alpha;
-                    }
-                    FVector2f& Written = Effect.VertexTurret3DWritten[t];
-                    if (FMath::Abs(Angles.X - Written.X) > 0.05f || FMath::Abs(Angles.Y - Written.Y) > 0.05f) {
-                        WriteInstanceCustomData(Effect.VertexTurrets3DFirstIndex + 2 * t, Angles.X);
-                        WriteInstanceCustomData(Effect.VertexTurrets3DFirstIndex + 2 * t + 1, Angles.Y);
-                        Written = Angles;
-                    }
-                }
-                Effect.VertexTurrets3DAimMask = AimMask;
-                if (CVarTurret3DDiag.GetValueOnGameThread() > 0 && Effect.VertexTurrets3DClock >= Effect.VertexTurrets3DNextDiagTime) {
-                    Effect.VertexTurrets3DNextDiagTime = Effect.VertexTurrets3DClock + 0.5f;
-                    const AActor* DiagActor = ActorList[i].Get();
-                    UE_LOG(LogTemp, Log, TEXT("[Turret3DDiag] %s live=%d held=%d target=%d fly=%d mask=%d aim=(%.0f,%.0f,%.0f) origin=(%.0f,%.0f,%.0f) a0=(%.1f,%.1f) a1=(%.1f,%.1f) a2=(%.1f,%.1f) a3=(%.1f,%.1f)"),
-                        DiagActor ? *DiagActor->GetName() : TEXT("?"), bLiveTarget ? 1 : 0, (bHasAimTarget && !bLiveTarget) ? 1 : 0,
-                        TargetEntity.Index, bTargetFlying ? 1 : 0, AimMask, AimPoint.X, AimPoint.Y, AimPoint.Z, Origin.X, Origin.Y, Origin.Z,
-                        Effect.VertexTurret3DAngles[0].X, Effect.VertexTurret3DAngles[0].Y, Effect.VertexTurret3DAngles[1].X, Effect.VertexTurret3DAngles[1].Y,
-                        Effect.VertexTurret3DAngles[2].X, Effect.VertexTurret3DAngles[2].Y, Effect.VertexTurret3DAngles[3].X, Effect.VertexTurret3DAngles[3].Y);
-                }
+                UpdateVertexTurrets3D(Effect, Visual, EntityTransform, DeltaTime, EntityManager, ActorList[i], CharList[i], TargetEntity);
             }
 
             // Cast oscillation of a part baked into the main mesh (FCastOscillationSettings::bVertexInMainMesh):
@@ -828,262 +532,12 @@ void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, F
             // Arm / weapon pitch (UMassActorBindingComponent::VertexAim): the unit faces its target already, the
             // material raises / lowers arm and weapon around the shoulder. Same heights as the ball turrets.
             if (Effect.bVertexAimEnabled) {
-                const FMassAgentCharacteristicsFragment& OwnChar = CharList[i];
-                FVector Origin = EntityTransform.GetLocation();
-                Origin.Z = OwnChar.LastGroundLocation + (OwnChar.bIsFlying ? OwnChar.FlyHeight : OwnChar.CapsuleHeight);
-                const FQuat HullRotation = EntityTransform.GetRotation();
-                const bool bAttackPose = !Effect.bVertexAimOnlyWhileAttacking
-                    || Context.DoesArchetypeHaveTag<FMassStateAttackTag>() || Context.DoesArchetypeHaveTag<FMassStatePauseTag>();
-
-                bool bHasAimTarget = false;
-                FVector AimPoint = FVector::ZeroVector;
-                if (EntityManager.IsEntityActive(TargetEntity)) {
-                    if (const FTransformFragment* TargetXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetEntity)) {
-                        AimPoint = TargetXf->GetTransform().GetLocation();
-                        if (const FMassAgentCharacteristicsFragment* TargetChar = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetEntity)) {
-                            AimPoint.Z = TargetChar->LastGroundLocation + (TargetChar->bIsFlying ? TargetChar->FlyHeight : TargetChar->CapsuleHeight);
-                        }
-                        bHasAimTarget = true;
-                    }
-                }
-                const bool bLiveTarget = bHasAimTarget;
-                Effect.VertexAimClock += DeltaTime;
-                if (bHasAimTarget) {
-                    Effect.VertexAimLastTime = Effect.VertexAimClock;
-                    Effect.VertexAimLastPoint = AimPoint;
-                }
-                else if (Effect.VertexAimClock - Effect.VertexAimLastTime < Effect.VertexAimHold) {
-                    AimPoint = Effect.VertexAimLastPoint;
-                    bHasAimTarget = true;
-                }
-
-                float WantedPitch = 0.f;
-                if (bHasAimTarget && bAttackPose) {
-                    const FVector PivotWorld = Origin + HullRotation.RotateVector(Effect.VertexAimPivot);
-                    const FVector ToTarget = AimPoint - PivotWorld;
-                    if (ToTarget.SizeSquared() > 25.f) {
-                        WantedPitch = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(ToTarget.Z, ToTarget.Size2D())),
-                            Effect.VertexAimPitchLimits.X, Effect.VertexAimPitchLimits.Y);
-                    }
-                }
-                float Alpha = 1.f;
-                if (Effect.VertexAimDuration > 0.f) {
-                    Alpha = FMath::Clamp(DeltaTime / Effect.VertexAimDuration, 0.f, 1.f);
-                }
-                Effect.VertexAimPitch += (WantedPitch - Effect.VertexAimPitch) * Alpha;
-
-                if (Visual.VisualInstances.Num() > 0) {
-                    const FMassUnitVisualInstance& First = Visual.VisualInstances[0];
-                    if (First.TargetISM.Get() != Effect.VertexAimISM || First.InstanceIndex != Effect.VertexAimInstance) {
-                        Effect.VertexAimISM = First.TargetISM.Get();
-                        Effect.VertexAimInstance = First.InstanceIndex;
-                        Effect.VertexAimPitchWritten = -1000.f;
-                    }
-                }
-                if (FMath::Abs(Effect.VertexAimPitch - Effect.VertexAimPitchWritten) > 0.05f) {
-                    WriteInstanceCustomData(Effect.VertexAimCustomDataIndex, Effect.VertexAimPitch);
-                    Effect.VertexAimPitchWritten = Effect.VertexAimPitch;
-                }
-                if (CVarTurret3DDiag.GetValueOnGameThread() > 0 && Effect.VertexAimClock >= Effect.VertexAimNextDiagTime) {
-                    Effect.VertexAimNextDiagTime = Effect.VertexAimClock + 0.5f;
-                    const AActor* DiagActor = ActorList[i].Get();
-                    UE_LOG(LogTemp, Log, TEXT("[VertexAimDiag] %s live=%d held=%d attackPose=%d target=%d aim=(%.0f,%.0f,%.0f) origin=(%.0f,%.0f,%.0f) wanted=%.1f pitch=%.1f"),
-                        DiagActor ? *DiagActor->GetName() : TEXT("?"), bLiveTarget ? 1 : 0, (bHasAimTarget && !bLiveTarget) ? 1 : 0,
-                        bAttackPose ? 1 : 0, TargetEntity.Index, AimPoint.X, AimPoint.Y, AimPoint.Z, Origin.X, Origin.Y, Origin.Z,
-                        WantedPitch, Effect.VertexAimPitch);
-                }
+                UpdateVertexAim(Effect, Visual, EntityTransform, DeltaTime, EntityManager, ActorList[i], CharList[i], TargetEntity, Context);
             }
 
             // 2.5 Drone Simulation
             if (Effect.bDroneEnabled) {
-                float DroneDeltaTime = Context.GetDeltaTimeSeconds();
-
-                // Build progress (0..1) of this drone's construction site. Used to let the vertical scan
-                // band follow the build front (buildings rise bottom-up) and to trigger the despawn.
-                const AConstructionUnit* DroneCU = Cast<AConstructionUnit>(ActorList[i].Get());
-                float DroneBuildProgress = 1.f;
-                if (DroneCU && DroneCU->WorkArea && DroneCU->WorkArea->BuildTime > 0.f) {
-                    DroneBuildProgress = FMath::Clamp(DroneCU->WorkArea->CurrentBuildTime / DroneCU->WorkArea->BuildTime, 0.f, 1.f);
-                }
-                // Scan ceiling (max scan height) stepped by which THIRD of the build TIME we are in:
-                //   first third  (0 .. 1/3)  -> Third1 * H
-                //   second third (1/3 .. 2/3)-> Third2 * H
-                //   last third   (2/3 .. 1)  -> Third3 * H
-                // The Stage-3 bounce peak sits at this ceiling and oscillates downward toward SafeMin.
-                float DroneCeilFrac = DroneThird3HeightFraction;
-                if (bDroneFollowBuildProgress) {
-                    DroneCeilFrac = (DroneBuildProgress < (1.f / 3.f)) ? DroneThird1HeightFraction
-                                  : (DroneBuildProgress < (2.f / 3.f)) ? DroneThird2HeightFraction
-                                  :                                      DroneThird3HeightFraction;
-                }
-                const float DroneScanCeiling = FMath::Max(DroneTargetHeightMin, Effect.DroneBuildingHeight * DroneCeilFrac);
-
-                // Stage Transition Log
-                if (Effect.DroneStage != Effect.DroneLastStage) {
-                    Effect.DroneTimer = 0.f;
-                    Effect.DroneLastStage = Effect.DroneStage;
-                    if (Effect.DroneStage == 0) {
-                        Effect.DroneOffset = FVector(Effect.DroneOrbitRadius.X, 0.f, Effect.DroneSpawnHeight);
-                        Effect.DroneRotation = FRotator(Effect.DroneSpawnPitch, 0.f, 0.f).Quaternion();
-                        Effect.DroneVisualOffset = Effect.DroneOffset;
-                        Effect.DroneVisualRotation = Effect.DroneRotation;
-                        Effect.DroneCurrentAngle = 0.f;
-                    }
-                    else if (Effect.DroneStage == 3) {
-                        const float SafeMin = FMath::Max(DroneMinHeightAbs, Effect.DroneBuildingHeight * DroneMinHeightFraction);
-                        Effect.DroneBounceCycles   = FMath::FRandRange(DroneBounceCyclesMin, DroneBounceCyclesMax);
-                        Effect.DroneBounceDuration = FMath::FRandRange(DroneBounceDurationMin, DroneBounceDurationMax);
-
-                        // The bounce PEAK follows the build front (DroneScanCeiling, which rises with build
-                        // progress): up to the middle at mid-build, up to the top at the end. The drone
-                        // oscillates DOWNWARD from that peak toward SafeMin, scanning the just-built band.
-                        // Amplitude spans a fraction of [SafeMin, BuildFront]; base is set so peak == BuildFront.
-                        const float BuildFront = FMath::Max(SafeMin, DroneScanCeiling);
-                        const float Amp = FMath::FRandRange(DroneBounceAmplitudeMinFraction, DroneBounceAmplitudeMaxFraction) * (BuildFront - SafeMin);
-                        Effect.DroneBounceAmplitude  = Amp;
-                        Effect.DroneBounceBaseHeight = BuildFront - Amp;             // peak (base + Amp) == build front
-                        Effect.DroneTargetHeight     = Effect.DroneBounceBaseHeight; // settle at the bounce center
-                    }
-                }
-
-                switch (Effect.DroneStage) {
-                case 0: // Spawn / Fly down
-                {
-                    Effect.DroneOffset.Z = FMath::FInterpTo(Effect.DroneOffset.Z, Effect.DroneTargetHeight, DroneDeltaTime, Effect.DroneInterpSpeed);
-                    FRotator CurrentRot = Effect.DroneRotation.Rotator();
-                    CurrentRot.Pitch = FMath::FInterpTo(CurrentRot.Pitch, 90.f, DroneDeltaTime, Effect.DroneRotationSpeed);
-                    Effect.DroneRotation = CurrentRot.Quaternion();
-
-                    if (Effect.DroneTimer >= DroneFlyDownDuration) {
-                        Effect.DroneStage = 1;
-                        Effect.DroneTargetAngle = FMath::FRandRange(DroneOrbitAngleMin, DroneOrbitAngleMax);
-                    }
-                }
-                break;
-                case 1: // Orbit
-                {
-                    Effect.DroneCurrentAngle += Effect.DroneOrbitSpeed * DroneDeltaTime;
-                    float Rad = FMath::DegreesToRadians(Effect.DroneCurrentAngle);
-                    
-                    FVector TargetOffset = Effect.DroneOffset;
-                    TargetOffset.X = FMath::Cos(Rad) * Effect.DroneOrbitRadius.X;
-                    TargetOffset.Y = FMath::Sin(Rad) * Effect.DroneOrbitRadius.Y;
-                    
-                    // Use interpolation for smoother movement during orbit
-                    Effect.DroneOffset = FMath::VInterpTo(Effect.DroneOffset, TargetOffset, DroneDeltaTime, Effect.DroneInterpSpeed);
-
-                    // Compute world rotation relative to building
-                    // We want the drone to face "forward" in its orbit
-                    FRotator TargetRot = FRotator(0.f, Effect.DroneCurrentAngle + 90.f, 0.f);
-                    
-                    // DroneRotation is relative to Actor.
-                    Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
-
-                    float EstimatedTime = Effect.DroneTargetAngle / Effect.DroneOrbitSpeed;
-                    if (Effect.DroneTimer >= EstimatedTime) {
-                        Effect.DroneStage = 2;
-                    }
-                }
-                break;
-                case 2: // Focus
-                {
-                    FVector Direction = -Effect.DroneOffset;
-                    Direction.Z = 0.f;
-                    FRotator TargetRot = Direction.Rotation();
-                    Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
-
-                    if (Effect.DroneTimer >= DroneFocusDuration) {
-                        Effect.DroneStage = 3;
-                        // The scan height (bounce peak + settle) is derived from the build front on Stage-3 entry.
-                    }
-                }
-                break;
-                case 3: // Vertical Move — bounce up/down a few times, then settle at a random height
-                {
-                    const float SafeMinHeight = FMath::Max(DroneMinHeightAbs, Effect.DroneBuildingHeight * DroneMinHeightFraction);
-
-                    if (Effect.DroneTimer < Effect.DroneBounceDuration)
-                    {
-                        // Smooth sine bounce around the base height. Lowest point clamped above ground.
-                        const float Omega = 2.f * PI * Effect.DroneBounceCycles / FMath::Max(0.001f, Effect.DroneBounceDuration);
-                        const float BounceZ = Effect.DroneBounceBaseHeight + Effect.DroneBounceAmplitude * FMath::Sin(Omega * Effect.DroneTimer);
-                        Effect.DroneOffset.Z = FMath::Max(BounceZ, SafeMinHeight);
-                    }
-                    else
-                    {
-                        // Bounces finished: settle smoothly at the random target height (kept above ground).
-                        const float SettleZ = FMath::Max(Effect.DroneTargetHeight, SafeMinHeight);
-                        Effect.DroneOffset.Z = FMath::FInterpTo(Effect.DroneOffset.Z, SettleZ, DroneDeltaTime, Effect.DroneInterpSpeed);
-                    }
-
-                    FVector Direction = -Effect.DroneOffset;
-                    Direction.Z = 0.f;
-                    FRotator TargetRot = Direction.Rotation();
-                    Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
-
-                    // Transition only after the bounces AND a short settle window. Near the end of the
-                    // build, DON'T start another reorient/orbit loop (Stage 4 -> 1): stay in the vertical
-                    // move (keep hovering over the site, "weiterlaufen") so the drone doesn't fly off on a
-                    // fresh orbit right before finishing — the autonomous despawn check below then lifts it
-                    // straight into Stage 5 once DroneDespawnBuildFraction is reached.
-                    if (Effect.DroneTimer >= Effect.DroneBounceDuration + DroneSettleWindow &&
-                        DroneBuildProgress < DroneSkipReorientBuildFraction) {
-                        Effect.DroneStage = 4;
-                    }
-                }
-                break;
-                case 4: // Reorient
-                {
-                    FRotator TargetRot = FRotator(0.f, Effect.DroneCurrentAngle + 90.f, 0.f);
-                    Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
-
-                    if (Effect.DroneTimer >= DroneReorientDuration) {
-                        Effect.DroneStage = 1;
-                        Effect.DroneTargetAngle = FMath::FRandRange(DroneOrbitAngleMin, DroneOrbitAngleMax);
-                    }
-                }
-                break;
-                case 5: // Despawn — rise upward and fly out of sight
-                {
-                    // Interpolate toward a FIXED, high target Z so the remaining distance stays large and
-                    // the ascent keeps moving (recomputing a target just above the current Z would make
-                    // VInterpTo crawl). Speed / rise-height / duration are editable on the processor so the
-                    // exit can be tuned slower (DroneDespawnAscentSpeed) and started later
-                    // (DroneDespawnBuildFraction).
-                    const float DespawnTargetZ = Effect.DroneSpawnHeight + DroneDespawnRiseHeight; // far above the scene
-                    Effect.DroneOffset.Z = FMath::FInterpTo(Effect.DroneOffset.Z, DespawnTargetZ, DroneDeltaTime, DroneDespawnAscentSpeed);
-
-                    FRotator CurrentRot = Effect.DroneRotation.Rotator();
-                    CurrentRot.Pitch = FMath::FInterpTo(CurrentRot.Pitch, 90.f, DroneDeltaTime, Effect.DroneRotationSpeed + DroneDespawnPitchSpeedBonus);
-                    Effect.DroneRotation = CurrentRot.Quaternion();
-
-                    if (Effect.DroneTimer >= DroneDespawnDuration) {
-                        Effect.bDroneEnabled = false;
-                    }
-                }
-                break;
-                }
-
-                // Autonome Despawn Erkennung. This is the authoritative trigger for the VISIBLE fly-up
-                // (Effect.DroneStage is never synced from the actor's Rep_DroneStage; CurrentBuildTime is
-                // replicated so this runs on every machine). Raise DroneDespawnBuildFraction to make the
-                // drone leave later.
-                if (Effect.DroneStage < 5 && DroneCU && DroneCU->WorkArea && DroneCU->WorkArea->BuildTime > 0.f &&
-                    DroneBuildProgress > DroneDespawnBuildFraction) {
-                    Effect.DroneStage = 5;
-                }
-
-                // Interpolate visual representation to match the simulated authoritative state
-                // This smooths out any jitter from replication or physics-sync
-                if (Effect.DroneVisualOffset.IsZero()) {
-                    Effect.DroneVisualOffset = Effect.DroneOffset;
-                    Effect.DroneVisualRotation = Effect.DroneRotation;
-                } else {
-                    Effect.DroneVisualOffset = FMath::VInterpTo(Effect.DroneVisualOffset, Effect.DroneOffset, DroneDeltaTime, Effect.DroneInterpSpeed);
-                    Effect.DroneVisualRotation = FMath::QInterpTo(Effect.DroneVisualRotation, Effect.DroneRotation, DroneDeltaTime, Effect.DroneRotationSpeed);
-                }
-
-                Effect.DroneTimer += DroneDeltaTime;
+                UpdateConstructionDrone(Effect, ActorList[i], Context);
             }
 
             // 3. Apply everything to instances
@@ -1261,3 +715,682 @@ void UMassUnitVisualTweenProcessor::Execute(FMassEntityManager& EntityManager, F
         }
     }));
 }
+
+// Execute step (22.12.2026, moved out unchanged): Reads the VertexTurret / VertexTurrets3D / VertexAim settings from the actor once.
+void UMassUnitVisualTweenProcessor::ReadVertexTurretSettings(FMassVisualEffectFragment& Effect, const FMassActorFragment& ActorFragment)
+{
+    Effect.bVertexTurretRead = true;
+    const AActor* TurretActor = ActorFragment.Get();
+    if (const UMassActorBindingComponent* Binding = TurretActor ? TurretActor->FindComponentByClass<UMassActorBindingComponent>() : nullptr) {
+        const FMassVertexTurretSettings& Settings = Binding->VertexTurret;
+        Effect.bVertexTurretEnabled = Settings.bEnabled;
+        Effect.VertexTurretPivot = Settings.Pivot;
+        Effect.VertexTurretCustomDataIndex = Settings.CustomDataIndex;
+        Effect.VertexTurretDuration = Settings.TurnDuration;
+        Effect.VertexTurretEaseExp = Settings.EaseExponent;
+        Effect.VertexTurretOffset = Settings.YawOffsetDegrees;
+        Effect.bVertexTurretReturnToFront = Settings.bReturnToFrontWithoutTarget;
+        Effect.bDriveValueEnabled = Settings.bWriteDriveValue;
+        Effect.DriveCustomDataIndex = Settings.DriveCustomDataIndex;
+        Effect.DriveSpeedForFull = Settings.DriveSpeedForFull;
+
+        const FMassThrusterEffectSettings& Thruster = Binding->ThrusterEffects;
+        Effect.bThrusterEnabled = Thruster.bEnabled && Thruster.ComponentNames.Num() > 0;
+        Effect.ThrusterIgniteSpeed = Thruster.IgniteSpeed;
+        Effect.ThrusterExtinguishSpeed = FMath::Min(Thruster.ExtinguishSpeed, Thruster.IgniteSpeed);
+        Effect.NumThrusterComponents = 0;
+        if (Effect.bThrusterEnabled) {
+            TInlineComponentArray<USceneComponent*> SceneComps(TurretActor);
+            for (USceneComponent* Comp : SceneComps) {
+                if (Comp && Effect.NumThrusterComponents < FMassVisualEffectFragment::MaxThrusterComps
+                    && Thruster.ComponentNames.Contains(Comp->GetFName())) {
+                    Effect.ThrusterComponents[Effect.NumThrusterComponents++] = Comp;
+                }
+            }
+            Effect.bThrusterEnabled = Effect.NumThrusterComponents > 0;
+        }
+
+        const FMassVertexTurrets3DSettings& Turrets3D = Binding->VertexTurrets3D;
+        Effect.NumVertexTurrets3D = Turrets3D.bEnabled
+            ? FMath::Min(Turrets3D.Turrets.Num(), FMassVisualEffectFragment::MaxVertexTurrets3D) : 0;
+        Effect.VertexTurrets3DFirstIndex = Turrets3D.FirstCustomDataIndex;
+        Effect.VertexTurrets3DDuration = Turrets3D.TurnDuration;
+        Effect.VertexTurrets3DHoldAim = Turrets3D.HoldAimSeconds;
+        Effect.bVertexTurrets3DReturnToFront = Turrets3D.bReturnToFrontWithoutTarget;
+        for (int32 t = 0; t < Effect.NumVertexTurrets3D; ++t) {
+            const FMassVertexTurret3D& Turret = Turrets3D.Turrets[t];
+            Effect.VertexTurret3DPivot[t] = Turret.Pivot;
+            Effect.VertexTurret3DFilter[t] = static_cast<uint8>(Turret.TargetFilter);
+            Effect.VertexTurret3DPitchLimits[t] = FVector2f(FMath::Min(Turret.MinPitch, Turret.MaxPitch), FMath::Max(Turret.MinPitch, Turret.MaxPitch));
+            Effect.bVertexTurret3DSpeedPitch[t] = Turret.bPitchBySpeed;
+            Effect.NumVertexTurret3DComps[t] = 0;
+            if (Turret.AttachedComponents.Num() > 0) {
+                TInlineComponentArray<USceneComponent*> TurretComps(TurretActor);
+                for (USceneComponent* Comp : TurretComps) {
+                    int32& NumComps = Effect.NumVertexTurret3DComps[t];
+                    if (Comp && NumComps < FMassVisualEffectFragment::MaxTurret3DComps
+                        && Turret.AttachedComponents.Contains(Comp->GetFName())) {
+                        Effect.VertexTurret3DComps[t][NumComps] = Comp;
+                        Effect.VertexTurret3DCompStartLoc[t][NumComps] = Comp->GetRelativeLocation();
+                        Effect.VertexTurret3DCompStartRot[t][NumComps] = Comp->GetRelativeRotation();
+                        ++NumComps;
+                    }
+                }
+            }
+            Effect.VertexTurret3DSpeedPitch[t] = FVector3f(Turret.SpeedPitchAtStand, FMath::Max(1.f, Turret.SpeedForLevel), Turret.SpeedPitchTurnDuration);
+        }
+
+        // Arm / weapon pitch: only shooters that can also hit the air.
+        const FMassVertexAimSettings& Aim = Binding->VertexAim;
+        const AUnitBase* AimUnit = Cast<AUnitBase>(TurretActor);
+        Effect.bVertexAimEnabled = Aim.bEnabled && AimUnit && AimUnit->UseProjectile && !AimUnit->CanOnlyAttackGround;
+        Effect.bVertexAimOnlyWhileAttacking = Aim.bOnlyWhileAttacking;
+        Effect.VertexAimPivot = Aim.Pivot;
+        Effect.VertexAimCustomDataIndex = Aim.CustomDataIndex;
+        Effect.VertexAimPitchLimits = FVector2f(FMath::Min(Aim.MinPitch, Aim.MaxPitch), FMath::Max(Aim.MinPitch, Aim.MaxPitch));
+        Effect.VertexAimDuration = Aim.TurnDuration;
+        Effect.VertexAimHold = Aim.HoldAimSeconds;
+
+        const FMassBodySwaySettings& Sway = Binding->BodySway;
+        Effect.bBodySwayEnabled = Sway.bEnabled;
+        Effect.bBodySwayHover = Sway.bHover;
+        Effect.BodySwayIndex = Sway.CustomDataIndex;
+        Effect.BodySwayStandBob = Sway.StandBobHeight;
+        Effect.BodySwayMoveBob = Sway.MoveBobHeight;
+        Effect.BodySwayBobCycles = Sway.BobCyclesPerSecond;
+        Effect.BodySwayStandRoll = Sway.StandRollDegrees;
+        Effect.BodySwayMoveRoll = Sway.MoveRollDegrees;
+        Effect.BodySwayRollCycles = Sway.RollCyclesPerSecond;
+        Effect.BodySwayAccelTilt = Sway.AccelTiltDegrees;
+        Effect.BodySwayMaxTilt = Sway.MaxTiltDegrees;
+        Effect.BodySwayTerrainWobble = Sway.TerrainWobbleDegrees;
+        Effect.BodySwaySpeedForFull = FMath::Max(1.f, Sway.SpeedForFull);
+        Effect.BodySwayDecalStandSpeed = Sway.DecalPulseStand;
+        Effect.BodySwayDecalMoveSpeed = Sway.DecalPulseMove;
+        Effect.BodySwayRecoilDegrees = Sway.RecoilDegrees;
+        Effect.BodySwayRecoilReturn = FMath::Max(0.1f, Sway.RecoilReturnSpeed);
+        Effect.BodySwayTurnBank = Sway.TurnBankDegrees;
+        Effect.BodySwayTurnAngleForFull = FMath::Max(1.f, Sway.TurnAngleForFullBank);
+        Effect.BodySwayPhase = FMath::FRandRange(0.f, 100.f);
+        if (const AMassUnitBase* SwayUnit = Cast<AMassUnitBase>(TurretActor)) {
+            const float SwayScale = SwayUnit->ISMComponent ? SwayUnit->ISMComponent->GetRelativeScale3D().Z : 1.f;
+            Effect.BodySwayUnitScale = SwayScale > KINDA_SMALL_NUMBER ? 1.f / SwayScale : 1.f;
+            const float MeshYaw = SwayUnit->ISMComponent ? FMath::DegreesToRadians(SwayUnit->ISMComponent->GetRelativeRotation().Yaw) : 0.f;
+            Effect.BodySwayMeshYawCos = FMath::Cos(MeshYaw);
+            Effect.BodySwayMeshYawSin = FMath::Sin(MeshYaw);
+        }
+    }
+    // Cast oscillation of a part baked into the main mesh (ring): custom data instead of an ISM.
+    if (const AMassUnitBase* OscUnit = Cast<AMassUnitBase>(TurretActor)) {
+        Effect.bCastOscVertexMode = OscUnit->CastOscillation.bEnabled && OscUnit->CastOscillation.bVertexInMainMesh;
+        Effect.CastOscVertexIndex = OscUnit->CastOscillation.VertexCustomDataIndex;
+        const float MeshScale = OscUnit->ISMComponent ? OscUnit->ISMComponent->GetRelativeScale3D().Z : 1.f;
+        Effect.CastOscVertexUnitScale = MeshScale > KINDA_SMALL_NUMBER ? 1.f / MeshScale : 1.f;
+    }
+
+}
+
+// Execute step (22.12.2026, moved out unchanged): Body sway: hover bob, acceleration tilt, terrain wobble, recoil, turn bank, hover pad decal.
+void UMassUnitVisualTweenProcessor::UpdateBodySway(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, const FMassActorFragment& ActorFragment)
+{
+	auto WriteInstanceCustomData = [&Visual](int32 Index, float Value) { WriteVisualInstanceCustomData(Visual, Index, Value); };
+    const FVector SwayLocation = EntityTransform.GetLocation();
+    float RawSpeed = 0.f;
+    if (!Effect.BodySwayLastLocation.IsZero()) {
+        RawSpeed = FVector::Dist2D(SwayLocation, Effect.BodySwayLastLocation) / DeltaTime;
+    }
+    Effect.BodySwayLastLocation = SwayLocation;
+    RawSpeed = FMath::Min(RawSpeed, Effect.BodySwaySpeedForFull * 3.f); // a teleport is no acceleration
+    const float PrevSpeed = Effect.BodySwaySpeed;
+    // ~0.25 s: the stepping network position on a client must not read as shaking.
+    Effect.BodySwaySpeed = FMath::FInterpTo(Effect.BodySwaySpeed, RawSpeed, DeltaTime, 4.f);
+    const float Accel = (Effect.BodySwaySpeed - PrevSpeed) / DeltaTime;
+    const float WantedTilt = FMath::Clamp(-Accel / Effect.BodySwaySpeedForFull * Effect.BodySwayAccelTilt,
+        -Effect.BodySwayMaxTilt, Effect.BodySwayMaxTilt);
+    Effect.BodySwayTilt = FMath::FInterpTo(Effect.BodySwayTilt, WantedTilt, DeltaTime, 3.f);
+
+    const float MoveAlpha = FMath::Clamp(Effect.BodySwaySpeed / Effect.BodySwaySpeedForFull, 0.f, 1.f);
+    Effect.BodySwayClock += DeltaTime;
+    const float T = Effect.BodySwayClock + Effect.BodySwayPhase;
+    float Height = 0.f, Pitch = Effect.BodySwayTilt, Roll = 0.f;
+    if (Effect.bBodySwayHover) {
+        const float Bob = FMath::Lerp(Effect.BodySwayStandBob, Effect.BodySwayMoveBob, MoveAlpha);
+        const float RollAmp = FMath::Lerp(Effect.BodySwayStandRoll, Effect.BodySwayMoveRoll, MoveAlpha);
+        Height = Bob * FMath::Sin(2.f * PI * Effect.BodySwayBobCycles * T);
+        Roll = RollAmp * FMath::Sin(2.f * PI * Effect.BodySwayRollCycles * T + 1.3f);
+        Pitch += 0.35f * RollAmp * FMath::Sin(2.f * PI * Effect.BodySwayRollCycles * 0.73f * T + 0.4f);
+    }
+    if (Effect.BodySwayTerrainWobble > 0.f && MoveAlpha > 0.01f) {
+        // Two detuned sines per axis = irregular bumps; frequency grows with the speed.
+        const float W = Effect.BodySwayTerrainWobble * MoveAlpha;
+        const float F = 1.5f + 2.5f * MoveAlpha;
+        Pitch += W * (0.6f * FMath::Sin(2.f * PI * F * T) + 0.4f * FMath::Sin(2.f * PI * F * 1.73f * T + 2.1f));
+        Roll += W * (0.6f * FMath::Sin(2.f * PI * F * 0.81f * T + 0.7f) + 0.4f * FMath::Sin(2.f * PI * F * 2.31f * T));
+        Height += 0.6f * W * FMath::Sin(2.f * PI * F * 1.37f * T + 1.1f);
+    }
+    // Recoil: the kick lands at once, then springs back.
+    if (!Effect.BodySwayRecoilPending.IsNearlyZero()) {
+        const float MaxRecoil = Effect.BodySwayRecoilDegrees * 1.5f; // a salvo must not tip it over
+        Effect.BodySwayRecoil += Effect.BodySwayRecoilPending;
+        Effect.BodySwayRecoil.X = FMath::Clamp(Effect.BodySwayRecoil.X, -MaxRecoil, MaxRecoil);
+        Effect.BodySwayRecoil.Y = FMath::Clamp(Effect.BodySwayRecoil.Y, -MaxRecoil, MaxRecoil);
+        Effect.BodySwayRecoilPending = FVector2f::ZeroVector;
+    } else if (!Effect.BodySwayRecoil.IsNearlyZero(0.01f)) {
+        const float Decay = FMath::Clamp(DeltaTime * Effect.BodySwayRecoilReturn, 0.f, 1.f);
+        Effect.BodySwayRecoil *= (1.f - Decay);
+    } else {
+        Effect.BodySwayRecoil = FVector2f::ZeroVector;
+    }
+    Pitch += Effect.BodySwayRecoil.X;
+    Roll += Effect.BodySwayRecoil.Y;
+    // Banking into turns: right turn (yaw grows) = right side (+Y) down = negative roll. Units turn
+    // within a frame or two, so the bank follows a heading that trails the yaw (~1 s), not the turn rate.
+    if (Effect.BodySwayTurnBank > 0.f) {
+        const float Yaw = EntityTransform.GetRotation().Rotator().Yaw;
+        if (!Effect.bBodySwayYawValid) {
+            Effect.BodySwayHeading = Yaw;
+            Effect.bBodySwayYawValid = true;
+        }
+        const float Gap = FMath::FindDeltaAngleDegrees(Effect.BodySwayHeading, Yaw);
+        Effect.BodySwayHeading = FRotator::NormalizeAxis(Effect.BodySwayHeading
+            + Gap * FMath::Clamp(DeltaTime * 2.5f, 0.f, 1.f));
+        // Gap of TurnAngleForFullBank degrees = full bank.
+        const float WantedBank = FMath::Clamp(Gap / Effect.BodySwayTurnAngleForFull, -1.f, 1.f)
+            * Effect.BodySwayTurnBank * FMath::Max(MoveAlpha, 0.5f);
+        Effect.BodySwayBank = FMath::FInterpTo(Effect.BodySwayBank, WantedBank, DeltaTime, 6.f);
+        Roll -= Effect.BodySwayBank;
+    }
+    // Actor frame -> mesh frame (ISM yawed in the BP). As a tilt vector (how far +X / +Y sink):
+    // (Pitch, -Roll); rotated by -MeshYaw.
+    {
+        const float C = Effect.BodySwayMeshYawCos, S = Effect.BodySwayMeshYawSin;
+        const float TiltX = Pitch, TiltY = -Roll;
+        Pitch = C * TiltX + S * TiltY;
+        Roll = -(-S * TiltX + C * TiltY);
+    }
+    const FVector3f SwayWanted(Height * Effect.BodySwayUnitScale, Pitch, Roll);
+    if (!SwayWanted.Equals(Effect.BodySwayWritten, 0.01f)) {
+        WriteInstanceCustomData(Effect.BodySwayIndex, SwayWanted.X);
+        WriteInstanceCustomData(Effect.BodySwayIndex + 1, SwayWanted.Y);
+        WriteInstanceCustomData(Effect.BodySwayIndex + 2, SwayWanted.Z);
+        Effect.BodySwayWritten = SwayWanted;
+    }
+
+    // Hover pad decal: one phase for all four pads, slower while standing.
+    if (!Effect.bBodySwayDecalSearched) {
+        Effect.bBodySwayDecalSearched = true;
+        if (AActor* DecalActor = const_cast<AActor*>(ActorFragment.Get())) {
+            TInlineComponentArray<UDecalComponent*> Decals(DecalActor);
+            for (UDecalComponent* Decal : Decals) {
+                if (Decal && Decal->GetFName() == TEXT("HoverPodDecal")) {
+                    Effect.BodySwayDecalMID = Decal->CreateDynamicMaterialInstance();
+                    break;
+                }
+            }
+        }
+    }
+    if (UMaterialInstanceDynamic* DecalMID = Effect.BodySwayDecalMID.Get()) {
+        Effect.BodySwayDecalPhase += DeltaTime * FMath::Lerp(Effect.BodySwayDecalStandSpeed, Effect.BodySwayDecalMoveSpeed, MoveAlpha);
+        Effect.BodySwayDecalPhase = FMath::Fmod(Effect.BodySwayDecalPhase, 1000.f);
+        DecalMID->SetScalarParameterValue(TEXT("PulsePhase"), Effect.BodySwayDecalPhase);
+    }
+
+}
+
+// Execute step (22.12.2026, moved out unchanged): Single vertex turret: yaw toward the target (or back to front).
+void UMassUnitVisualTweenProcessor::UpdateVertexTurret(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, FMassEntityManager& EntityManager, const FMassActorFragment& ActorFragment, FMassEntityHandle TargetEntity)
+{
+	auto WriteInstanceCustomData = [&Visual](int32 Index, float Value) { WriteVisualInstanceCustomData(Visual, Index, Value); };
+    bool bHasWantedYaw = false;
+    float WantedYaw = 0.f;
+    if (EntityManager.IsEntityActive(TargetEntity)) {
+        if (const FTransformFragment* TargetXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetEntity)) {
+            FVector ToTarget = TargetXf->GetTransform().GetLocation() - EntityTransform.TransformPosition(Effect.VertexTurretPivot);
+            ToTarget.Z = 0.f;
+            if (ToTarget.SizeSquared() > 25.f) {
+                WantedYaw = FMath::FindDeltaAngleDegrees(EntityTransform.GetRotation().Rotator().Yaw,
+                    ToTarget.Rotation().Yaw + Effect.VertexTurretOffset);
+                bHasWantedYaw = true;
+            }
+        }
+    }
+    else if (Effect.bVertexTurretReturnToFront) {
+        bHasWantedYaw = true; // back to the front (0 degrees)
+    }
+    if (bHasWantedYaw) {
+        float Alpha = 1.f;
+        if (Effect.VertexTurretDuration > 0.f) {
+            Alpha = FMath::Clamp(DeltaTime / Effect.VertexTurretDuration, 0.f, 1.f);
+            if (!FMath::IsNearlyEqual(Effect.VertexTurretEaseExp, 1.f)) {
+                Alpha = FMath::Pow(Alpha, Effect.VertexTurretEaseExp);
+            }
+        }
+        Effect.VertexTurretYaw = FRotator::NormalizeAxis(Effect.VertexTurretYaw
+            + FMath::FindDeltaAngleDegrees(Effect.VertexTurretYaw, WantedYaw) * Alpha);
+    }
+    if (CVarTurret3DDiag.GetValueOnGameThread() != 0) {
+        const AActor* DiagActor = ActorFragment.Get();
+        const float DiagNow = DiagActor && DiagActor->GetWorld() ? DiagActor->GetWorld()->GetTimeSeconds() : 0.f;
+        if (DiagNow >= Effect.VertexTurretNextDiagTime) {
+            Effect.VertexTurretNextDiagTime = DiagNow + 0.5f;
+        }
+    }
+    // No target (and no bReturnToFrontWithoutTarget): hold the last angle (like the yaw chase).
+    if (FMath::Abs(Effect.VertexTurretYaw - Effect.VertexTurretYawWritten) > 0.05f) {
+        WriteInstanceCustomData(Effect.VertexTurretCustomDataIndex, Effect.VertexTurretYaw);
+        Effect.VertexTurretYawWritten = Effect.VertexTurretYaw;
+    }
+    // The attack effect (Niagara_A, e.g. a flamethrower) belongs to the turret: while it is shown it keeps
+    // its start offset, turned with the turret around the pivot. Relative to the root = actor space.
+    if (const AMassUnitBase* TurretUnit = Cast<AMassUnitBase>(ActorFragment.Get())) {
+        UNiagaraComponent* AttackEffect = TurretUnit->Niagara_A;
+        if (AttackEffect && !AttackEffect->bHiddenInGame) {
+            const FQuat TurretQuat(FVector::UpVector, FMath::DegreesToRadians(Effect.VertexTurretYaw));
+            const FTransform& Start = TurretUnit->Niagara_A_Start_Transform;
+            AttackEffect->SetRelativeLocationAndRotation(
+                Effect.VertexTurretPivot + TurretQuat.RotateVector(Start.GetLocation() - Effect.VertexTurretPivot),
+                TurretQuat * Start.GetRotation());
+        }
+    }
+
+}
+
+// Execute step (22.12.2026, moved out unchanged): Ball turrets (VertexTurrets3D): yaw + pitch per turret toward the aim point.
+void UMassUnitVisualTweenProcessor::UpdateVertexTurrets3D(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, FMassEntityManager& EntityManager, const FMassActorFragment& ActorFragment, FMassAgentCharacteristicsFragment& CharFragment, FMassEntityHandle TargetEntity)
+{
+	auto WriteInstanceCustomData = [&Visual](int32 Index, float Value) { WriteVisualInstanceCustomData(Visual, Index, Value); };
+    const FMassAgentCharacteristicsFragment& OwnChar = CharFragment;
+    FVector Origin = EntityTransform.GetLocation();
+    Origin.Z = OwnChar.LastGroundLocation + (OwnChar.bIsFlying ? OwnChar.FlyHeight : OwnChar.CapsuleHeight);
+    const FQuat HullRotation = EntityTransform.GetRotation();
+
+    bool bHasAimTarget = false;
+    bool bTargetFlying = false;
+    FVector AimPoint = FVector::ZeroVector;
+    if (EntityManager.IsEntityActive(TargetEntity)) {
+        if (const FTransformFragment* TargetXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetEntity)) {
+            AimPoint = TargetXf->GetTransform().GetLocation();
+            if (const FMassAgentCharacteristicsFragment* TargetChar = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetEntity)) {
+                bTargetFlying = TargetChar->bIsFlying;
+                AimPoint.Z = TargetChar->LastGroundLocation + (TargetChar->bIsFlying ? TargetChar->FlyHeight : TargetChar->CapsuleHeight);
+            }
+            bHasAimTarget = true;
+        }
+    }
+    // A cast that aims one turret at a point (AMassUnitBase::MulticastAimTurretsAt, e.g. Sovereign Strike).
+    int32 OnlyTurret = INDEX_NONE;
+    if (const AMassUnitBase* OverrideUnit = Cast<AMassUnitBase>(ActorFragment.Get());
+        OverrideUnit && OverrideUnit->TurretAimOverrideTurret != INDEX_NONE && OverrideUnit->GetWorld()
+        && OverrideUnit->GetWorld()->GetTimeSeconds() < OverrideUnit->TurretAimOverrideUntil) {
+        AimPoint = OverrideUnit->TurretAimOverridePoint;
+        bTargetFlying = false;
+        bHasAimTarget = true;
+        OnlyTurret = OverrideUnit->TurretAimOverrideTurret;
+    }
+    const bool bLiveTarget = bHasAimTarget;
+    Effect.VertexTurrets3DClock += DeltaTime;
+    if (bHasAimTarget) {
+        Effect.VertexTurrets3DLastAimTime = Effect.VertexTurrets3DClock;
+        Effect.VertexTurrets3DLastAimPoint = AimPoint;
+        Effect.bVertexTurrets3DLastTargetFlying = bTargetFlying;
+    }
+    else if (Effect.VertexTurrets3DClock - Effect.VertexTurrets3DLastAimTime < Effect.VertexTurrets3DHoldAim) {
+        AimPoint = Effect.VertexTurrets3DLastAimPoint;
+        bTargetFlying = Effect.bVertexTurrets3DLastTargetFlying;
+        bHasAimTarget = true;
+    }
+
+    if (Visual.VisualInstances.Num() > 0) {
+        const FMassUnitVisualInstance& First = Visual.VisualInstances[0];
+        if (First.TargetISM.Get() != Effect.VertexTurrets3DISM || First.InstanceIndex != Effect.VertexTurrets3DInstance) {
+            Effect.VertexTurrets3DISM = First.TargetISM.Get();
+            Effect.VertexTurrets3DInstance = First.InstanceIndex;
+            for (int32 t = 0; t < Effect.NumVertexTurrets3D; ++t) {
+                Effect.VertexTurret3DWritten[t] = FVector2f(-1000.f);
+            }
+        }
+    }
+
+    float Alpha = 1.f;
+    if (Effect.VertexTurrets3DDuration > 0.f) {
+        Alpha = FMath::Clamp(DeltaTime / Effect.VertexTurrets3DDuration, 0.f, 1.f);
+    }
+    // Swivelling engines (bPitchBySpeed): horizontal speed, smoothed like the drive value (~0.3 s), and
+    // "in the air" = hull clearly above the ground (also while it sinks to land / rises after take-off).
+    const FVector SpeedLocation = EntityTransform.GetLocation();
+    if (DeltaTime > 0.f) {
+        const float RawSpeed = Effect.VertexTurrets3DLastLocation.IsZero() ? 0.f
+            : FVector::Dist2D(SpeedLocation, Effect.VertexTurrets3DLastLocation) / DeltaTime;
+        Effect.VertexTurrets3DSpeed = FMath::FInterpTo(Effect.VertexTurrets3DSpeed, FMath::Min(RawSpeed, 5000.f), DeltaTime, 3.f);
+    }
+    Effect.VertexTurrets3DLastLocation = SpeedLocation;
+    const bool bAirborne = SpeedLocation.Z - (OwnChar.LastGroundLocation + OwnChar.CapsuleHeight) > 40.f;
+    uint8 AimMask = 0;
+    for (int32 t = 0; t < Effect.NumVertexTurrets3D; ++t) {
+        if (Effect.bVertexTurret3DSpeedPitch[t]) {
+            const FVector3f& Drive = Effect.VertexTurret3DSpeedPitch[t];
+            const float WantedPitch = bAirborne
+                ? Drive.X * (1.f - FMath::Clamp(Effect.VertexTurrets3DSpeed / Drive.Y, 0.f, 1.f)) : 0.f;
+            const float PitchAlpha = Drive.Z > 0.f ? FMath::Clamp(DeltaTime / Drive.Z, 0.f, 1.f) : 1.f;
+            FVector2f& Angles = Effect.VertexTurret3DAngles[t];
+            Angles.X = 0.f;
+            Angles.Y += (WantedPitch - Angles.Y) * PitchAlpha;
+            FVector2f& Written = Effect.VertexTurret3DWritten[t];
+            if (FMath::Abs(Angles.X - Written.X) > 0.05f || FMath::Abs(Angles.Y - Written.Y) > 0.05f) {
+                WriteInstanceCustomData(Effect.VertexTurrets3DFirstIndex + 2 * t, Angles.X);
+                WriteInstanceCustomData(Effect.VertexTurrets3DFirstIndex + 2 * t + 1, Angles.Y);
+                Written = Angles;
+                // Attached components (engine flames) turn with the part: same order as the material
+                // (pitch about Y, then yaw about Z) around the actor-space pivot.
+                const FQuat TurnQuat = FRotator(Angles.Y, Angles.X, 0.f).Quaternion();
+                const FVector& Pivot = Effect.VertexTurret3DPivot[t];
+                for (int32 c = 0; c < Effect.NumVertexTurret3DComps[t]; ++c) {
+                    if (USceneComponent* Comp = Effect.VertexTurret3DComps[t][c].Get()) {
+                        const FVector& StartLoc = Effect.VertexTurret3DCompStartLoc[t][c];
+                        Comp->SetRelativeLocationAndRotation(Pivot + TurnQuat.RotateVector(StartLoc - Pivot),
+                            TurnQuat * Effect.VertexTurret3DCompStartRot[t][c].Quaternion());
+                    }
+                }
+            }
+            continue;
+        }
+        const EMassTurretTargetFilter Filter = static_cast<EMassTurretTargetFilter>(Effect.VertexTurret3DFilter[t]);
+        const bool bMatches = bHasAimTarget && (OnlyTurret == INDEX_NONE ? (Filter == EMassTurretTargetFilter::Any
+            || (Filter == EMassTurretTargetFilter::FlyingOnly) == bTargetFlying) : t == OnlyTurret);
+        bool bHasWanted = false;
+        FVector2f Wanted = FVector2f::ZeroVector;
+        if (bMatches) {
+            const FVector PivotWorld = Origin + HullRotation.RotateVector(Effect.VertexTurret3DPivot[t]);
+            const FVector Local = HullRotation.UnrotateVector(AimPoint - PivotWorld);
+            if (Local.SizeSquared() > 25.f) {
+                const FVector2f& Limits = Effect.VertexTurret3DPitchLimits[t];
+                Wanted.X = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
+                Wanted.Y = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Local.Z, Local.Size2D())), Limits.X, Limits.Y);
+                bHasWanted = true;
+                AimMask |= (1 << t);
+            }
+        }
+        else if (Effect.bVertexTurrets3DReturnToFront) {
+            bHasWanted = true;
+        }
+        FVector2f& Angles = Effect.VertexTurret3DAngles[t];
+        if (bHasWanted) {
+            Angles.X = FRotator::NormalizeAxis(Angles.X + FMath::FindDeltaAngleDegrees(Angles.X, Wanted.X) * Alpha);
+            Angles.Y = Angles.Y + (Wanted.Y - Angles.Y) * Alpha;
+        }
+        FVector2f& Written = Effect.VertexTurret3DWritten[t];
+        if (FMath::Abs(Angles.X - Written.X) > 0.05f || FMath::Abs(Angles.Y - Written.Y) > 0.05f) {
+            WriteInstanceCustomData(Effect.VertexTurrets3DFirstIndex + 2 * t, Angles.X);
+            WriteInstanceCustomData(Effect.VertexTurrets3DFirstIndex + 2 * t + 1, Angles.Y);
+            Written = Angles;
+        }
+    }
+    Effect.VertexTurrets3DAimMask = AimMask;
+    if (CVarTurret3DDiag.GetValueOnGameThread() > 0 && Effect.VertexTurrets3DClock >= Effect.VertexTurrets3DNextDiagTime) {
+        Effect.VertexTurrets3DNextDiagTime = Effect.VertexTurrets3DClock + 0.5f;
+        const AActor* DiagActor = ActorFragment.Get();
+    }
+
+}
+
+// Execute step (22.12.2026, moved out unchanged): Vertex aim: weapon pitch toward the target while attacking.
+void UMassUnitVisualTweenProcessor::UpdateVertexAim(FMassVisualEffectFragment& Effect, FMassUnitVisualFragment& Visual, const FTransform& EntityTransform, float DeltaTime, FMassEntityManager& EntityManager, const FMassActorFragment& ActorFragment, FMassAgentCharacteristicsFragment& CharFragment, FMassEntityHandle TargetEntity, FMassExecutionContext& Context)
+{
+	auto WriteInstanceCustomData = [&Visual](int32 Index, float Value) { WriteVisualInstanceCustomData(Visual, Index, Value); };
+    const FMassAgentCharacteristicsFragment& OwnChar = CharFragment;
+    FVector Origin = EntityTransform.GetLocation();
+    Origin.Z = OwnChar.LastGroundLocation + (OwnChar.bIsFlying ? OwnChar.FlyHeight : OwnChar.CapsuleHeight);
+    const FQuat HullRotation = EntityTransform.GetRotation();
+    const bool bAttackPose = !Effect.bVertexAimOnlyWhileAttacking
+        || Context.DoesArchetypeHaveTag<FMassStateAttackTag>() || Context.DoesArchetypeHaveTag<FMassStatePauseTag>();
+
+    bool bHasAimTarget = false;
+    FVector AimPoint = FVector::ZeroVector;
+    if (EntityManager.IsEntityActive(TargetEntity)) {
+        if (const FTransformFragment* TargetXf = EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetEntity)) {
+            AimPoint = TargetXf->GetTransform().GetLocation();
+            if (const FMassAgentCharacteristicsFragment* TargetChar = EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetEntity)) {
+                AimPoint.Z = TargetChar->LastGroundLocation + (TargetChar->bIsFlying ? TargetChar->FlyHeight : TargetChar->CapsuleHeight);
+            }
+            bHasAimTarget = true;
+        }
+    }
+    const bool bLiveTarget = bHasAimTarget;
+    Effect.VertexAimClock += DeltaTime;
+    if (bHasAimTarget) {
+        Effect.VertexAimLastTime = Effect.VertexAimClock;
+        Effect.VertexAimLastPoint = AimPoint;
+    }
+    else if (Effect.VertexAimClock - Effect.VertexAimLastTime < Effect.VertexAimHold) {
+        AimPoint = Effect.VertexAimLastPoint;
+        bHasAimTarget = true;
+    }
+
+    float WantedPitch = 0.f;
+    if (bHasAimTarget && bAttackPose) {
+        const FVector PivotWorld = Origin + HullRotation.RotateVector(Effect.VertexAimPivot);
+        const FVector ToTarget = AimPoint - PivotWorld;
+        if (ToTarget.SizeSquared() > 25.f) {
+            WantedPitch = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(ToTarget.Z, ToTarget.Size2D())),
+                Effect.VertexAimPitchLimits.X, Effect.VertexAimPitchLimits.Y);
+        }
+    }
+    float Alpha = 1.f;
+    if (Effect.VertexAimDuration > 0.f) {
+        Alpha = FMath::Clamp(DeltaTime / Effect.VertexAimDuration, 0.f, 1.f);
+    }
+    Effect.VertexAimPitch += (WantedPitch - Effect.VertexAimPitch) * Alpha;
+
+    if (Visual.VisualInstances.Num() > 0) {
+        const FMassUnitVisualInstance& First = Visual.VisualInstances[0];
+        if (First.TargetISM.Get() != Effect.VertexAimISM || First.InstanceIndex != Effect.VertexAimInstance) {
+            Effect.VertexAimISM = First.TargetISM.Get();
+            Effect.VertexAimInstance = First.InstanceIndex;
+            Effect.VertexAimPitchWritten = -1000.f;
+        }
+    }
+    if (FMath::Abs(Effect.VertexAimPitch - Effect.VertexAimPitchWritten) > 0.05f) {
+        WriteInstanceCustomData(Effect.VertexAimCustomDataIndex, Effect.VertexAimPitch);
+        Effect.VertexAimPitchWritten = Effect.VertexAimPitch;
+    }
+    if (CVarTurret3DDiag.GetValueOnGameThread() > 0 && Effect.VertexAimClock >= Effect.VertexAimNextDiagTime) {
+        Effect.VertexAimNextDiagTime = Effect.VertexAimClock + 0.5f;
+        const AActor* DiagActor = ActorFragment.Get();
+    }
+
+}
+
+// Execute step (22.12.2026, moved out unchanged): Construction drone stages (scan, weld, orbit, despawn) of a construction unit.
+void UMassUnitVisualTweenProcessor::UpdateConstructionDrone(FMassVisualEffectFragment& Effect, const FMassActorFragment& ActorFragment, FMassExecutionContext& Context)
+{
+    float DroneDeltaTime = Context.GetDeltaTimeSeconds();
+
+    // Build progress (0..1) of this drone's construction site. Used to let the vertical scan
+    // band follow the build front (buildings rise bottom-up) and to trigger the despawn.
+    const AConstructionUnit* DroneCU = Cast<AConstructionUnit>(ActorFragment.Get());
+    float DroneBuildProgress = 1.f;
+    if (DroneCU && DroneCU->WorkArea && DroneCU->WorkArea->BuildTime > 0.f) {
+        DroneBuildProgress = FMath::Clamp(DroneCU->WorkArea->CurrentBuildTime / DroneCU->WorkArea->BuildTime, 0.f, 1.f);
+    }
+    // Scan ceiling (max scan height) stepped by which THIRD of the build TIME we are in:
+    //   first third  (0 .. 1/3)  -> Third1 * H
+    //   second third (1/3 .. 2/3)-> Third2 * H
+    //   last third   (2/3 .. 1)  -> Third3 * H
+    // The Stage-3 bounce peak sits at this ceiling and oscillates downward toward SafeMin.
+    float DroneCeilFrac = DroneThird3HeightFraction;
+    if (bDroneFollowBuildProgress) {
+        DroneCeilFrac = (DroneBuildProgress < (1.f / 3.f)) ? DroneThird1HeightFraction
+                      : (DroneBuildProgress < (2.f / 3.f)) ? DroneThird2HeightFraction
+                      :                                      DroneThird3HeightFraction;
+    }
+    const float DroneScanCeiling = FMath::Max(DroneTargetHeightMin, Effect.DroneBuildingHeight * DroneCeilFrac);
+
+    // Stage Transition Log
+    if (Effect.DroneStage != Effect.DroneLastStage) {
+        Effect.DroneTimer = 0.f;
+        Effect.DroneLastStage = Effect.DroneStage;
+        if (Effect.DroneStage == 0) {
+            Effect.DroneOffset = FVector(Effect.DroneOrbitRadius.X, 0.f, Effect.DroneSpawnHeight);
+            Effect.DroneRotation = FRotator(Effect.DroneSpawnPitch, 0.f, 0.f).Quaternion();
+            Effect.DroneVisualOffset = Effect.DroneOffset;
+            Effect.DroneVisualRotation = Effect.DroneRotation;
+            Effect.DroneCurrentAngle = 0.f;
+        }
+        else if (Effect.DroneStage == 3) {
+            const float SafeMin = FMath::Max(DroneMinHeightAbs, Effect.DroneBuildingHeight * DroneMinHeightFraction);
+            Effect.DroneBounceCycles   = FMath::FRandRange(DroneBounceCyclesMin, DroneBounceCyclesMax);
+            Effect.DroneBounceDuration = FMath::FRandRange(DroneBounceDurationMin, DroneBounceDurationMax);
+
+            // The bounce PEAK follows the build front (DroneScanCeiling, which rises with build
+            // progress): up to the middle at mid-build, up to the top at the end. The drone
+            // oscillates DOWNWARD from that peak toward SafeMin, scanning the just-built band.
+            // Amplitude spans a fraction of [SafeMin, BuildFront]; base is set so peak == BuildFront.
+            const float BuildFront = FMath::Max(SafeMin, DroneScanCeiling);
+            const float Amp = FMath::FRandRange(DroneBounceAmplitudeMinFraction, DroneBounceAmplitudeMaxFraction) * (BuildFront - SafeMin);
+            Effect.DroneBounceAmplitude  = Amp;
+            Effect.DroneBounceBaseHeight = BuildFront - Amp;             // peak (base + Amp) == build front
+            Effect.DroneTargetHeight     = Effect.DroneBounceBaseHeight; // settle at the bounce center
+        }
+    }
+
+    switch (Effect.DroneStage) {
+    case 0: // Spawn / Fly down
+    {
+        Effect.DroneOffset.Z = FMath::FInterpTo(Effect.DroneOffset.Z, Effect.DroneTargetHeight, DroneDeltaTime, Effect.DroneInterpSpeed);
+        FRotator CurrentRot = Effect.DroneRotation.Rotator();
+        CurrentRot.Pitch = FMath::FInterpTo(CurrentRot.Pitch, 90.f, DroneDeltaTime, Effect.DroneRotationSpeed);
+        Effect.DroneRotation = CurrentRot.Quaternion();
+
+        if (Effect.DroneTimer >= DroneFlyDownDuration) {
+            Effect.DroneStage = 1;
+            Effect.DroneTargetAngle = FMath::FRandRange(DroneOrbitAngleMin, DroneOrbitAngleMax);
+        }
+    }
+    break;
+    case 1: // Orbit
+    {
+        Effect.DroneCurrentAngle += Effect.DroneOrbitSpeed * DroneDeltaTime;
+        float Rad = FMath::DegreesToRadians(Effect.DroneCurrentAngle);
+        
+        FVector TargetOffset = Effect.DroneOffset;
+        TargetOffset.X = FMath::Cos(Rad) * Effect.DroneOrbitRadius.X;
+        TargetOffset.Y = FMath::Sin(Rad) * Effect.DroneOrbitRadius.Y;
+        
+        // Use interpolation for smoother movement during orbit
+        Effect.DroneOffset = FMath::VInterpTo(Effect.DroneOffset, TargetOffset, DroneDeltaTime, Effect.DroneInterpSpeed);
+
+        // Compute world rotation relative to building
+        // We want the drone to face "forward" in its orbit
+        FRotator TargetRot = FRotator(0.f, Effect.DroneCurrentAngle + 90.f, 0.f);
+        
+        // DroneRotation is relative to Actor.
+        Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
+
+        float EstimatedTime = Effect.DroneTargetAngle / Effect.DroneOrbitSpeed;
+        if (Effect.DroneTimer >= EstimatedTime) {
+            Effect.DroneStage = 2;
+        }
+    }
+    break;
+    case 2: // Focus
+    {
+        FVector Direction = -Effect.DroneOffset;
+        Direction.Z = 0.f;
+        FRotator TargetRot = Direction.Rotation();
+        Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
+
+        if (Effect.DroneTimer >= DroneFocusDuration) {
+            Effect.DroneStage = 3;
+            // The scan height (bounce peak + settle) is derived from the build front on Stage-3 entry.
+        }
+    }
+    break;
+    case 3: // Vertical Move — bounce up/down a few times, then settle at a random height
+    {
+        const float SafeMinHeight = FMath::Max(DroneMinHeightAbs, Effect.DroneBuildingHeight * DroneMinHeightFraction);
+
+        if (Effect.DroneTimer < Effect.DroneBounceDuration)
+        {
+            // Smooth sine bounce around the base height. Lowest point clamped above ground.
+            const float Omega = 2.f * PI * Effect.DroneBounceCycles / FMath::Max(0.001f, Effect.DroneBounceDuration);
+            const float BounceZ = Effect.DroneBounceBaseHeight + Effect.DroneBounceAmplitude * FMath::Sin(Omega * Effect.DroneTimer);
+            Effect.DroneOffset.Z = FMath::Max(BounceZ, SafeMinHeight);
+        }
+        else
+        {
+            // Bounces finished: settle smoothly at the random target height (kept above ground).
+            const float SettleZ = FMath::Max(Effect.DroneTargetHeight, SafeMinHeight);
+            Effect.DroneOffset.Z = FMath::FInterpTo(Effect.DroneOffset.Z, SettleZ, DroneDeltaTime, Effect.DroneInterpSpeed);
+        }
+
+        FVector Direction = -Effect.DroneOffset;
+        Direction.Z = 0.f;
+        FRotator TargetRot = Direction.Rotation();
+        Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
+
+        // Transition only after the bounces AND a short settle window. Near the end of the
+        // build, DON'T start another reorient/orbit loop (Stage 4 -> 1): stay in the vertical
+        // move (keep hovering over the site, "weiterlaufen") so the drone doesn't fly off on a
+        // fresh orbit right before finishing — the autonomous despawn check below then lifts it
+        // straight into Stage 5 once DroneDespawnBuildFraction is reached.
+        if (Effect.DroneTimer >= Effect.DroneBounceDuration + DroneSettleWindow &&
+            DroneBuildProgress < DroneSkipReorientBuildFraction) {
+            Effect.DroneStage = 4;
+        }
+    }
+    break;
+    case 4: // Reorient
+    {
+        FRotator TargetRot = FRotator(0.f, Effect.DroneCurrentAngle + 90.f, 0.f);
+        Effect.DroneRotation = FMath::QInterpTo(Effect.DroneRotation, TargetRot.Quaternion(), DroneDeltaTime, Effect.DroneRotationSpeed);
+
+        if (Effect.DroneTimer >= DroneReorientDuration) {
+            Effect.DroneStage = 1;
+            Effect.DroneTargetAngle = FMath::FRandRange(DroneOrbitAngleMin, DroneOrbitAngleMax);
+        }
+    }
+    break;
+    case 5: // Despawn — rise upward and fly out of sight
+    {
+        // Interpolate toward a FIXED, high target Z so the remaining distance stays large and
+        // the ascent keeps moving (recomputing a target just above the current Z would make
+        // VInterpTo crawl). Speed / rise-height / duration are editable on the processor so the
+        // exit can be tuned slower (DroneDespawnAscentSpeed) and started later
+        // (DroneDespawnBuildFraction).
+        const float DespawnTargetZ = Effect.DroneSpawnHeight + DroneDespawnRiseHeight; // far above the scene
+        Effect.DroneOffset.Z = FMath::FInterpTo(Effect.DroneOffset.Z, DespawnTargetZ, DroneDeltaTime, DroneDespawnAscentSpeed);
+
+        FRotator CurrentRot = Effect.DroneRotation.Rotator();
+        CurrentRot.Pitch = FMath::FInterpTo(CurrentRot.Pitch, 90.f, DroneDeltaTime, Effect.DroneRotationSpeed + DroneDespawnPitchSpeedBonus);
+        Effect.DroneRotation = CurrentRot.Quaternion();
+
+        if (Effect.DroneTimer >= DroneDespawnDuration) {
+            Effect.bDroneEnabled = false;
+        }
+    }
+    break;
+    }
+
+    // Autonome Despawn Erkennung. This is the authoritative trigger for the VISIBLE fly-up
+    // (Effect.DroneStage is never synced from the actor's Rep_DroneStage; CurrentBuildTime is
+    // replicated so this runs on every machine). Raise DroneDespawnBuildFraction to make the
+    // drone leave later.
+    if (Effect.DroneStage < 5 && DroneCU && DroneCU->WorkArea && DroneCU->WorkArea->BuildTime > 0.f &&
+        DroneBuildProgress > DroneDespawnBuildFraction) {
+        Effect.DroneStage = 5;
+    }
+
+    // Interpolate visual representation to match the simulated authoritative state
+    // This smooths out any jitter from replication or physics-sync
+    if (Effect.DroneVisualOffset.IsZero()) {
+        Effect.DroneVisualOffset = Effect.DroneOffset;
+        Effect.DroneVisualRotation = Effect.DroneRotation;
+    } else {
+        Effect.DroneVisualOffset = FMath::VInterpTo(Effect.DroneVisualOffset, Effect.DroneOffset, DroneDeltaTime, Effect.DroneInterpSpeed);
+        Effect.DroneVisualRotation = FMath::QInterpTo(Effect.DroneVisualRotation, Effect.DroneRotation, DroneDeltaTime, Effect.DroneRotationSpeed);
+    }
+
+    Effect.DroneTimer += DroneDeltaTime;
+
+}
+
