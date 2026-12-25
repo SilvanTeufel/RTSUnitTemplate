@@ -276,14 +276,14 @@ FSlateRect SAttributeTreeWidget::ResetButtonRect(const FVector2D& LocalSize) con
 
 FSlateRect SAttributeTreeWidget::CloseButtonRect(const FVector2D& LocalSize) const
 {
-	// Gegenstueck zu ResetButtonRect, aber oben RECHTS - ebenfalls fest im Bildraum.
+	// Counterpart to ResetButtonRect, but top RIGHT - also fixed in screen space.
 	const float W = 96.f, H = 26.f, M = 10.f;
 	return FSlateRect(LocalSize.X - M - W, M, LocalSize.X - M, M + H);
 }
 
 FSlateRect SAttributeTreeWidget::BackToGameButtonRect(const FVector2D& LocalSize) const
 {
-	// Unten rechts, deutlich groesser als der kleine oben - siehe Kopfkommentar im Header.
+	// Bottom right, much bigger than the small one at the top - see header comment in the header file.
 	const float W = 240.f, H = 56.f, M = 24.f;
 	return FSlateRect(LocalSize.X - M - W, LocalSize.Y - M - H, LocalSize.X - M, LocalSize.Y - M);
 }
@@ -337,55 +337,55 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 
 	int32 Layer = LayerId + 1;
 
-	// --- Kopfzeile: verfuegbare Punkte und Vergabetakt -----------------------------------
+	// --- Header line: available points and grant tick -----------------------------------
 	//
-	// Beides stand bisher nirgends. OnGetAvailablePoints war zwar verdrahtet, wurde aber nie
-	// abgerufen - man sah also weder, wieviele Punkte man hat, noch dass ueberhaupt welche
-	// kommen. Genau das war der Eindruck "ich bekomme keine Punkte": vergeben werden sie
-	// (ACameraControllerBase::GrantPeriodicTalentPoints, Vorgabe alle 60 s je Einheit), nur
-	// zeigte es niemand an.
+	// Neither was shown anywhere so far. OnGetAvailablePoints was wired, but never
+	// queried - so you saw neither how many points you have nor that any
+	// arrive at all. Exactly that was the impression "I get no points": they are granted
+	// (ACameraControllerBase::GrantPeriodicTalentPoints, default every 60 s per unit), only
+	// nobody showed it.
 	if (OnGetAvailablePointsDelegate.IsBound() || OnGetHeaderTextDelegate.IsBound())
 	{
-		const TSharedRef<FSlateFontMeasure> MessDienst =
+		const TSharedRef<FSlateFontMeasure> MessService =
 			FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-		const FSlateFontInfo KopfSchrift = FCoreStyle::GetDefaultFontStyle("Bold", TooltipTitleFontSize);
+		const FSlateFontInfo HeadFont = FCoreStyle::GetDefaultFontStyle("Bold", TooltipTitleFontSize);
 
-		FString Kopf;
+		FString Head;
 		if (OnGetHeaderTextDelegate.IsBound())
 		{
-			Kopf = OnGetHeaderTextDelegate.Execute();
+			Head = OnGetHeaderTextDelegate.Execute();
 		}
 		else
 		{
-			Kopf = FString::Printf(TEXT("Points: %d"), OnGetAvailablePointsDelegate.Execute());
+			Head = FString::Printf(TEXT("Points: %d"), OnGetAvailablePointsDelegate.Execute());
 		}
 
-		if (!Kopf.IsEmpty())
+		if (!Head.IsEmpty())
 		{
-			const FVector2D KopfMass = MessDienst->Measure(Kopf, KopfSchrift);
+			const FVector2D HeadMass = MessService->Measure(Head, HeadFont);
 
-			// NEBEN den Reset-Knopf, nicht darueber.
+			// NEXT TO the reset button, not above it.
 			//
-			// Beide sassen bisher in der linken oberen Ecke: der Knopf auf (10,10)-(106,36), die
-			// Kopfzeile auf (12,10). Sie ueberlagerten sich also vollstaendig - gemeldet am
-			// 10.09.2026. Die Anfangsposition kommt jetzt aus ResetButtonRect selbst, damit eine
-			// Aenderung an der Knopfgroesse die Ueberlagerung nicht erneut herbeifuehren kann.
-			const FSlateRect KnopfFlaeche = ResetButtonRect(LocalSize);
-			const float Abstand = 12.f;
-			const FVector2D KopfPos(
-				KnopfFlaeche.Right + Abstand,
-				KnopfFlaeche.Top + FMath::Max(0.f, (KnopfFlaeche.GetSize().Y - KopfMass.Y) * 0.5f));
+			// Both sat in the upper left corner so far: the button at (10,10)-(106,36), the
+			// header line at (12,10). So they overlapped completely - reported on
+			// 10.09.2026. The start position now comes from ResetButtonRect itself, so that a
+			// change of the button size cannot bring the overlap back.
+			const FSlateRect ButtonArea = ResetButtonRect(LocalSize);
+			const float SpacingDistance = 12.f;
+			const FVector2D HeadPos(
+				ButtonArea.Right + SpacingDistance,
+				ButtonArea.Top + FMath::Max(0.f, (ButtonArea.GetSize().Y - HeadMass.Y) * 0.5f));
 
-			// Dunkle Unterlegung, damit die Zeile auf jedem Hintergrund lesbar bleibt.
+			// Dark backing so the line stays readable on any background.
 			FSlateDrawElement::MakeBox(OutDrawElements, Layer,
-				AllottedGeometry.ToPaintGeometry(KopfMass + FVector2D(16.f, 8.f),
-					FSlateLayoutTransform(1.f, KopfPos - FVector2D(8.f, 4.f))),
+				AllottedGeometry.ToPaintGeometry(HeadMass + FVector2D(16.f, 8.f),
+					FSlateLayoutTransform(1.f, HeadPos - FVector2D(8.f, 4.f))),
 				FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None,
 				FLinearColor(0.f, 0.f, 0.f, 0.55f));
 
 			FSlateDrawElement::MakeText(OutDrawElements, Layer + 1,
-				AllottedGeometry.ToPaintGeometry(KopfMass, FSlateLayoutTransform(1.f, KopfPos)),
-				Kopf, KopfSchrift, ESlateDrawEffect::None, AvailableColor);
+				AllottedGeometry.ToPaintGeometry(HeadMass, FSlateLayoutTransform(1.f, HeadPos)),
+				Head, HeadFont, ESlateDrawEffect::None, AvailableColor);
 
 			Layer += 2;
 		}
@@ -637,7 +637,7 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 			&NodeBackgroundBrush, ESlateDrawEffect::None, FLinearColor(0.55f, 0.16f, 0.16f, 0.95f));
 
 		const TSharedRef<FSlateFontMeasure> FM = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-		const FString Msg = TEXT("Reset");
+		const FString Msg = NSLOCTEXT("AttributeTree", "Reset", "Reset").ToString();
 		const FVector2D TS = FM->Measure(Msg, NodeFont);
 		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1,
 			AllottedGeometry.ToPaintGeometry(TS, FSlateLayoutTransform(1.f, FVector2D(R.Left + (BtnSize.X - TS.X) * 0.5f, R.Top + (BtnSize.Y - TS.Y) * 0.5f))),
@@ -645,7 +645,7 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 		Layer += 2;
 	}
 
-	// --- 3b2. Schliessen-Knopf (fest oben rechts, faehrt beim Schwenken nicht mit) ---
+	// --- 3b2. Close button (fixed top right, does not move when panning) ---
 	if (ShowsClose())
 	{
 		const FSlateRect R = CloseButtonRect(LocalSize);
@@ -656,7 +656,7 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 			&NodeBackgroundBrush, ESlateDrawEffect::None, FLinearColor(0.05f, 0.26f, 0.30f, 0.95f));
 
 		const TSharedRef<FSlateFontMeasure> FM = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-		const FString Msg = TEXT("Close");
+		const FString Msg = NSLOCTEXT("AttributeTree", "Close", "Close").ToString();
 		const FVector2D TS = FM->Measure(Msg, NodeFont);
 		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1,
 			AllottedGeometry.ToPaintGeometry(TS, FSlateLayoutTransform(1.f, FVector2D(R.Left + (BtnSize.X - TS.X) * 0.5f, R.Top + (BtnSize.Y - TS.Y) * 0.5f))),
@@ -664,7 +664,7 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 		Layer += 2;
 	}
 
-	// --- 3b3. Grosser "Back to Game"-Knopf, fest unten rechts ---
+	// --- 3b3. Big "Back to Game" button, fixed bottom right ---
 	if (ShowsClose())
 	{
 		const FSlateRect R = BackToGameButtonRect(LocalSize);
@@ -675,9 +675,9 @@ int32 SAttributeTreeWidget::OnPaint(const FPaintArgs& Args, const FGeometry& All
 			&NodeBackgroundBrush, ESlateDrawEffect::None, FLinearColor(0.07f, 0.34f, 0.40f, 0.98f));
 
 		const TSharedRef<FSlateFontMeasure> FM = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-		const FString Msg = TEXT("Back to Game");
+		const FString Msg = NSLOCTEXT("AttributeTree", "BackToGame", "Back to Game").ToString();
 
-		// Groessere Schrift als beim kleinen Knopf - er soll aus der Entfernung lesbar sein.
+		// Bigger font than on the small button - it should be readable from a distance.
 		FSlateFontInfo BigFont = NodeFont;
 		BigFont.Size = FMath::Max(NodeFont.Size + 6, 16);
 
@@ -835,7 +835,7 @@ void SAttributeTreeWidget::RefreshTooltip()
 	if (TooltipPoints.IsValid())
 	{
 		const int32 Pts = GetNodePoints(Node.Id);
-		TooltipPoints->SetText(FText::FromString(FString::Printf(TEXT("Points: %d / %d"), Pts, FMath::Max(1, Node.MaxPoints))));
+		TooltipPoints->SetText(FText::Format(NSLOCTEXT("AttributeTree", "Points", "Points: {0} / {1}"), FText::AsNumber(Pts), FText::AsNumber(FMath::Max(1, Node.MaxPoints))));
 	}
 	if (TooltipIcon.IsValid())
 	{
@@ -861,14 +861,14 @@ FReply SAttributeTreeWidget::OnMouseButtonDown(const FGeometry& MyGeometry, cons
 	{
 		const FVector2D Local = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
 
-		// Der grosse Zurueck-Knopf unten rechts - dieselbe Wirkung wie der kleine oben.
+		// The big back button bottom right - same effect as the small one at the top.
 		if (ShowsClose() && BackToGameButtonRect(MyGeometry.GetLocalSize()).ContainsPoint(Local))
 		{
 			OnCloseDelegate.Execute();
 			return FReply::Handled();
 		}
 
-		// Schliessen-Knopf (fest oben rechts) hat wie Reset Vorrang vor Knoten und Schwenken.
+		// Close button (fixed top right) takes precedence over nodes and panning, like Reset.
 		if (ShowsClose() && CloseButtonRect(MyGeometry.GetLocalSize()).ContainsPoint(Local))
 		{
 			OnCloseDelegate.Execute();

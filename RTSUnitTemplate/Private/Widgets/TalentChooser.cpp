@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Widgets/TalentChooser.h"
+#include "Core/RTSLog.h"
 #include <Components/ProgressBar.h>
 #include <Components/TextBlock.h>
 #include <Components/Button.h>
@@ -185,7 +186,6 @@ void UTalentChooser::InitializeLevelAndTalentUI()
 void UTalentChooser::HandleTalentButtonClicked(int32 ButtonIndex)
 {
     
-    UE_LOG(LogTemp, Warning, TEXT("HandleTalentButtonClicked!"));
 
 }
 

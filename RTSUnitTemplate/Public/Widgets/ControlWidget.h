@@ -40,12 +40,12 @@ public:
 	UCheckBox* SwapAttackMoveCheckBox;
 
 	/**
-	 * Dreht die Hochachse beim Verstellen des Kamerawinkels.
+	 * Reverses the vertical axis while adjusting the camera angle.
 	 *
-	 * BindWidgetOptional und nicht BindWidget: die beiden anderen Kaestchen gibt es in jedem
-	 * Widget-Blueprint seit jeher, dieses hier nicht. Mit dem strengen BindWidget wuerde jeder
-	 * bestehende ControlWidget-Blueprint - auch in RTSUnitExample und Lux - die Kompilierung
-	 * verweigern, bis jemand das Kaestchen von Hand nachtraegt.
+	 * BindWidgetOptional and not BindWidget: the two other checkboxes have existed in every
+	 * widget Blueprint since forever, this one has not. With the strict BindWidget every
+	 * existing ControlWidget Blueprint - also in RTSUnitExample and Lux - would refuse to
+	 * compile until someone adds the checkbox by hand.
 	 */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UCheckBox* InvertCameraAngleCheckBox;

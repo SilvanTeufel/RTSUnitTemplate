@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/RTSWidgetHelpers.h"
+#include "Core/RTSLog.h"
 
 #include "Components/Button.h"
 #include "Blueprint/UserWidget.h"
@@ -31,7 +32,6 @@ int32 URTSWidgetHelpers::SetComboBoxOptions(UComboBoxString* Box,
 		Box->SetSelectedOption(Options[0]);
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[Kartenfilter] %d Eintraege gesetzt."), Options.Num());
 	return Options.Num();
 }
 
@@ -44,8 +44,8 @@ int32 URTSWidgetHelpers::HighlightTabs(UUserWidget* Owner, const FString& Prefix
 		return 0;
 	}
 
-	const FString AktiverName = Prefix + ActiveSuffix;
-	int32 Gefunden = 0;
+	const FString ActiveName = Prefix + ActiveSuffix;
+	int32 FoundResult = 0;
 
 	Owner->WidgetTree->ForEachWidget([&](UWidget* W)
 	{
@@ -54,7 +54,7 @@ int32 URTSWidgetHelpers::HighlightTabs(UUserWidget* Owner, const FString& Prefix
 			return;
 		}
 		const FString Name = W->GetName();
-		// Nur die Knoepfe selbst, nicht deren Beschriftungen: die heissen Prefix+X+"Label".
+		// Only the buttons themselves, not their labels: those are named Prefix+X+"Label".
 		if (!Name.StartsWith(Prefix) || Name.EndsWith(TEXT("Label")))
 		{
 			return;
@@ -63,18 +63,16 @@ int32 URTSWidgetHelpers::HighlightTabs(UUserWidget* Owner, const FString& Prefix
 		{
 			return;
 		}
-		++Gefunden;
-		Cast<UButton>(W)->SetColorAndOpacity(Name.Equals(AktiverName) ? Active : Inactive);
+		++FoundResult;
+		Cast<UButton>(W)->SetColorAndOpacity(Name.Equals(ActiveName) ? Active : Inactive);
 	});
 
-	UE_LOG(LogTemp, Log, TEXT("[Reiter] '%s' aktiv, %d Reiter eingefaerbt."),
-		*AktiverName, Gefunden);
-	return Gefunden;
+	return FoundResult;
 }
 
 FString URTSWidgetHelpers::TeamLabel(int32 TeamId)
 {
-	// Die beiden spielbaren Fraktionen haben Namen, alles darueber bleibt neutral.
+	// The two playable factions have names, everything above stays neutral.
 	switch (TeamId)
 	{
 	case 1:  return TEXT("Xeno (Team 1)");
@@ -85,7 +83,7 @@ FString URTSWidgetHelpers::TeamLabel(int32 TeamId)
 
 int32 URTSWidgetHelpers::TeamIdFromLabel(const FString& Label)
 {
-	// Die Id steht am Ende in Klammern ("... (Team 2)") oder der Text ist schon eine Zahl.
+	// The id is at the end in parentheses ("... (Team 2)") or the text is already a number.
 	int32 Start = INDEX_NONE;
 	if (Label.FindLastChar(TEXT(' '), Start) && Start + 1 < Label.Len())
 	{
@@ -109,32 +107,30 @@ int32 URTSWidgetHelpers::SetTeamComboOptions(UComboBoxString* Box,
 	TArray<int32> Ids = TeamIds;
 	if (Ids.Num() == 0)
 	{
-		// Keine Vorgabe an der Karte: alle vier zulassen, wie bisher.
+		// No setting on the map: allow all four, as before.
 		Ids = { 1, 2, 3, 4 };
 	}
 
-	TArray<FString> Namen;
-	Namen.Reserve(Ids.Num());
+	TArray<FString> NameText;
+	NameText.Reserve(Ids.Num());
 	for (int32 Id : Ids)
 	{
-		Namen.Add(TeamLabel(Id));
+		NameText.Add(TeamLabel(Id));
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[Teamauswahl] %d Teams zur Wahl: %s"),
-		Namen.Num(), *FString::Join(Namen, TEXT(", ")));
-	return SetComboBoxOptions(Box, Namen, bSelectFirst);
+	return SetComboBoxOptions(Box, NameText, bSelectFirst);
 }
 
 namespace
 {
-	/** Sucht eine Eigenschaft ohne Ruecksicht auf Gross-/Kleinschreibung. */
-	FProperty* FindePropertyLose(const UStruct* Struktur, const TCHAR* Name)
+	/** Searches a property regardless of upper/lower case. */
+	FProperty* FindPropertyLoosely(const UStruct* Structure, const TCHAR* Name)
 	{
-		if (!Struktur)
+		if (!Structure)
 		{
 			return nullptr;
 		}
-		for (TFieldIterator<FProperty> It(Struktur); It; ++It)
+		for (TFieldIterator<FProperty> It(Structure); It; ++It)
 		{
 			if (It->GetName().Equals(Name, ESearchCase::IgnoreCase))
 			{
@@ -144,8 +140,8 @@ namespace
 		return nullptr;
 	}
 
-	/** Das MapsDataAsset einer Tabellenzeile: die erste Objektreferenz im Zeilenstruct. */
-	UObject* HoleAssetAusZeile(const UScriptStruct* RowStruct, const uint8* RowData)
+	/** The MapsDataAsset of a table row: the first object reference in the row struct. */
+	UObject* GetAssetFromRow(const UScriptStruct* RowStruct, const uint8* RowData)
 	{
 		if (!RowStruct || !RowData)
 		{
@@ -153,9 +149,9 @@ namespace
 		}
 		for (TFieldIterator<FObjectPropertyBase> It(RowStruct); It; ++It)
 		{
-			if (UObject* Wert = It->GetObjectPropertyValue_InContainer(RowData))
+			if (UObject* RawValue = It->GetObjectPropertyValue_InContainer(RowData))
 			{
-				return Wert;
+				return RawValue;
 			}
 		}
 		return nullptr;
@@ -173,18 +169,18 @@ int32 URTSWidgetHelpers::ApplyAllowedTeamsFromTable(UComboBoxString* TeamBox,
 	}
 
 	const UScriptStruct* RowStruct = MapTable->GetRowStruct();
-	for (const TPair<FName, uint8*>& Zeile : MapTable->GetRowMap())
+	for (const TPair<FName, uint8*>& TableRow : MapTable->GetRowMap())
 	{
-		UObject* Asset = HoleAssetAusZeile(RowStruct, Zeile.Value);
+		UObject* Asset = GetAssetFromRow(RowStruct, TableRow.Value);
 		if (!Asset)
 		{
 			continue;
 		}
 
-		// Name der Karte vergleichen (das Feld ist ein FText).
+		// Compare the map's name (the field is an FText).
 		FString Name;
 		if (const FTextProperty* NameProp =
-				CastField<FTextProperty>(FindePropertyLose(Asset->GetClass(), TEXT("mapName"))))
+				CastField<FTextProperty>(FindPropertyLoosely(Asset->GetClass(), TEXT("mapName"))))
 		{
 			Name = NameProp->GetPropertyValue_InContainer(Asset).ToString();
 		}
@@ -195,7 +191,7 @@ int32 URTSWidgetHelpers::ApplyAllowedTeamsFromTable(UComboBoxString* TeamBox,
 
 		TArray<int32> Teams;
 		if (const FArrayProperty* ArrProp = CastField<FArrayProperty>(
-				FindePropertyLose(Asset->GetClass(), TEXT("allowedTeamIds"))))
+				FindPropertyLoosely(Asset->GetClass(), TEXT("allowedTeamIds"))))
 		{
 			if (CastField<FIntProperty>(ArrProp->Inner))
 			{
@@ -207,8 +203,6 @@ int32 URTSWidgetHelpers::ApplyAllowedTeamsFromTable(UComboBoxString* TeamBox,
 			}
 		}
 
-		UE_LOG(LogTemp, Log, TEXT("[Teamauswahl] Karte '%s' erlaubt %d Team(s)."),
-			*SelectedMapName, Teams.Num());
 		// The AI player setting of the same lobby offers the same teams.
 		for (TObjectIterator<ULobbyAISlotsWidget> It; It; ++It)
 		{
@@ -220,8 +214,5 @@ int32 URTSWidgetHelpers::ApplyAllowedTeamsFromTable(UComboBoxString* TeamBox,
 		return SetTeamComboOptions(TeamBox, Teams, bSelectFirst);
 	}
 
-	UE_LOG(LogTemp, Warning,
-		TEXT("[Teamauswahl] Karte '%s' nicht in der Tabelle - Auswahl unveraendert."),
-		*SelectedMapName);
 	return 0;
 }

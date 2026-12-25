@@ -54,15 +54,15 @@ public:
 	UPROPERTY(meta = (BindWidget))
 	class UButton* OkButton;
 
-	/** Optional: wechselt in den Zuschauermodus. Ausgegraut, wenn niemand mehr spielt. */
+	/** Optional: switches to spectator mode. Greyed out when nobody is playing anymore. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	class UButton* SpectateButton;
 
 	/**
-	 * Optional: laedt dieselbe Karte neu.
+	 * Optional: reloads the same map.
 	 *
-	 * BindWidgetOptional, damit ein WinLose-Blueprint ohne diesen Knopf weiter kompiliert.
-	 * Sichtbar nur nach einer Niederlage - nach einem Sieg waere ein Neustart sinnlos.
+	 * BindWidgetOptional, so a WinLose Blueprint without this button still compiles.
+	 * Visible only after a defeat - after a victory a restart would be pointless.
 	 */
 	UPROPERTY(meta = (BindWidgetOptional))
 	class UButton* RestartButton;

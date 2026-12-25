@@ -37,11 +37,11 @@ public:
 	float MaxDistance = 99999.f;
 
 	/**
-	 * Zeichnet die Wegsuche als Linien in die Welt (Dijkstra-Netz, Pfad zum Zentrum, Echtzeitpfad).
+	 * Draws the pathfinding as lines into the world (Dijkstra net, path to center, real-time path).
 	 *
-	 * VORGABE AUS, und das ist eine Berichtigung: sie stand auf true. Damit sah jeder Spieler
-	 * beim Bewegen von Einheiten Debuglinien - blau mit 50 s Standzeit, gelb und violett mit
-	 * Dicke 10. Ein Entwicklerwerkzeug gehoert nicht in den Auslieferungszustand.
+	 * DEFAULT OFF, and that is a correction: it was true. So every player saw debug lines
+	 * when moving units - blue with 50 s lifetime, yellow and violet with
+	 * thickness 10. A developer tool does not belong in the shipped state.
 	 */
 	UPROPERTY(EditAnywhere, Category = RTSUnitTemplate)
 	bool Debug = false;

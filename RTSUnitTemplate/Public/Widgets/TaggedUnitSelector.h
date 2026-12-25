@@ -22,53 +22,53 @@ public:
     UFUNCTION()
     void InitWidget(ACustomControllerBase* InController);
 
-    // --- Attributbaum und AbilityChooser direkt aus der linken Leiste (19.09.2026) ------------
+    // --- Attribute tree and AbilityChooser directly from the left bar (19.09.2026) ------------
     //
-    // Beide Fenster hingen bisher nur an der Tab-Umschaltung und an der Einheitenauswahl. Ueber
-    // diese zwei Funktionen laesst sich jedes von einem eigenen Knopf oeffnen UND schliessen,
-    // ohne dass die Tab-Reihenfolge angefasst werden muss - dort bleiben sie unveraendert.
+    // Both windows so far only depended on the tab toggle and on the unit selection. Via
+    // these two functions each can be opened AND closed by its own button,
+    // without touching the tab order - there they stay unchanged.
 
-    /** Schaltet den Attributbaum ein und aus. */
+    /** Toggles the attribute tree on and off. */
     UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
     void ToggleAttributeTree();
 
-    /** Schaltet den AbilityChooser ein und aus. */
+    /** Toggles the AbilityChooser on and off. */
     UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
     void ToggleAbilityChooser();
 
     /**
-     * Blendet das WinConditionWidget fuer WinConditionDisplaySeconds ein.
+     * Shows the WinConditionWidget for WinConditionDisplaySeconds.
      *
-     * Das Siegziel laeuft sonst nur zu Spielbeginn und beim Wechsel der Bedingung durch - wer
-     * es spaeter noch einmal lesen will, hatte keinen Weg dorthin. Das Ausblenden uebernimmt
-     * AExtendedCameraBase::ShowWinConditionWidget selbst per Zeitgeber.
+     * The victory goal otherwise only scrolls through at game start and on a condition change - whoever
+     * wants to read it again later had no way to. Hiding is handled by
+     * AExtendedCameraBase::ShowWinConditionWidget itself via timer.
      */
     UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
     void ShowWinCondition();
 
-    /** Wie lange der Knopf das Siegziel stehen laesst. */
+    /** How long the button keeps the victory goal up. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
     float WinConditionDisplaySeconds = 12.f;
 
-    // --- Pulsieren, solange Attributpunkte offen sind (19.09.2026) ---------------------------
+    // --- Pulsing while attribute points are open (19.09.2026) ---------------------------
     //
-    // Der Attributbaum liegt hinter einem Knopf und einem Tab - dass ueberhaupt etwas zu
-    // vergeben ist, sieht man sonst nie. Der Knopf atmet deshalb, solange irgendeine eigene
-    // Einheit freie Punkte hat, und steht still, sobald alles vergeben ist.
+    // The attribute tree lies behind a button and a tab - that there is anything to
+    // assign at all is otherwise never seen. So the button breathes as long as any own
+    // unit has free points, and stands still as soon as everything is assigned.
 
-    /** Dauer eines vollen Pulses in Sekunden. */
+    /** Duration of a full pulse in seconds. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Puls")
     float AttributePulseInterval = 1.2f;
 
-    /** Wieviel groesser der Knopf im Scheitel wird (0.12 = 12 Prozent). */
+    /** How much bigger the button gets at the peak (0.12 = 12 percent). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Puls")
     float AttributePulseScale = 0.12f;
 
     /**
-     * Abstand zwischen zwei Pruefungen, ob noch Punkte offen sind.
+     * Interval between two checks whether points are still open.
      *
-     * Die Pruefung laeuft ueber alle ALevelUnit der Karte - das gehoert NICHT in jeden Frame.
-     * Der Puls selbst laeuft trotzdem weich, er rechnet nur mit dem letzten Ergebnis weiter.
+     * The check runs over all ALevelUnit of the map - that does NOT belong into every frame.
+     * The pulse itself still runs smoothly, it just keeps computing with the last result.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Puls")
     float AttributePulseCheckInterval = 0.25f;
@@ -78,7 +78,7 @@ protected:
     virtual void NativeConstruct() override;
     virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
-    /** Sind bei einer eigenen Einheit noch Attributpunkte offen? */
+    /** Does any own unit still have open attribute points? */
     bool HasSpendableAttributePoints() const;
 
 private:
@@ -89,9 +89,9 @@ private:
 protected:
 
     /**
-     * BindWidgetOptional, nicht BindWidget: ein TaggedUnitSelector-Blueprint ohne diese beiden
-     * Knoepfe muss weiter kompilieren. Bei BindWidget waere jedes bestehende Blueprint sofort
-     * fehlerhaft, und davon gibt es mehrere im Projekt.
+     * BindWidgetOptional, not BindWidget: a TaggedUnitSelector Blueprint without these two
+     * buttons must keep compiling. With BindWidget every existing Blueprint would immediately be
+     * broken, and there are several of them in the project.
      */
     UPROPERTY(meta = (BindWidgetOptional))
     class UButton* AttributeTreeToggleButton;
@@ -117,9 +117,9 @@ protected:
     void HandleSelectAllCombatClicked();
 
     /**
-     * Hover-Tooltip der Fensterknoepfe (10.11.2026) - sie hatten keinen. Klasse mit den Textfeldern
-     * Name / TypeName / Description wie im ControlWidget (Astra Helix: BP_ToolTip_ControlKey_AH).
-     * Leer: einfacher Texttooltip. Ein im Blueprint gesetzter Tooltip bleibt unangetastet.
+     * Hover tooltip of the window buttons (10.11.2026) - they had none. Class with the text fields
+     * Name / TypeName / Description as in the ControlWidget (Astra Helix: BP_ToolTip_ControlKey_AH).
+     * Empty: simple text tooltip. A tooltip set in the Blueprint stays untouched.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tooltip")
     TSubclassOf<UUserWidget> ToggleButtonTooltipClass;
@@ -152,7 +152,7 @@ protected:
     UFUNCTION()
     void HandleWinConditionClicked();
 
-    /** Liefert das Kamera-Pawn des eigenen Spielers, an dem beide Fenster haengen. */
+    /** Returns the camera pawn of the own player, which both windows hang on. */
     class AExtendedCameraBase* GetOwningCamera() const;
 
     /** Collapses Widget and every single-child wrapper (SizeBox ...) around it, so no empty slot stays behind. */

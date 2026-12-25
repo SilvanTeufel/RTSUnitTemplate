@@ -16,16 +16,16 @@ public:
 	UTextBlock* GameTime;
 
 	/**
-	 * Abschusszaehler des Endlos-Survival.
+	 * Kill counter of endless survival.
 	 *
-	 * BindWidgetOptional, NICHT BindWidget: jedes vorhandene HUD-Blueprint erbt von dieser
-	 * Klasse und hat den Textblock nicht. Ein Pflicht-Bind wuerde sie alle beim naechsten
-	 * Kompilieren zerreissen - fuer eine Anzeige, die nur eine Karte braucht.
+	 * BindWidgetOptional, NOT BindWidget: every existing HUD Blueprint inherits from this
+	 * class and does not have the text block. A required bind would break all of them at the next
+	 * compile - for a display that only one map needs.
 	 */
 	UPROPERTY(meta = (BindWidgetOptional))
 	UTextBlock* KillCount;
 
-	/** Vorspann der Anzeige. Leer lassen, wenn das Blueprint selbst eine Beschriftung setzt. */
+	/** Prefix of the display. Leave empty if the Blueprint sets a label itself. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	FText KillCountPrefix = FText::FromString(TEXT("Kills: "));
 
@@ -33,6 +33,6 @@ protected:
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
-	/** Letzter angezeigter Wert - spart das Setzen des Textes in jedem Frame. */
-	int32 ZuletztAngezeigt = -1;
+	/** Last displayed value - saves setting the text every frame. */
+	int32 LastShown = -1;
 };

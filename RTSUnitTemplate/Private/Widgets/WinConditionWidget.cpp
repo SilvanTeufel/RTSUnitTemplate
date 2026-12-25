@@ -293,9 +293,9 @@ void UWinConditionWidget::UpdateConditionText()
 	FWinConditionData WinData = ConfigActor->GetCurrentWinConditionData();
 	EWinLoseCondition CurrentCondition = WinData.Condition;
 
-	// Ein am Ziel hinterlegter Text schlaegt den automatisch gebauten Satz. Damit lassen sich
-	// Ziele beschreiben, die sich nicht aus Zahlen ergeben - TeamReachedLocation etwa fiel vorher
-	// in den default-Zweig und zeigte "Unknown".
+	// A text stored on the objective beats the automatically built sentence. This allows describing
+	// objectives that do not follow from numbers - TeamReachedLocation e.g. used to fall
+	// into the default branch and showed "Unknown".
 	if (!WinData.CustomDescription.IsEmpty())
 	{
 		DescriptionBody = WinData.CustomDescription;

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 // ResourceWidget.cpp
 #include "Widgets/ResourceWidget.h"
+#include "Core/RTSLog.h"
 #include "Widgets/ResourceEntryWidget.h" // Include our new widget
 #include "GameStates/ResourceGameState.h"
 #include "GameModes/ResourceGameMode.h"
@@ -67,7 +68,6 @@ void UResourceWidget::PopulateResourceList()
     // Basic validation
     if (!ResourceEntryWidgetClass || !ResourceEntriesBox)
     {
-        UE_LOG(LogTemp, Warning, TEXT("ResourceEntryWidgetClass or ResourceEntriesBox is not set in WBP_ResourceWidget."));
         return;
     }
     

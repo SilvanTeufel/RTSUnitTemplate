@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/TaggedUnitSelector.h"
+#include "Core/RTSLog.h"
 #include "GameStates/UpgradeGameState.h"
 
 #include "Controller/PlayerController/CustomControllerBase.h"
@@ -19,8 +20,8 @@ void UTaggedUnitSelector::NativeConstruct()
 {
     Super::NativeConstruct();
 
-    // Welche Taste den Knopf ausloest, kommt aus der Tastaturbelegung - der Tooltip zeigt sie
-    // (UTaggedUnitButton::GetKeyBindingTextOr), statt eines festen "Ctrl + 1".
+    // Which key triggers the button comes from the key bindings - the tooltip shows it
+    // (UTaggedUnitButton::GetKeyBindingTextOr), instead of a fixed "Ctrl + 1".
     const TPair<UTaggedUnitButton*, ERTSKeyAction> KeyButtons[] = {
         { TagButtonCtrl1, ERTSKeyAction::SelectGroup1 }, { TagButtonCtrl2, ERTSKeyAction::SelectGroup2 },
         { TagButtonCtrl3, ERTSKeyAction::SelectGroup3 }, { TagButtonCtrl4, ERTSKeyAction::SelectGroup4 },
@@ -39,7 +40,7 @@ void UTaggedUnitSelector::NativeConstruct()
         }
     }
 
-    // Die beiden Knoepfe sind optional - ein Blueprint ohne sie ist kein Fehler.
+    // The two buttons are optional - a Blueprint without them is not an error.
     if (AttributeTreeToggleButton)
     {
         AttributeTreeToggleButton->OnClicked.AddUniqueDynamic(this, &UTaggedUnitSelector::HandleAttributeTreeToggleClicked);
@@ -75,7 +76,7 @@ void UTaggedUnitSelector::NativeConstruct()
 
 void UTaggedUnitSelector::ApplyToggleTooltip(UButton* Button, const FText& Title, const FText& Body)
 {
-    // Vorhandenes nie ueberschreiben - SetToolTipText ersetzt ein Tooltip-Widget (siehe UnitWidgetSelector).
+    // Never overwrite existing content - SetToolTipText replaces a tooltip widget (see UnitWidgetSelector).
     if (!Button || Button->GetToolTip() || Button->ToolTipWidgetDelegate.IsBound() || !Button->GetToolTipText().IsEmpty())
     {
         return;
@@ -86,7 +87,7 @@ void UTaggedUnitSelector::ApplyToggleTooltip(UButton* Button, const FText& Title
         Button->SetToolTipText(FText::Format(NSLOCTEXT("TaggedUnitSelector", "PlainTip", "{0}\n{1}"), Title, Body));
         return;
     }
-    // Felder per Namen fuellen, wie UControlWidget::ApplyTooltip.
+    // Fill fields by name, like UControlWidget::ApplyTooltip.
     auto SetText = [Tip](const TCHAR* Name, const FText& Value)
     {
         if (FTextProperty* Property = FindFProperty<FTextProperty>(Tip->GetClass(), Name))
@@ -121,16 +122,16 @@ bool UTaggedUnitSelector::HasSpendableAttributePoints() const
         return false;
     }
 
-    // Nur das eigene Team. SelectableTeamId ist dieselbe Quelle, aus der auch der
-    // Attributbaum seine Anzeigeeinheit waehlt - sonst pulst der Knopf wegen fremder Punkte.
+    // Only the own team. SelectableTeamId is the same source from which the
+    // attribute tree picks its display unit - otherwise the button pulses because of others' points.
     int32 MyTeam = -1;
     if (const ACameraControllerBase* Camera = Cast<ACameraControllerBase>(GetOwningPlayer()))
     {
         MyTeam = Camera->SelectableTeamId;
     }
 
-    // Hat das Team ueberhaupt etwas zu vergeben? Ohne das pulst der Knopf, obwohl nichts
-    // bezahlt werden kann.
+    // Does the team have anything to spend at all? Without this the button pulses although nothing
+    // can be paid.
     const AUpgradeGameState* GameStateRef = World->GetGameState<AUpgradeGameState>();
     if (!GameStateRef || GameStateRef->GetTeamAttributeTreePoints(MyTeam) <= 0)
     {
@@ -148,9 +149,9 @@ bool UTaggedUnitSelector::HasSpendableAttributePoints() const
         {
             continue;
         }
-        // Zwei Bedingungen, seit der Vorrat dem Team gehoert: das TEAM muss einen Punkt haben
-        // (oben geprueft), und es muss eine Einheit geben, zu der ein noch nicht voller Knoten
-        // passt. Ohne die zweite pulste der Knopf dauerhaft, sobald irgendwo Punkte lagen.
+        // Two conditions, since the stock belongs to the team: the TEAM must have a point
+        // (checked above), and there must be a unit that a not yet full node
+        // fits. Without the second the button would pulse permanently as soon as points lay anywhere.
         if (Unit->HasInvestableAttributeTreeNode())
         {
             return true;
@@ -178,7 +179,7 @@ void UTaggedUnitSelector::NativeTick(const FGeometry& MyGeometry, float InDeltaT
         return;
     }
 
-    // Die Aktorsuche gedrosselt, der Puls selbst weich.
+    // The actor search throttled, the pulse itself smooth.
     CheckTime += InDeltaTime;
     if (CheckTime >= AttributePulseCheckInterval)
     {
@@ -188,7 +189,7 @@ void UTaggedUnitSelector::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 
     if (!bPointsSpendable)
     {
-        // Nur zuruecksetzen, wenn noetig - sonst schreibt das jeden Frame ins Widget.
+        // Only reset if needed - otherwise it writes into the widget every frame.
         if (!FMath::IsNearlyEqual(PulseTime, 0.f))
         {
             PulseTime = 0.f;
@@ -312,11 +313,10 @@ void UTaggedUnitSelector::InitWidget(ACustomControllerBase* InController)
                 Button->OnClicked.AddDynamic(this, &UTaggedUnitSelector::HandleTaggedUnitButtonClicked);
             }
         }
-        UE_LOG(LogTemp, Log, TEXT("UTaggedUnitSelector Initialized Successfully!"));
     }
     else
     {
-        UE_LOG(LogTemp, Error, TEXT("UTaggedUnitSelector was given an invalid controller!"));
+        UE_LOG(LogRTSUI, Error, TEXT("UTaggedUnitSelector was given an invalid controller!"));
     }
 }
 
@@ -331,7 +331,6 @@ void UTaggedUnitSelector::HandleSelectAllCombatClicked()
 // This ONE function now handles clicks from all 16 buttons!
 void UTaggedUnitSelector::HandleTaggedUnitButtonClicked(FGameplayTag UnitTag)
 {
-    UE_LOG(LogTemp, Log, TEXT("Tagged button clicked for tag: %s"), *UnitTag.ToString());
 
     if (ControllerBase && UnitTag.IsValid())
     {

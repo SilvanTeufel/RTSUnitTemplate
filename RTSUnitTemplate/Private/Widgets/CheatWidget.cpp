@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/CheatWidget.h"
+#include "Core/RTSLog.h"
 
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
@@ -37,7 +38,7 @@ UPlayerColorWidget::UPlayerColorWidget()
 
 AWidgetController* UCheatWidget::GetLocalWidgetController() const
 {
-	// Der HUD gehoert immer dem lokalen Spieler; der erste Controller ist hier der richtige.
+	// The HUD always belongs to the local player; the first controller is the right one here.
 	if (const UWorld* World = GetWorld())
 	{
 		return Cast<AWidgetController>(World->GetFirstPlayerController());
@@ -50,21 +51,18 @@ void UCheatWidget::FillResources()
 	AWidgetController* PC = GetLocalWidgetController();
 	if (!PC)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] Ressourcen nicht gefuellt: kein WidgetController"));
 		return;
 	}
 
-	// Ueber den Controller, nicht direkt ueber den GameMode: ModifyResource dort ist ein
-	// Server-RPC. Auf einem Client gibt es den GameMode gar nicht, ein Direktaufruf waere
-	// wirkungslos - und zwar lautlos.
+	// Via the controller, not directly via the GameMode: ModifyResource there is a
+	// server RPC. On a client the GameMode does not exist at all, a direct call would be
+	// without effect - and silently so.
 	const int32 TeamId = PC->SelectableTeamId;
 	for (uint8 i = 0; i < static_cast<uint8>(EResourceType::MAX); ++i)
 	{
 		PC->ModifyResource(static_cast<EResourceType>(i), TeamId, ResourceFillAmount);
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("[Cheat] Ressourcen +%.0f je Art fuer Team %d"),
-		ResourceFillAmount, TeamId);
 }
 
 void UCheatWidget::WinCurrentLevel()
@@ -72,7 +70,6 @@ void UCheatWidget::WinCurrentLevel()
 	AWidgetController* PC = GetLocalWidgetController();
 	if (!PC)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] Sieg nicht ausloesbar: kein WidgetController"));
 		return;
 	}
 	PC->Server_CheatWinCurrentLevel();
@@ -83,7 +80,6 @@ void UCheatWidget::ToggleFogOfWar()
 	ACustomControllerBase* PC = Cast<ACustomControllerBase>(GetLocalWidgetController());
 	if (!PC)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] FoW nicht umschaltbar: kein CustomController"));
 		return;
 	}
 	PC->SetFogOfWarCheatDisabled(!PC->bFogOfWarCheatDisabled);
@@ -94,7 +90,6 @@ void UCheatWidget::SetPlayerColor(int32 PaletteIndex)
 	AWidgetController* PC = GetLocalWidgetController();
 	if (!PC)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] Spielerfarbe nicht gesetzt: kein WidgetController"));
 		return;
 	}
 	// Clicking the chosen crest again takes it off.
@@ -122,10 +117,8 @@ void UCheatWidget::SetPlayerColor(int32 PaletteIndex)
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Cheat] Spielerfarbe nicht gesetzt: kein StartLoadoutPlayerComponent am Client"));
 		return;
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Cheat] Spielerfarbe %d fuer Team %d"), PaletteIndex, PC->SelectableTeamId);
 }
 
 FSlateColor UCheatWidget::GetChoiceFrameColor(int32 PaletteIndex) const
@@ -358,7 +351,7 @@ EVisibility UCheatWidget::GetPanelVisibility() const
 
 FText UCheatWidget::GetToggleLabel() const
 {
-	// Nur der Pfeil, kein Beschriftungstext - Nutzerwunsch vom 24.09.2026 (Cheats). Mit ToggleTitle davor (Farben).
+	// Only the arrow, no label text - user request of 24.09.2026 (cheats). With ToggleTitle before it (colors).
 	const FText Arrow = bPanelOpen ? LOCTEXT("CheatClose", "▲") : LOCTEXT("CheatOpen", "▼");
 	return ToggleTitle.IsEmpty() ? Arrow : FText::Format(LOCTEXT("CheatToggleTitled", "{0} {1}"), ToggleTitle, Arrow);
 }
@@ -379,16 +372,16 @@ TSharedRef<SWidget> UCheatWidget::RebuildWidget()
 
 	const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", FontSize);
 
-	auto MacheKnopf = [this, Font](const TAttribute<FText>& Beschriftung, FOnClicked BeiKlick)
+	auto MakeButton = [this, Font](const TAttribute<FText>& Label, FOnClicked AtClick)
 	{
 		return SNew(SButton)
-			.OnClicked(BeiKlick)
+			.OnClicked(AtClick)
 			.ButtonColorAndOpacity(PanelColor)
 			.ContentPadding(FMargin(10.f, 5.f))
 			.HAlign(HAlign_Center)
 			[
 				SNew(STextBlock)
-				.Text(Beschriftung)
+				.Text(Label)
 				.Font(Font)
 				.ColorAndOpacity(FSlateColor(AccentColor))
 			];
@@ -400,15 +393,15 @@ TSharedRef<SWidget> UCheatWidget::RebuildWidget()
 	{
 		PanelContent->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 4.f)
 		[
-			MacheKnopf(LOCTEXT("CheatFill", "Fill Resources"), FOnClicked::CreateUObject(this, &UCheatWidget::HandleFillClicked))
+			MakeButton(LOCTEXT("CheatFill", "Fill Resources"), FOnClicked::CreateUObject(this, &UCheatWidget::HandleFillClicked))
 		];
 		PanelContent->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 4.f)
 		[
-			MacheKnopf(LOCTEXT("CheatWin", "Win Level"), FOnClicked::CreateUObject(this, &UCheatWidget::HandleWinClicked))
+			MakeButton(LOCTEXT("CheatWin", "Win Level"), FOnClicked::CreateUObject(this, &UCheatWidget::HandleWinClicked))
 		];
 		PanelContent->AddSlot().AutoHeight()
 		[
-			MacheKnopf(TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateUObject(this, &UCheatWidget::GetFogLabel)),
+			MakeButton(TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateUObject(this, &UCheatWidget::GetFogLabel)),
 				FOnClicked::CreateUObject(this, &UCheatWidget::HandleFogClicked))
 		];
 	}
@@ -423,7 +416,7 @@ TSharedRef<SWidget> UCheatWidget::RebuildWidget()
 	MyRoot =
 		SNew(SVerticalBox)
 
-		// Der schmale Knopf, der immer sichtbar ist.
+		// The narrow button that is always visible.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
 		[
@@ -441,7 +434,7 @@ TSharedRef<SWidget> UCheatWidget::RebuildWidget()
 			]
 		]
 
-		// Das ausklappbare Panel.
+		// The expandable panel.
 		+ SVerticalBox::Slot()
 		.AutoHeight()
 		.Padding(0.f, 4.f, 0.f, 0.f)

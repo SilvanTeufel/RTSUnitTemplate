@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/AbilityChooser.h"
+#include "Core/RTSLog.h"
 #include "System/AbilityTemplateSubsystem.h"
 #include "Components/Image.h"
 #include "Components/Button.h"
@@ -39,11 +40,10 @@ void UAbilityChooser::InitWidget(ACustomControllerBase* InController)
     {
         ControllerBase = InController;
         StartUpdateTimer();
-        UE_LOG(LogTemp, Log, TEXT("UTaggedUnitSelector Initialized Successfully!"));
     }
     else
     {
-        UE_LOG(LogTemp, Error, TEXT("UTaggedUnitSelector was given an invalid controller!"));
+        UE_LOG(LogRTSUI, Error, TEXT("UTaggedUnitSelector was given an invalid controller!"));
     }
 }
 
@@ -75,8 +75,8 @@ void UAbilityChooser::StopTimer()
 
 void UAbilityChooser::UpdateAbilityDisplay()
 {
-    // Die Tier-Knoepfe bei jedem Takt nachziehen: ob eine Klasse noch Punkte hat, aendert
-    // sich waehrend der Partie staendig.
+    // Update the tier buttons every tick: whether a class still has points changes
+    // constantly during the match.
     RefreshTierButtons();
     RefreshSlotButtons();
 
@@ -175,7 +175,7 @@ void UAbilityChooser::ClearAbilityArray()
     Abilities.Empty();
     
     // If you need to do anything else after clearing, do it here...
-   // UE_LOG(LogTemp, Log, TEXT("Cleared Ability array #%d"), ControllerBase->AbilityArrayIndex);
+   // UE_LOG(LogRTSUI, Log, TEXT("Cleared Ability array #%d"), ControllerBase->AbilityArrayIndex);
 }
 
 
@@ -203,7 +203,7 @@ void UAbilityChooser::SetAbilityIcons()
         }
         else
         {
-           // UE_LOG(LogTemp, Warning, TEXT("Could not set icon for unit index %d"), i);
+           // UE_LOG(LogRTSUI, Warning, TEXT("Could not set icon for unit index %d"), i);
         }
     }
 }
@@ -219,9 +219,9 @@ void UAbilityChooser::SetVisibleAbilityButtonCount()
     const int32 MaxIndex = FMath::Min(SelectAbilityButtons.Num(), 
                                      SelectAbilityIcons.Num());
 
-    //UE_LOG(LogTemp, Warning, TEXT("SelectAbilityButtons.Num() %d"), SelectAbilityButtons.Num());
-    //UE_LOG(LogTemp, Warning, TEXT("SelectAbilityIcons.Num() %d"), SelectAbilityIcons.Num());
-    //UE_LOG(LogTemp, Warning, TEXT("SelectableAbilityCount %d"), SelectableAbilityCount);
+    //UE_LOG(LogRTSUI, Warning, TEXT("SelectAbilityButtons.Num() %d"), SelectAbilityButtons.Num());
+    //UE_LOG(LogRTSUI, Warning, TEXT("SelectAbilityIcons.Num() %d"), SelectAbilityIcons.Num());
+    //UE_LOG(LogRTSUI, Warning, TEXT("SelectableAbilityCount %d"), SelectableAbilityCount);
     for (int32 i = 0; i < MaxIndex; i++)
     {
         if (SelectAbilityButtons.IsValidIndex(i) && 
@@ -229,13 +229,13 @@ void UAbilityChooser::SetVisibleAbilityButtonCount()
         {
             if (i >= Count)
             {
-                //UE_LOG(LogTemp, Warning, TEXT("Hide %d"), i);
+                //UE_LOG(LogRTSUI, Warning, TEXT("Hide %d"), i);
                 SelectAbilityButtons[i]->SetVisibility(ESlateVisibility::Hidden);
                 SelectAbilityIcons[i]->SetVisibility(ESlateVisibility::Hidden);
             }
             else
             {
-                //UE_LOG(LogTemp, Warning, TEXT("Visible %d"), i);
+                //UE_LOG(LogRTSUI, Warning, TEXT("Visible %d"), i);
                 SelectAbilityButtons[i]->SetVisibility(ESlateVisibility::Visible);
                 SelectAbilityIcons[i]->SetVisibility(ESlateVisibility::Visible);
             }
@@ -282,8 +282,8 @@ void UAbilityChooser::InitializeAbilityIconArray(const FString& Prefix, TArray<U
 void UAbilityChooser::SetSelectedTier(int32 Tier)
 {
 	SelectedTier = FMath::Clamp(Tier, 1, 4);
-	// Dem Controller mitteilen, welche Klasse gemeint ist - die Slot-Knoepfe laufen ueber
-	// AWidgetController::SpendAbilityPointsByTag und wuessten es sonst nicht.
+	// Tell the controller which class is meant - the slot buttons run via
+	// AWidgetController::SpendAbilityPointsByTag and would not know otherwise.
 	if (ControllerBase)
 	{
 		ControllerBase->ChooserTierTag = GetSelectedTierTag();
@@ -293,88 +293,88 @@ void UAbilityChooser::SetSelectedTier(int32 Tier)
 	RefreshSlotButtons();
 }
 
-void UAbilityChooser::WendeAuswahlrahmenAn(UButton* Knopf, bool bGewaehlt)
+void UAbilityChooser::TurnSelectionBoxOn(UButton* ButtonWidget, bool bChosen)
 {
-	if (!Knopf)
+	if (!ButtonWidget)
 	{
 		return;
 	}
 
-	FButtonStyle Stil = Knopf->GetStyle();
+	FButtonStyle Style = ButtonWidget->GetStyle();
 
-	// RoundedBox, weil NUR diese Zeichenart einen Rahmen kennt. Ein Bild- oder Kastenpinsel
-	// ignoriert OutlineSettings stillschweigend - eine der Fallen, die "sieht aus wie vorher"
-	// erzeugen, ohne dass irgendwo ein Fehler steht.
-	auto Setze = [this, bGewaehlt](FSlateBrush& Pinsel, float Helligkeit)
+	// RoundedBox, because ONLY this draw type knows an outline. An image or box brush
+	// silently ignores OutlineSettings - one of the traps that produce "looks the same as before"
+	// without any error anywhere.
+	auto Set = [this, bChosen](FSlateBrush& Brush, float Brightness)
 	{
-		Pinsel.DrawAs = ESlateBrushDrawType::RoundedBox;
-		Pinsel.TintColor = FSlateColor(SlotFillColor * Helligkeit);
+		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		Brush.TintColor = FSlateColor(SlotFillColor * Brightness);
 
-		Pinsel.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-		Pinsel.OutlineSettings.CornerRadii = FVector4(SlotCornerRadius, SlotCornerRadius,
+		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		Brush.OutlineSettings.CornerRadii = FVector4(SlotCornerRadius, SlotCornerRadius,
 			SlotCornerRadius, SlotCornerRadius);
-		Pinsel.OutlineSettings.Width = bGewaehlt ? SelectionOutlineWidth : 1.f;
+		Brush.OutlineSettings.Width = bChosen ? SelectionOutlineWidth : 1.f;
 
-		FLinearColor Rahmen = bGewaehlt ? AccentColor : FLinearColor(0.18f, 0.20f, 0.24f, 1.f);
-		Rahmen.A = 1.f;
-		Pinsel.OutlineSettings.Color = FSlateColor(Rahmen);
+		FLinearColor Frame = bChosen ? AccentColor : FLinearColor(0.18f, 0.20f, 0.24f, 1.f);
+		Frame.A = 1.f;
+		Brush.OutlineSettings.Color = FSlateColor(Frame);
 	};
 
-	// Der Grund bleibt in beiden Zustaenden dunkel; unterschieden wird ueber den Rahmen. Beim
-	// Ueberfahren und Druecken wird der Grund etwas heller, damit der Knopf sich noch anfuehlt.
-	Setze(Stil.Normal,  1.0f);
-	Setze(Stil.Hovered, 1.6f);
-	Setze(Stil.Pressed, 2.2f);
+	// The fill stays dark in both states; the difference is made by the outline. On
+	// hover and press the fill gets a bit lighter so the button still has a feel.
+	Set(Style.Normal,  1.0f);
+	Set(Style.Hovered, 1.6f);
+	Set(Style.Pressed, 2.2f);
 
-	// Ohne eigenen Disabled-Pinsel wird ein gesperrter Knopf in diesem Projekt UNSICHTBAR statt
-	// grau - dieselbe Falle wie bei den Faehigkeitenknoepfen im HUD.
-	Stil.Disabled = Stil.Normal;
-	Stil.Disabled.TintColor = FSlateColor(FLinearColor(0.10f, 0.11f, 0.13f, 0.60f));
+	// Without its own disabled brush, a disabled button in this project becomes INVISIBLE instead of
+	// grey - the same trap as with the ability buttons in the HUD.
+	Style.Disabled = Style.Normal;
+	Style.Disabled.TintColor = FSlateColor(FLinearColor(0.10f, 0.11f, 0.13f, 0.60f));
 
-	Knopf->SetStyle(Stil);
+	ButtonWidget->SetStyle(Style);
 }
 
 void UAbilityChooser::RefreshTierButtons()
 {
-	// Ueber GetWidgetFromName statt BindWidget: die Leiste gibt es nur in den beiden
-	// Fraktions-Widgets. So laeuft der Code in allen anderen Choosern einfach ins Leere,
-	// statt beim Kompilieren ein fehlendes Pflichtfeld zu melden.
+	// Via GetWidgetFromName instead of BindWidget: the bar only exists in the two
+	// faction widgets. So the code simply does nothing in all other choosers
+	// instead of reporting a missing required field at compile time.
 	for (int32 Tier = 1; Tier <= 4; ++Tier)
 	{
-		if (UWidget* Knopf = GetWidgetFromName(*FString::Printf(TEXT("TierButton_%d"), Tier)))
+		if (UWidget* ButtonWidget = GetWidgetFromName(*FString::Printf(TEXT("TierButton_%d"), Tier)))
 		{
-			// Immer bedienbar (02.09.2026): der Chooser ist eine Vorlage, keine Ausgabe von
-			// Punkten. Frueher stand hier IsTierSpendable(Tier) - dann war die Klasse genau so
-			// lange nicht waehlbar, wie keine ihrer Einheiten gerade Punkte hatte.
-			Knopf->SetIsEnabled(true);
+			// Always usable (02.09.2026): the chooser is a template, not a spending of
+			// points. Previously IsTierSpendable(Tier) was here - then the class could not be selected for
+			// exactly as long as none of its units had points.
+			ButtonWidget->SetIsEnabled(true);
 
-			// Auch hier war die gewaehlte Klasse bisher nicht zu erkennen - derselbe Rahmen wie
-			// bei den Slots, damit beide Auswahlen dieselbe Sprache sprechen.
-			if (UButton* AlsKnopf = Cast<UButton>(Knopf))
+			// Here too the chosen class could not be recognized so far - the same outline as
+			// for the slots, so both selections speak the same language.
+			if (UButton* AsButton = Cast<UButton>(ButtonWidget))
 			{
-				WendeAuswahlrahmenAn(AlsKnopf, Tier == SelectedTier);
+				TurnSelectionBoxOn(AsButton, Tier == SelectedTier);
 			}
 
-			if (UTextBlock* Beschriftung = Cast<UTextBlock>(
+			if (UTextBlock* Label = Cast<UTextBlock>(
 					GetWidgetFromName(*FString::Printf(TEXT("TierLabel_%d"), Tier))))
 			{
-				Beschriftung->SetColorAndOpacity(FSlateColor(Tier == SelectedTier
+				Label->SetColorAndOpacity(FSlateColor(Tier == SelectedTier
 					? FLinearColor::White
 					: FLinearColor(0.55f, 0.60f, 0.66f, 1.f)));
 			}
 		}
 	}
 
-	if (UTextBlock* Hinweis = Cast<UTextBlock>(GetWidgetFromName(TEXT("TierHintLabel"))))
+	if (UTextBlock* Hint = Cast<UTextBlock>(GetWidgetFromName(TEXT("TierHintLabel"))))
 	{
-		Hinweis->SetText(TierHintText);
+		Hint->SetText(TierHintText);
 	}
 }
 
 FGameplayTag UAbilityChooser::GetSelectedTierTag() const
 {
-	// RequestGameplayTag ohne ErrorIfNotFound: die vier Tags stehen in DefaultGameplayTags.ini,
-	// ein fehlender waere aber kein Grund fuer eine Zusicherung.
+	// RequestGameplayTag without ErrorIfNotFound: the four tags are in DefaultGameplayTags.ini,
+	// but a missing one would be no reason for an assertion.
 	return FGameplayTag::RequestGameplayTag(
 		FName(*FString::Printf(TEXT("Units.Tier.%d"), FMath::Clamp(SelectedTier, 1, 4))), false);
 }
@@ -407,7 +407,7 @@ void UAbilityChooser::SpendAbilityForSelectedTier(EGASAbilityInputID AbilityID, 
 
 void UAbilityChooser::RefreshSlotButtons()
 {
-	static const TCHAR* Gruppen[] = { TEXT("Offensive"), TEXT("Defensive"),
+	static const TCHAR* Groups[] = { TEXT("Offensive"), TEXT("Defensive"),
 	                                  TEXT("Attack"), TEXT("Throw") };
 	if (!OwnerAbilityUnit)
 	{
@@ -416,53 +416,53 @@ void UAbilityChooser::RefreshSlotButtons()
 
 	for (int32 G = 0; G < 4; ++G)
 	{
-		// Reihenfolge wie in SpendAbilityPoints: 0 Offensive, 1 Defensive, 2 Attack, 3 Throw.
-		const TArray<TSubclassOf<UGameplayAbilityBase>>* Quelle = nullptr;
-		EGASAbilityInputID Gewaehlt = EGASAbilityInputID::None;
+		// Order as in SpendAbilityPoints: 0 Offensive, 1 Defensive, 2 Attack, 3 Throw.
+		const TArray<TSubclassOf<UGameplayAbilityBase>>* SupplySource = nullptr;
+		EGASAbilityInputID Chosen = EGASAbilityInputID::None;
 		switch (G)
 		{
-		case 0: Quelle = &OwnerAbilityUnit->OffensiveAbilities; Gewaehlt = OwnerAbilityUnit->OffensiveAbilityID; break;
-		case 1: Quelle = &OwnerAbilityUnit->DefensiveAbilities; Gewaehlt = OwnerAbilityUnit->DefensiveAbilityID; break;
-		case 2: Quelle = &OwnerAbilityUnit->AttackAbilities;    Gewaehlt = OwnerAbilityUnit->AttackAbilityID;    break;
-		default: Quelle = &OwnerAbilityUnit->ThrowAbilities;    Gewaehlt = OwnerAbilityUnit->ThrowAbilityID;     break;
+		case 0: SupplySource = &OwnerAbilityUnit->OffensiveAbilities; Chosen = OwnerAbilityUnit->OffensiveAbilityID; break;
+		case 1: SupplySource = &OwnerAbilityUnit->DefensiveAbilities; Chosen = OwnerAbilityUnit->DefensiveAbilityID; break;
+		case 2: SupplySource = &OwnerAbilityUnit->AttackAbilities;    Chosen = OwnerAbilityUnit->AttackAbilityID;    break;
+		default: SupplySource = &OwnerAbilityUnit->ThrowAbilities;    Chosen = OwnerAbilityUnit->ThrowAbilityID;     break;
 		}
 
-		// Die Hervorhebung gehoert zur gewaehlten TIERKLASSE, nicht zur angeklickten Einheit:
-		// sonst zeigen alle vier Reiter dasselbe, weil die Einheit beim Umschalten dieselbe
-		// bleibt. Gibt es fuer die Klasse noch keine Vorlage, ist nichts hervorgehoben.
+		// The highlight belongs to the chosen TIER CLASS, not to the clicked unit:
+		// otherwise all four tabs show the same, because the unit stays the same when
+		// switching. If there is no template for the class yet, nothing is highlighted.
 		if (ControllerBase && GetWorld())
 		{
-			if (const UAbilityTemplateSubsystem* Vorlagen =
+			if (const UAbilityTemplateSubsystem* Templates =
 					GetWorld()->GetSubsystem<UAbilityTemplateSubsystem>())
 			{
-				const FTierAbilityTemplate* Vorlage =
-					Vorlagen->Hole(ControllerBase->SelectableTeamId, GetSelectedTierTag());
-				Gewaehlt = Vorlage ? Vorlage->Hole(G) : EGASAbilityInputID::None;
+				const FTierAbilityTemplate* Template =
+					Templates->Hole(ControllerBase->SelectableTeamId, GetSelectedTierTag());
+				Chosen = Template ? Template->Hole(G) : EGASAbilityInputID::None;
 			}
 		}
 
 		for (int32 i = 0; i < 4; ++i)
 		{
 			UImage* Icon = Cast<UImage>(GetWidgetFromName(
-				*FString::Printf(TEXT("SlotIcon_%s_%d"), Gruppen[G], i)));
-			UWidget* Knopf = GetWidgetFromName(
-				*FString::Printf(TEXT("%s_%d"), Gruppen[G], i));
-			if (!Icon && !Knopf)
+				*FString::Printf(TEXT("SlotIcon_%s_%d"), Groups[G], i)));
+			UWidget* ButtonWidget = GetWidgetFromName(
+				*FString::Printf(TEXT("%s_%d"), Groups[G], i));
+			if (!Icon && !ButtonWidget)
 			{
-				continue; // Widget ohne die neuen Slots - nichts zu tun.
+				continue; // Widget without the new slots - nothing to do.
 			}
 
 			const UGameplayAbilityBase* CDO = nullptr;
-			if (Quelle->IsValidIndex(i) && (*Quelle)[i])
+			if (SupplySource->IsValidIndex(i) && (*SupplySource)[i])
 			{
-				CDO = (*Quelle)[i]->GetDefaultObject<UGameplayAbilityBase>();
+				CDO = (*SupplySource)[i]->GetDefaultObject<UGameplayAbilityBase>();
 			}
 
-			// Nur Knoepfe zeigen, hinter denen auch eine Faehigkeit liegt. Leere Slots
-			// waren bisher als Platzhalter sichtbar und liessen sich sinnlos anklicken.
-			if (Knopf)
+			// Only show buttons that have an ability behind them. Empty slots
+			// were so far visible as placeholders and could be clicked pointlessly.
+			if (ButtonWidget)
 			{
-				Knopf->SetVisibility(CDO ? ESlateVisibility::Visible
+				ButtonWidget->SetVisibility(CDO ? ESlateVisibility::Visible
 				                         : ESlateVisibility::Collapsed);
 			}
 			if (Icon)
@@ -472,7 +472,7 @@ void UAbilityChooser::RefreshSlotButtons()
 			}
 			if (!CDO)
 			{
-				continue; // nichts weiter zu setzen
+				continue; // nothing else to set
 			}
 
 			if (Icon)
@@ -484,84 +484,84 @@ void UAbilityChooser::RefreshSlotButtons()
 				}
 				else
 				{
-					// Platzhalter behalten, nur einfaerben - so bleibt das Raster ruhig,
-					// auch wenn ein Slot leer ist.
+					// Keep the placeholder, only tint it - so the grid stays calm
+					// even when a slot is empty.
 					Icon->SetColorAndOpacity(EmptySlotColor);
 				}
 			}
 
-			// Die Ziffer verschwindet, sobald ein Icon da ist; ohne Faehigkeit bleibt sie
-			// als Orientierung stehen. Die Textbloecke heissen in der Vorlage One/Two/Three/Four
-			// mit angehaengtem Index ab dem zweiten Slot.
+			// The digit disappears as soon as an icon is there; without an ability it stays
+			// as orientation. In the template the text blocks are named One/Two/Three/Four
+			// with the index appended from the second slot.
 			{
 				static const TCHAR* Basis[] = { TEXT("One"), TEXT("Two"),
 				                                TEXT("Three"), TEXT("Four") };
-				const FString ZifferName = (i == 0)
+				const FString DigitName = (i == 0)
 					? FString(Basis[G])
 					: FString::Printf(TEXT("%s_%d"), Basis[G], i);
-				if (UWidget* Ziffer = GetWidgetFromName(*ZifferName))
+				if (UWidget* Digit = GetWidgetFromName(*DigitName))
 				{
-					const bool bHatIcon = CDO && CDO->AbilityIcon;
-					Ziffer->SetVisibility(bHatIcon ? ESlateVisibility::Collapsed
+					const bool bHasIcon = CDO && CDO->AbilityIcon;
+					Digit->SetVisibility(bHasIcon ? ESlateVisibility::Collapsed
 					                               : ESlateVisibility::HitTestInvisible);
 				}
 			}
 
-			if (Knopf)
+			if (ButtonWidget)
 			{
 				if (CDO)
 				{
 					FText Tip = CDO->ToolTipText;
 					if (Tip.IsEmpty())
 					{
-						const FString Zusammen = CDO->AbilityName + CDO->Description.ToString();
-						Tip = FText::FromString(Zusammen);
+						const FString Together = CDO->AbilityName + CDO->Description.ToString();
+						Tip = FText::FromString(Together);
 					}
-					Knopf->SetToolTipText(Tip);
+					ButtonWidget->SetToolTipText(Tip);
 				}
 				else
 				{
-					Knopf->SetToolTipText(NSLOCTEXT("RTSUnitTemplate", "EmptySlot",
+					ButtonWidget->SetToolTipText(NSLOCTEXT("RTSUnitTemplate", "EmptySlot",
 						"Empty slot - no ability assigned."));
 				}
 
-				// Sichtbare Auswahl.
+				// Visible selection.
 				//
-				// Frueher standen hier nur Deckkraft 0,55 gegen 1,0 und eine Toenung - auf dem
-				// vollen Raster aus sechzehn Knoepfen war der Unterschied kaum auszumachen.
-				// Jetzt greifen vier Mittel gleichzeitig, damit die Wahl auch im Blickwinkel
-				// erkennbar bleibt: gefuellter Hintergrund in der Fraktionsfarbe, volle
-				// Deckkraft, weisses statt graues Icon und ein sichtbar groesserer Knopf.
-				const EGASAbilityInputID DieserSlot = static_cast<EGASAbilityInputID>(
+				// Previously there was only opacity 0.55 against 1.0 and a tint here - on the
+				// full grid of sixteen buttons the difference was barely noticeable.
+				// Now four means work at once, so the choice stays recognizable even in
+				// peripheral vision: filled background in the faction colour, full
+				// opacity, white instead of grey icon and a visibly larger button.
+				const EGASAbilityInputID ThisSlot = static_cast<EGASAbilityInputID>(
 					static_cast<int32>(EGASAbilityInputID::AbilityOne) + i);
-				const bool bIstGewaehlt = (Gewaehlt != EGASAbilityInputID::None)
-					&& (Gewaehlt == DieserSlot);
+				const bool bIsChosen = (Chosen != EGASAbilityInputID::None)
+					&& (Chosen == ThisSlot);
 
-				Knopf->SetRenderOpacity(bIstGewaehlt ? 1.0f : 0.40f);
+				ButtonWidget->SetRenderOpacity(bIsChosen ? 1.0f : 0.40f);
 
-				// Groesse: der gewaehlte Slot tritt aus dem Raster heraus. Der Drehpunkt liegt
-				// in der Mitte, sonst wandert der Knopf beim Skalieren aus seiner Zelle.
-				FWidgetTransform Verformung;
-				Verformung.Scale = bIstGewaehlt ? FVector2D(1.15f, 1.15f) : FVector2D(1.f, 1.f);
-				Knopf->SetRenderTransform(Verformung);
-				Knopf->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+				// Size: the chosen slot steps out of the grid. The pivot is in
+				// the center, otherwise the button drifts out of its cell when scaling.
+				FWidgetTransform Deformation;
+				Deformation.Scale = bIsChosen ? FVector2D(1.15f, 1.15f) : FVector2D(1.f, 1.f);
+				ButtonWidget->SetRenderTransform(Deformation);
+				ButtonWidget->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
 
-				if (UButton* AlsKnopf = Cast<UButton>(Knopf))
+				if (UButton* AsButton = Cast<UButton>(ButtonWidget))
 				{
-					WendeAuswahlrahmenAn(AlsKnopf, bIstGewaehlt);
+					TurnSelectionBoxOn(AsButton, bIsChosen);
 
-					// Der Inhalt wird NICHT mehr ueber den Knopf eingefaerbt.
+					// The content is NOT tinted via the button anymore.
 					//
-					// SetColorAndOpacity auf dem Knopf multipliziert auf ALLE Kinder durch, also
-					// auch auf das Icon. Genau daran lag es, dass die Icons matt wirkten. Gedaempft
-					// wird jetzt allein ueber die Deckkraft des Icons.
-					AlsKnopf->SetColorAndOpacity(FLinearColor::White);
+					// SetColorAndOpacity on the button multiplies through to ALL children, i.e.
+					// also to the icon. That is exactly why the icons looked dull. Dimming
+					// now happens solely via the opacity of the icon.
+					AsButton->SetColorAndOpacity(FLinearColor::White);
 				}
 
-				// Das Icon ist die Hauptsache: ausgewaehlt voll deckend, sonst deutlich gedaempft.
+				// The icon is the main thing: fully opaque when selected, otherwise clearly dimmed.
 				if (Icon)
 				{
-					Icon->SetRenderOpacity(bIstGewaehlt ? 1.0f : 0.45f);
+					Icon->SetRenderOpacity(bIsChosen ? 1.0f : 0.45f);
 					Icon->SetColorAndOpacity(FLinearColor::White);
 				}
 			}

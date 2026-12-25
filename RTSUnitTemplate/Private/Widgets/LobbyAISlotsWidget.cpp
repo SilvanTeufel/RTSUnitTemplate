@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Widgets/LobbyAISlotsWidget.h"
+#include "Core/RTSLog.h"
 #include "System/PlayerTeamSubsystem.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
@@ -96,7 +97,6 @@ void ULobbyAISlotsWidget::ChangeAICount(int32 TeamId, int32 Delta)
 	{
 		Subsystem->SetAISlot(TeamId, false);
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Lobby] AI players of team %d: %d."), TeamId, GetAICount(TeamId));
 	Rebuild();
 }
 

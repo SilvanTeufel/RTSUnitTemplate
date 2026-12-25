@@ -7,16 +7,16 @@
 #include "CheatWidget.generated.h"
 
 /**
- * Kleines Entwickler-Panel fuer Testlaeufe.
+ * Small developer panel for test runs.
  *
- * Ein schmaler Knopf klappt drei Schalter auf: Ressourcen auffuellen, die aktuelle
- * Siegbedingung erfuellen und den Fog of War an/aus schalten. Damit laesst sich eine Kampagne durchklicken, ohne jedes Level
- * wirklich zu spielen - gedacht vor allem, um die Levelwechsel zu pruefen.
+ * A narrow button unfolds three switches: refill resources, fulfill the current
+ * victory condition, and toggle the fog of war on/off. This lets you click through a campaign
+ * without really playing every level - meant above all to check the level transitions.
  *
- * Bewusst als UWidget mit eigener Slate-Oberflaeche gebaut und NICHT als UUserWidget mit
- * BindWidget: ein per Werkzeug eingefuegtes Widget ist standardmaessig keine Blueprint-Variable,
- * und dann bleibt jedes BindWidget-Feld still auf nullptr. Hier gibt es nichts zu verdrahten -
- * das Widget in den HUD legen genuegt.
+ * Deliberately built as a UWidget with its own Slate surface and NOT as a UUserWidget with
+ * BindWidget: a widget inserted by tool is not a Blueprint variable by default,
+ * and then every BindWidget field silently stays nullptr. There is nothing to wire here -
+ * putting the widget into the HUD is enough.
  */
 UCLASS(Config = Game)
 class RTSUNITTEMPLATE_API UCheatWidget : public UWidget
@@ -31,11 +31,11 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Cheat")
 	bool bShowCheatWidget = true;
 
-	/** Wieviel je Ressourcenart aufgefuellt wird. */
+	/** How much is refilled per resource type. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheat")
 	float ResourceFillAmount = 50000.f;
 
-	/** Panel-Hintergrund. */
+	/** Panel background. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheat|Style")
 	FLinearColor PanelColor = FLinearColor(0.010f, 0.015f, 0.027f, 0.92f);
 
@@ -45,7 +45,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheat|Style", meta = (ClampMin = "6"))
 	int32 FontSize = 11;
 
-	/** Panel beim Start ausgeklappt zeigen. */
+	/** Show the panel expanded at start. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheat")
 	bool bStartOpen = false;
 
@@ -64,14 +64,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cheat")
 	FText ToggleTitle;
 
-	/** Fuer den Aufruf aus Blueprints, falls jemand die Schalter woanders haben will. */
+	/** For calling from Blueprints, in case someone wants the switches elsewhere. */
 	UFUNCTION(BlueprintCallable, Category = "Cheat")
 	void FillResources();
 
 	UFUNCTION(BlueprintCallable, Category = "Cheat")
 	void WinCurrentLevel();
 
-	/** Fog of War samt PostProcess lokal an/aus - siehe ACustomControllerBase::bFogOfWarCheatDisabled. */
+	/** Fog of war including PostProcess locally on/off - see ACustomControllerBase::bFogOfWarCheatDisabled. */
 	UFUNCTION(BlueprintCallable, Category = "Cheat")
 	void ToggleFogOfWar();
 
@@ -103,7 +103,7 @@ private:
 	EVisibility GetPanelVisibility() const;
 	FText GetToggleLabel() const;
 
-	/** Der lokale Controller, ueber den beide Schalter laufen. */
+	/** The local controller through which both switches run. */
 	class AWidgetController* GetLocalWidgetController() const;
 
 	/** The colour/pattern rows of the panel. */

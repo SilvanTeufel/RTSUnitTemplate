@@ -15,28 +15,28 @@ void UGameTimerWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 
 	if (KillCount)
 	{
-		// Das eigene Team steht am PlayerController, nicht am Widget - und erst recht nicht
-		// im GameState, der die Verluste ja nur je Team fuehrt.
-		int32 Abschuesse = 0;
+		// The own team sits on the PlayerController, not on the widget - and even less
+		// in the GameState, which only keeps the losses per team.
+		int32 Kills = 0;
 		if (const AResourceGameState* GS = Cast<AResourceGameState>(GetWorld() ? GetWorld()->GetGameState() : nullptr))
 		{
-			int32 MeinTeam = 0;
+			int32 OwnTeamIndex = 0;
 			if (const ACameraControllerBase* PC = Cast<ACameraControllerBase>(GetOwningPlayer()))
 			{
-				MeinTeam = PC->SelectableTeamId;
+				OwnTeamIndex = PC->SelectableTeamId;
 			}
-			Abschuesse = GS->GetKillsForTeam(MeinTeam);
+			Kills = GS->GetKillsForTeam(OwnTeamIndex);
 		}
 		if (bMatchEnded && OwnerPC->MatchEndKills >= 0)
 		{
-			Abschuesse = OwnerPC->MatchEndKills;
+			Kills = OwnerPC->MatchEndKills;
 		}
 
-		if (Abschuesse != ZuletztAngezeigt)
+		if (Kills != LastShown)
 		{
-			ZuletztAngezeigt = Abschuesse;
+			LastShown = Kills;
 			KillCount->SetText(FText::FromString(
-				KillCountPrefix.ToString() + FString::FromInt(Abschuesse)));
+				KillCountPrefix.ToString() + FString::FromInt(Kills)));
 		}
 	}
 

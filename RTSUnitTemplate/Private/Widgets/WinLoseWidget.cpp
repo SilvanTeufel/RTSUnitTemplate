@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Widgets/WinLoseWidget.h"
+#include "Core/RTSLog.h"
 #include "Components/TextBlock.h"
 #include "Components/Button.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
@@ -96,7 +97,7 @@ void UWinLoseWidget::SetupWidget(bool bInWon, const FString& MapName, FName InDe
 	DestinationSwitchTagToEnable = InDestinationSwitchTagToEnable;
 	if (ResultText)
 	{
-		ResultText->SetText(FText::FromString(bWon ? TEXT("You Won!") : TEXT("You Lost!")));
+		ResultText->SetText(bWon ? NSLOCTEXT("WinLose", "YouWon", "You Won!") : NSLOCTEXT("WinLose", "YouLost", "You Lost!"));
 	}
 	// The best-times text gets its own host box BEFORE the Slate panel exists. The online subsystem swaps the text for
 	// its leaderboard tabs after construction - inserting into a live vertical box appends at the END in Slate (the
@@ -139,9 +140,9 @@ void UWinLoseWidget::NativeConstruct()
 
 	APlayerController* PC = GetOwningPlayer();
 
-	// Zuschauen nur, wenn noch ein anderer Spieler ohne Ergebnis in der Partie ist. Die Antwort
-	// kommt vom Server (siehe ACameraControllerBase::bSpectateAvailable); ein Client kann sie
-	// nicht selbst ermitteln, weil er die fremden PlayerController gar nicht kennt.
+	// Spectate only if another player without a result is still in the match. The answer
+	// comes from the server (see ACameraControllerBase::bSpectateAvailable); a client cannot
+	// determine it itself because it does not know the other PlayerControllers at all.
 	if (SpectateButton)
 	{
 		SpectateButton->OnClicked.AddUniqueDynamic(this, &UWinLoseWidget::OnSpectateClicked);
@@ -150,7 +151,7 @@ void UWinLoseWidget::NativeConstruct()
 		SpectateButton->SetIsEnabled(CamPC != nullptr && CamPC->bSpectateAvailable);
 	}
 
-	// Neustart nur nach einer Niederlage anbieten.
+	// Offer restart only after a defeat.
 	if (RestartButton)
 	{
 		RestartButton->OnClicked.AddUniqueDynamic(this, &UWinLoseWidget::OnRestartClicked);
@@ -206,11 +207,10 @@ void UWinLoseWidget::OnRestartClicked()
 	UWorld* World = GetWorld();
 	if (!World) return;
 
-	// Dieselbe Karte noch einmal laden. GetCurrentLevelName ohne Praefix liefert den Namen, den
-	// OpenLevel erwartet; ein Reisen ueber den Server ist hier falsch, weil der Neustart den
-	// gesamten Spielstand verwerfen soll.
+	// Load the same map again. GetCurrentLevelName without prefix returns the name
+	// OpenLevel expects; travelling via the server is wrong here because the restart is meant to
+	// discard the whole game state.
 	const FString CurrentMap = UGameplayStatics::GetCurrentLevelName(World, /*bRemovePrefixString*/ true);
-	UE_LOG(LogTemp, Warning, TEXT("[WinLose] Neustart der Karte '%s'."), *CurrentMap);
 
 	RemoveFromParent();
 
@@ -308,10 +308,10 @@ void UWinLoseWidget::OnSpectateClicked()
 		return;
 	}
 
-	// Server-Aufruf, damit der Knopf auch beim Client wirkt - der Pawn-Tausch liegt beim GameMode.
+	// Server call so the button also works on the client - the pawn swap is in the GameMode.
 	PC->Server_EnterSpectate(/*bRevealAll=*/false);
 
-	// Das Fenster muss weg, sonst schaut der Spieler durch FInputModeUIOnly auf ein totes Menue.
+	// The window has to go, otherwise the player looks through FInputModeUIOnly at a dead menu.
 	FInputModeGameAndUI InputMode;
 	InputMode.SetHideCursorDuringCapture(false);
 	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);

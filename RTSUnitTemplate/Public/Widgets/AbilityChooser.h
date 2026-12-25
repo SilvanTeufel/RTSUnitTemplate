@@ -121,17 +121,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	ACustomControllerBase* ControllerBase;
 	
-	// --- Vergabe je Tierklasse (02.09.2026) ------------------------------------------------
-	// Bisher wirkte der Chooser nur auf die eine ausgewaehlte Einheit. Mit den Tierklassen-Tags
-	// Units.Tier.1-4 an den Einheiten laesst sich stattdessen eine ganze Klasse auf einmal
-	// ausstatten. Standard ist T1.
+	// --- Assignment per unit tier class (02.09.2026) --------------------------------------
+	// So far the chooser only affected the one selected unit. With the tier class tags
+	// Units.Tier.1-4 on the units a whole class can be equipped
+	// at once instead. Default is T1.
 
-	/** 1-4. Entspricht Units.Tier.N. */
+	/** 1-4. Corresponds to Units.Tier.N. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tier")
 	int32 SelectedTier = 1;
 
-	/** Text unter den Knoepfen. Die Auswahl ist eine Vorlage: sie gilt fuer die ganze Klasse
-	 *  und wird auf spaeter gebaute Einheiten automatisch nachgetragen. */
+	/** Text below the buttons. The selection is a template: it applies to the whole class
+	 *  *  and is automatically applied to units built later. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Tier")
 	FText TierHintText = NSLOCTEXT("RTSUnitTemplate", "TierHint",
 		"Applies to every unit of this class - new units get it automatically.");
@@ -142,55 +142,55 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Tier")
 	int32 GetSelectedTier() const { return SelectedTier; }
 
-	/** Der Tag zur aktuellen Auswahl, z.B. Units.Tier.1. */
+	/** The tag for the current selection, e.g. Units.Tier.1. */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Tier")
 	FGameplayTag GetSelectedTierTag() const;
 
-	/** Fuer das Ausgrauen der Knoepfe: hat ueberhaupt eine Einheit dieser Klasse Punkte? */
+	/** For greying out the buttons: does any unit of this class have points at all? */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|Tier")
 	bool IsTierSpendable(int32 Tier) const;
 
-	/** Vergibt die Faehigkeit an die gesamte gewaehlte Tierklasse. */
+	/** Grants the ability to the entire chosen tier class. */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Tier")
 	void SpendAbilityForSelectedTier(EGASAbilityInputID AbilityID, int32 AbilityIndex);
 
-	/** Graut Knoepfe ohne bedienbare Einheiten aus und setzt den Hinweistext. */
+	/** Greys out buttons without operable units and sets the hint text. */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Tier")
 	void RefreshTierButtons();
 
-	// --- Slot-Knoepfe: Icon statt Zahl, Tooltip, sichtbare Auswahl (02.09.2026) -----------
-	// Die Knoepfe Offensive_0..3 / Defensive_0..3 / Attack_0..3 / Throw_0..3 trugen nur die
-	// Ziffern 1-4. Jeder bekommt jetzt das Icon der Faehigkeit, die er belegt, einen Tooltip
-	// und - wenn er der gewaehlte Index ist - eine sichtbare Hervorhebung.
+	// --- Slot buttons: icon instead of number, tooltip, visible selection (02.09.2026) ----
+	// The buttons Offensive_0..3 / Defensive_0..3 / Attack_0..3 / Throw_0..3 only carried the
+	// digits 1-4. Each now gets the icon of the ability it occupies, a tooltip
+	// and - if it is the chosen index - a visible highlight.
 
-	/** Akzentfarbe der Fraktion; wird im Widget-Blueprint gesetzt. */
+	/** Accent colour of the faction; set in the widget Blueprint. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Style")
 	FLinearColor AccentColor = FLinearColor(0.114f, 0.541f, 0.918f, 1.f);
 
-	/** Farbe eines Slots, der keine Faehigkeit traegt. */
+	/** Colour of a slot that carries no ability. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Style")
 	FLinearColor EmptySlotColor = FLinearColor(0.10f, 0.12f, 0.15f, 1.f);
 
-	/** Fuellung der Knoepfe. Dunkel und in BEIDEN Zustaenden gleich - hervorgehoben wird ueber den Rahmen. */
+	/** Fill of the buttons. Dark and the same in BOTH states - highlighting is done via the frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AbilityChooser|Auswahl")
 	FLinearColor SlotFillColor = FLinearColor(0.05f, 0.06f, 0.08f, 0.92f);
 
-	/** Rahmenstaerke des gewaehlten Knopfes in Pixeln. */
+	/** Frame thickness of the chosen button in pixels. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AbilityChooser|Auswahl", meta = (ClampMin = "0.0"))
 	float SelectionOutlineWidth = 3.f;
 
-	/** Eckenradius der Knoepfe. */
+	/** Corner radius of the buttons. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AbilityChooser|Auswahl", meta = (ClampMin = "0.0"))
 	float SlotCornerRadius = 6.f;
 
 	/**
-	 * Gibt einem Knopf einen dunklen Grund und - wenn gewaehlt - einen Rahmen in der Akzentfarbe.
+	 * Gives a button a dark background and - if chosen - a frame in the accent colour.
 	 *
-	 * Vorher wurde der gewaehlte Knopf VOLLFLAECHIG in der Akzentfarbe eingefaerbt. Das Icon lag
-	 * darauf und ging darin unter; gemeldet am 10.09.2026 als "kaum zu erkennen was ausgewaehlt
-	 * wurde". Ein Rahmen laesst die Mitte frei, also bleibt das Icon die Hauptsache.
+	 * Before, the chosen button was coloured FULL AREA in the accent colour. The icon lay
+	 * on it and got lost in it; reported on 10.09.2026 as "hard to tell what was
+	 * selected". A frame leaves the middle free, so the icon stays the main thing.
 	 */
-	void WendeAuswahlrahmenAn(class UButton* Knopf, bool bGewaehlt);
+	void TurnSelectionBoxOn(class UButton* ButtonWidget, bool bChosen);
 
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Style")
 	void RefreshSlotButtons();

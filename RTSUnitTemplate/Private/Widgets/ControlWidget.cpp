@@ -38,7 +38,7 @@ void UControlWidget::NativeOnInitialized()
 			KeyTooltipClass = GameKeyboard->KeyTooltipClass;
 		}
 	}
-	// Ein Blueprint mit eigenem Designer-Layout behaelt es (Lux, aeltere Projekte).
+	// A Blueprint with its own designer layout keeps it (Lux, older projects).
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
 		BuildKeyboard();
@@ -156,7 +156,7 @@ TSubclassOf<UControlWidget> UControlWidget::ResolveKeyboardClass(UClass* HUDClas
 {
 	if (HUDClass && HUDClass->IsChildOf(UControlWidget::StaticClass()))
 	{
-		// Nur eine Klasse ohne eigenes Designer-Layout baut die Tastatur - sonst die nackte C++-Klasse.
+		// Only a class without its own designer layout builds the keyboard - otherwise the bare C++ class.
 		const UWidgetBlueprintGeneratedClass* WidgetClass = Cast<UWidgetBlueprintGeneratedClass>(HUDClass);
 		const UWidgetTree* Archetype = WidgetClass ? WidgetClass->GetWidgetTreeArchetype() : nullptr;
 		if (!Archetype || !Archetype->RootWidget)
@@ -179,8 +179,8 @@ UControlWidget* UControlWidget::OpenAsWindow(APlayerController* PC, TSubclassOf<
 	{
 		return nullptr;
 	}
-	// CreateWidget hat die Tastatur schon ohne Fensterteile gebaut - mit DONE-Knopf und Hintergrund
-	// neu aufbauen (noch kein Slate-Widget, also ohne Folgen).
+	// CreateWidget has already built the keyboard without window parts - rebuild it with DONE button and
+	// background (no Slate widget yet, so without consequences).
 	Widget->bShowAsWindow = true;
 	if (Widget->bBuiltKeyboard && Widget->WidgetTree)
 	{
@@ -376,7 +376,7 @@ void UControlWidget::BuildKeyboard()
 	}
 	AddRow(CursorRow, 12.f);
 
-	// Layout-Wahl
+	// Layout selection
 	UHorizontalBox* Presets = WidgetTree->ConstructWidget<UHorizontalBox>();
 	{
 		UTextBlock* LayoutLabel = RTSKeyUI::MakeText(WidgetTree, Style, LOCTEXT("Layout", "LAYOUT"), 13, Style.DimColor, true, 300);
@@ -415,7 +415,7 @@ void UControlWidget::BuildKeyboard()
 	LayoutHintText = RTSKeyUI::MakeText(WidgetTree, Style, FText::GetEmpty(), 15, Style.AccentColor);
 	AddRow(LayoutHintText, 16.f);
 
-	// Tastatur, Navigationsblock, Maus
+	// Keyboard, navigation block, mouse
 	UHorizontalBox* Main = WidgetTree->ConstructWidget<UHorizontalBox>();
 	UVerticalBox* Keys = WidgetTree->ConstructWidget<UVerticalBox>();
 	UVerticalBox* Nav = WidgetTree->ConstructWidget<UVerticalBox>();
@@ -503,7 +503,7 @@ void UControlWidget::BuildKeyboard()
 		Put(Row, MakeKey(EKeys::SpaceBar, FText(), 6.f));
 	}
 
-	// Navigationsblock - Zeilen auf Hoehe der Tastaturzeilen
+	// Navigation block - rows at the height of the keyboard rows
 	{
 		PutGap(NewRow(Nav), 3.f);
 		UHorizontalBox* R1 = NewRow(Nav);
@@ -550,7 +550,7 @@ void UControlWidget::BuildKeyboard()
 	UnassignedText->SetAutoWrapText(true);
 	AddRow(UnassignedText, 12.f, HAlign_Fill);
 
-	// Optionen
+	// Options
 	AddRow(RTSKeyUI::MakeText(WidgetTree, Style, LOCTEXT("Options", "OPTIONS"), 15, Style.TitleColor, true, 200), 6.f);
 	UHorizontalBox* Options = WidgetTree->ConstructWidget<UHorizontalBox>();
 	auto AddOption = [this, Options](const FText& Label, UCheckBox*& Out)
@@ -612,7 +612,7 @@ void UControlWidget::ApplyTooltip(UWidget* Target, const FText& Title, const FTe
 		Target->SetToolTipText(Body);
 		return;
 	}
-	// Die Felder des Tooltip-Blueprints (wie BP_ToolTip_ControlKey_AH) per Namen fuellen.
+	// Fill the fields of the tooltip Blueprint (like BP_ToolTip_ControlKey_AH) by name.
 	auto SetText = [Tip](const TCHAR* Name, const FText& Value)
 	{
 		if (FTextProperty* Property = FindFProperty<FTextProperty>(Tip->GetClass(), Name))
@@ -659,7 +659,7 @@ void UControlWidget::RefreshKeys()
 			FText Short;
 			if (bBound)
 			{
-				// Die Funktion ohne Modifikator zuerst, sonst die erste Kombination ("^" = mit Strg/Alt).
+				// The function without modifier first, otherwise the first combination ("^" = with Ctrl/Alt).
 				const FRTSKeyActionBinding& First = OnKey[0];
 				Short = URTSKeyBindingSubsystem::GetActionShortName(First.Action);
 				if (First.Chord.bCtrl || First.Chord.bAlt)
@@ -710,7 +710,7 @@ void UControlWidget::UpdatePresetButtons()
 {
 	const URTSKeyBindingSubsystem* Bindings = URTSKeyBindingSubsystem::Get(this);
 	const ERTSKeyLayoutPreset Active = Bindings ? Bindings->GetActivePreset() : ERTSKeyLayoutPreset::Modern;
-	// Das aktive Layout: heller Knopf, Schrift in der Akzentfarbe; die anderen gedaempft.
+	// The active layout: bright button, text in the accent colour; the others dimmed.
 	const FLinearColor ActiveTint(1.6f, 1.6f, 1.6f, 1.f);
 	const FLinearColor IdleTint(0.65f, 0.65f, 0.65f, 0.9f);
 	const TPair<UButton*, UTextBlock*> Buttons[3] = { { ModernButton, ModernLabel }, { ClassicButton, ClassicLabel }, { UserButton, UserLabel } };
