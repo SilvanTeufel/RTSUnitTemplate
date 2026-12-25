@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "MassProcessor.h"
 #include "MassEntityQuery.h"
-#include "Mass/Abilitys/DecalScalingFragments.h"
+#include "Mass/Abilities/DecalScalingFragments.h"
 #include "MassDecalScalingProcessor.generated.h"
 
 /**

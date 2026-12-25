@@ -1,15 +1,16 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/States/DeathStateProcessor.h" // Passe Pfad an
+#include "Mass/States/DeathStateProcessor.h" // Adjust path
+#include "Core/RTSLog.h"
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
 
-// Fragmente und Tags
+// Fragments and tags
 #include "MassMovementFragments.h"
 #include "Mass/UnitMassTag.h"
 #include "MassActorSubsystem.h"  
-#include "MassCommonFragments.h" // Für FMassRepresentationFragment (optional für Sichtbarkeit)
+#include "MassCommonFragments.h" // For FMassRepresentationFragment (optional for visibility)
 
-// Für Actor Cast und Destroy
+// For actor cast and destroy
 #include "MassSignalSubsystem.h"
 #include "MassEntitySubsystem.h"
 #include "Characters/Unit/UnitBase.h"
@@ -19,7 +20,7 @@
 #include "Mass/Signals/MySignals.h"
 #include "Async/Async.h"
 #include "Math/RandomStream.h"
-#include "Subsystems/UnitVisualManager.h"
+#include "System/UnitVisualManager.h"
 #include "Characters/Unit/MassUnitBase.h"
 #include "Mass/MassActorBindingComponent.h"
 #include "Hud/HUDBase.h"
@@ -42,10 +43,10 @@ UDeathStateProcessor::UDeathStateProcessor(): EntityQuery()
 void UDeathStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
     EntityQuery.Initialize(EntityManager);
-    EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::All); // Nur tote Entitäten
+    EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::All); // Only dead entities
     
     EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Timer
-    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite); // Anhalten
+    EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite); // Stop
     EntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.RegisterWithProcessor(*this);
 }
@@ -177,9 +178,6 @@ void UDeathStateProcessor::HandleHideUnit(FName SignalName, TArray<FMassEntityHa
                 {
                     if (AUnitBase* Unit = Cast<AUnitBase>(Actor))
                     {
-                        UE_LOG(LogTemp, Verbose,
-                            TEXT("[DeathProc/HideUnit] %s NetMode=%d -> SetDeathVisualState(true) (Mesh wird versteckt)"),
-                            *Unit->GetName(), (int)Unit->GetNetMode());
                         Unit->SetDeathVisualState(true);
                     }
                     else if (AEffectArea* Area = Cast<AEffectArea>(Actor))
@@ -318,22 +316,22 @@ void UDeathStateProcessor::HandleUpdateDissolve(FName SignalName, TArray<FMassEn
                 (TimeSinceDeath - CharFrag->DissolveStartTime) / FMath::Max(CharFrag->DissolveDuration, KINDA_SMALL_NUMBER),
                 0.f, 1.f);
 
-            // Blob-Schatten (MaterialDrivenShadows) mit dem BEGINN der Aufloesung abschalten und
-            // nicht erst beim Ausblenden ueber HideActorTime: sonst liegt der Schattenfleck in
-            // voller Staerke unter einer Leiche, die sich schon sichtbar aufloest.
+            // Switch off blob shadows (MaterialDrivenShadows) at the BEGINNING of the dissolve and
+            // not only when hiding via HideActorTime: otherwise the shadow spot lies at
+            // full strength under a corpse that is already visibly dissolving.
             //
-            // Genau einmal je Einheit: bDissolveApplied ist beim ersten Durchlauf noch false und
-            // wird in beiden Zweigen unten gesetzt. Ohne die Sperre liefe je Takt und Leiche ein
-            // ProcessEvent. AUnitBase::SetDeathVisualState schaltet den Schatten spaeter erneut ab
-            // - derselbe Aufruf mit demselben Wert, das stoert nicht und bleibt der Rueckfall fuer
-            // Einheiten ohne Aufloesung.
-            // Der Zeiger ist ein AMassUnitBase; SetzeBlobSchattenAktiv sitzt eine Ebene tiefer
-            // in APerformanceUnit, deshalb der Cast.
+            // Exactly once per unit: bDissolveApplied is still false on the first pass and is
+            // set in both branches below. Without the lock a ProcessEvent would run per tick and
+            // corpse. AUnitBase::SetDeathVisualState switches the shadow off again later
+            // - the same call with the same value, which does no harm and stays the fallback for
+            // units without dissolve.
+            // The pointer is an AMassUnitBase; SetBlobShadowActive is one level deeper
+            // in APerformanceUnit, hence the cast.
             if (!CharFrag->bDissolveApplied)
             {
-                if (APerformanceUnit* LeistungsEinheit = Cast<APerformanceUnit>(Unit))
+                if (APerformanceUnit* PerfUnit = Cast<APerformanceUnit>(Unit))
                 {
-                    LeistungsEinheit->SetzeBlobSchattenAktiv(false);
+                    PerfUnit->SetBlobShadowActive(false);
                 }
             }
 
@@ -361,19 +359,19 @@ void UDeathStateProcessor::HandleUpdateDissolve(FName SignalName, TArray<FMassEn
             }
             else if (VisualManager)
             {
-                // ISM: NICHT mehr das Material tauschen, nur den Aufloeseanteil auf
-                // PerInstanceCustomData 13 schreiben.
+                // ISM: do NOT swap the material anymore, only write the dissolve amount to
+                // PerInstanceCustomData 13.
                 //
-                // Frueher wurde die Instanz in einen zweiten ISM-Pool umgehaengt (gleiches Mesh,
-                // aber DissolveMaterial). Ein Materialwechsel heisst hier aber: NEUE Instanz in
-                // einem ANDEREN ISM - und deren Custom Data 1..12 sind frisch, also Clipwert 0
-                // und Frames 0..0. Genau daran sprang jede Leiche in die Bindepose, statt auf der
-                // letzten Frame der Todesanimation zu verharren (der Todesclip ist PlayOnce).
-                // Zugleich brachte das getauschte Material keine Vertexanimation mit.
+                // Previously the instance was moved into a second ISM pool (same mesh,
+                // but DissolveMaterial). A material change here means: a NEW instance in
+                // ANOTHER ISM - and its custom data 1..12 are fresh, i.e. clip value 0
+                // and frames 0..0. Exactly that made every corpse snap into the bind pose instead of
+                // staying on the last frame of the death animation (the death clip is PlayOnce).
+                // At the same time the swapped material brought no vertex animation along.
                 //
-                // Seit Mat_Master_Skin_VAT die Funktion MF_XenoDissolve_AH in seine Opacity Mask
-                // zieht, kann das VAT-Material den Aufloeseanteil selbst - die Instanz bleibt also,
-                // wo sie ist, behaelt ihre Animationsdaten und loest sich trotzdem auf.
+                // Since Mat_Master_Skin_VAT pulls the function MF_XenoDissolve_AH into its opacity mask,
+                // the VAT material can do the dissolve amount itself - so the instance stays
+                // where it is, keeps its animation data and still dissolves.
                 CharFrag->bDissolveApplied = true;
                 VisualManager->SetUnitDissolve(Entity, Alpha);
             }
@@ -384,7 +382,7 @@ void UDeathStateProcessor::HandleUpdateDissolve(FName SignalName, TArray<FMassEn
 void UDeathStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UDeathStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UDeathStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UDeathStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -426,9 +424,6 @@ void UDeathStateProcessor::ExecuteClient(FMassEntityManager& EntityManager, FMas
             
             if (PrevTimer <= KINDA_SMALL_NUMBER)
             {
-                UE_LOG(LogTemp, Warning,
-                    TEXT("[DeathProc/Client] Entity[%d:%d] ist als TOT in DeathStateProcessor angekommen -> StartDead/RemoveDeadUnit (HideActorTime=%.2f)"),
-                    Entity.Index, Entity.SerialNumber, CharacteristicsFragment.HideActorTime);
 
                 SignalSubsystem->SignalEntityDeferred(ChunkContext, UnitSignals::StartDead, Entity);
                 SignalSubsystem->SignalEntityDeferred(ChunkContext, UnitSignals::RemoveDeadUnit, Entity);

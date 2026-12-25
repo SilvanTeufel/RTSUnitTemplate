@@ -123,7 +123,7 @@ public:
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
 
-	// Die replizierten Agenten für diese Bubble
+	// The replicated agents for this bubble
 	UPROPERTY(ReplicatedUsing=OnRep_Agents)
 	FUnitReplicationArray Agents;
 

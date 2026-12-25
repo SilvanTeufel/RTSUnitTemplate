@@ -24,10 +24,10 @@ public:
 	bool bStopMovementReplication = false;
 	
 	float TimeSinceLastRun = 0.0f;
-	const float ExecutionInterval = 0.1f; // Intervall für die Detektion (z.B. 5x pro Sekunde)
+	const float ExecutionInterval = 0.1f; // Interval for detection (e.g. 5x per second)
 
-	// DIAGNOSE [RotDiag] - Drosselung. Member, kein static: siehe MassRotateToMouseProcessor.h.
-	float LetzteRotDiagZeit = 0.f;
+	// DIAGNOSTICS [RotDiag] - throttling. Member, not static: see MassRotateToMouseProcessor.h.
+	float LastRotDiagTime = 0.f;
 
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
 	float MinErrorForCorrectionSq = 100.0f; // 10 cm threshold

@@ -78,11 +78,11 @@ struct FUnitReplicationItem : public FFastArraySerializerItem
 	UPROPERTY() uint32 TagBits = 0u;                 // Prop 4
 	UPROPERTY() uint32 ReplicationBits = 0u;         // Prop 5
 	
-	// Shared Slot 1: Target (Move-Ziel ODER AI-Ziel)
+	// Shared slot 1: Target (move target OR AI target)
 	UPROPERTY() uint32 TargetID = 0u;                // Prop 6
 	UPROPERTY() FVector_NetQuantize TargetLoc;       // Prop 7
 	
-	// Shared Slot 2: Action (Projectile, Ability ODER Friendly-Ziel)
+	// Shared slot 2: Action (projectile, ability OR friendly target)
 	UPROPERTY() uint32 ActionID = 0u;                // Prop 8
 	UPROPERTY() FVector_NetQuantize ActionLoc;       // Prop 9
 	
@@ -120,10 +120,10 @@ struct FUnitReplicationArray : public FFastArraySerializer
 	UPROPERTY() TArray<FUnitReplicationItem> Items;
 	class AUnitClientBubbleInfo* OwnerBubble = nullptr;
 
-	// Nur lokal, nicht repliziert: NetID -> Index in Items. Items wird an vielen Stellen direkt veraendert
-	// (Add, RemoveAll, Empfang auf dem Client), deshalb wird jeder Treffer gegengeprueft und der Index bei
-	// Abweichung neu aufgebaut. Gemessen 07.10.2026: die lineare Suche kostete bei 1000 Einheiten je
-	// Aufruf im Schnitt 500 Vergleiche - pro Einheit und Durchlauf, auf Server UND Client.
+	// Local only, not replicated: NetID -> index in Items. Items is modified directly in many places
+	// (Add, RemoveAll, receiving on the client), so every hit is cross-checked and the index is
+	// rebuilt on mismatch. Measured 07.10.2026: the linear search cost on average 500 comparisons per
+	// call with 1000 units - per unit and pass, on server AND client.
 	mutable TMap<uint32, int32> IndexByNetID;
 
 	int32 FindIndexByNetID(const FMassNetworkID& NetID) const
@@ -152,7 +152,7 @@ struct FUnitReplicationArray : public FFastArraySerializer
 		IndexByNetID.Reserve(Items.Num());
 		for (int32 Index = 0; Index < Items.Num(); ++Index)
 		{
-			// FindOrAdd behaelt den ersten Eintrag - wie die fruehere lineare Suche bei doppelten NetIDs.
+			// FindOrAdd keeps the first entry - like the former linear search for duplicate NetIDs.
 			IndexByNetID.FindOrAdd(Items[Index].NetID.GetValue(), Index);
 		}
 	}

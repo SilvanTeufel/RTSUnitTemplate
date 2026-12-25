@@ -85,7 +85,7 @@ void UBuildStateProcessor::BeginDestroy()
 void UBuildStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UBuildStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UBuildStateProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UBuildStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -166,7 +166,7 @@ void UBuildStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMas
 void UBuildStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMassExecutionContext& Context, 
     FMassAIStateFragment& AIState, FMassWorkerStatsFragment& WorkerStats, const FMassEntityHandle Entity, const int32 EntityIdx)
 {
-    // 1. Lokales Hochzählen des Timers (da dieser nicht repliziert wird)
+    // 1. Count up the timer locally (since it is not replicated)
     AIState.StateTimer += ExecutionInterval;
     AIState.DeltaTime = ExecutionInterval;
 
@@ -237,16 +237,16 @@ void UBuildStateProcessor::CalculateConstructionScale(FName SignalName, TArray<F
 
             if (WA->Mesh)
             {
-                // Gleiche Logik wie auf dem Server zur Berechnung der Passform
+                // Same logic as on the server for computing the fit
                 FBox AreaBox = WA->Mesh->CalcBounds(WA->Mesh->GetRelativeTransform()).GetBox();
                 FVector AreaSize = AreaBox.GetSize();
                 
-                // Wir nutzen die Bounds der CU, um die initiale Größe zu bestimmen
+                // We use the bounds of the CU to determine the initial size
                 FBox UnitBox = CU->GetComponentsBoundingBox(true);
                 FVector CurrentScale = CU->GetActorScale3D();
                 FVector UnitSize = UnitBox.GetSize();
 
-                // Herausrechnen der aktuellen Skalierung, um die unskalierte Basis-Größe zu erhalten
+                // Factor out the current scale to get the unscaled base size
                 if (!CurrentScale.IsNearlyZero())
                 {
                     UnitSize.X /= CurrentScale.X;
@@ -264,7 +264,7 @@ void UBuildStateProcessor::CalculateConstructionScale(FName SignalName, TArray<F
                     
                     FVector NewScale = FVector(Uniform, Uniform, Uniform);
                     
-                    // Falls die CU spezifische Z-Skalierung erlaubt
+                    // In case the CU allows specific Z scaling
                     if (AConstructionUnit* SpecCU = Cast<AConstructionUnit>(CU))
                     {
                         if (SpecCU->ScaleZ) NewScale.Z = ScaleZ;
@@ -272,12 +272,12 @@ void UBuildStateProcessor::CalculateConstructionScale(FName SignalName, TArray<F
                     
                     FVector FinalActorScale = NewScale * 2.f * WA->ScaleConstructionUnit;
 
-                    // Grenzen der Baustelle selbst (02.10.2026): die Passform folgt der WorkArea ohne
-                    // Deckel - bei einem grossen Bauplatz wurde die pulsierende Baustelle riesig, bei
-                    // einem kleinen winzig. 0 = keine Grenze.
-                    if (const AConstructionUnit* GrenzCU = Cast<AConstructionUnit>(CU))
+                    // Limits of the construction site itself (02.10.2026): the fit follows the WorkArea without a
+                    // cap - on a large build site the pulsing construction site became huge, on
+                    // a small one tiny. 0 = no limit.
+                    if (const AConstructionUnit* LimitCU = Cast<AConstructionUnit>(CU))
                     {
-                        FinalActorScale = GrenzCU->ClampConstructionScale(FinalActorScale);
+                        FinalActorScale = LimitCU->ClampConstructionScale(FinalActorScale);
                     }
                     CU->SetActorScale3D(FinalActorScale);
 

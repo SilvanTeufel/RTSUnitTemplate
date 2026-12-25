@@ -1,7 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 
-#include "Mass/Abilitys/ChargeMonitorProcessor.h"
+#include "Mass/Abilities/ChargeMonitorProcessor.h"
 
 #include "MassCommonFragments.h"     // For FMassMoveTargetFragment
 #include "MassExecutionContext.h"

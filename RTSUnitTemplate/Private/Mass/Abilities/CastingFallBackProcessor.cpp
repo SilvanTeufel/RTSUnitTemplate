@@ -1,5 +1,5 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/Abilitys/CastingFallBackProcessor.h"
+#include "Mass/Abilities/CastingFallBackProcessor.h"
 #include "MassExecutionContext.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/UnitMassTag.h"
@@ -27,7 +27,7 @@ void UCastingFallBackProcessor::ConfigureQueries(const TSharedRef<FMassEntityMan
     EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadOnly);
     EntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
-    // Sicherstellen, dass die Query registriert wird
+    // Make sure the query gets registered
     EntityQuery.RegisterWithProcessor(*this); 
 }
 
@@ -44,7 +44,7 @@ void UCastingFallBackProcessor::InitializeInternal(UObject& Owner, const TShared
 void UCastingFallBackProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UCastingFallBackProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UCastingFallBackProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UCastingFallBackProcessor);
 
     const UWorld* World = EntityManager.GetWorld();
@@ -120,13 +120,13 @@ void UCastingFallBackProcessor::HandleCastingFallback(FName SignalName, TArray<F
             {
                 if (AUnitBase* UnitBase = Cast<AUnitBase>(ActorFrag->GetMutable()))
                 {
-                    // 1. Tag-Wechsel anstoßen (passiert deferred)
+                    // 1. Trigger the tag change (happens deferred)
                     if (AMassUnitBase* MassUnitBase = Cast<AMassUnitBase>(UnitBase))
                     {
                         MassUnitBase->SwitchEntityTag(FMassStateCastingTag::StaticStruct());
                     }
 
-                    // 2. Daten SOFORT synchronisieren (damit sie im nächsten Frame bereit sind)
+                    // 2. Sync the data IMMEDIATELY (so it is ready in the next frame)
                     if (FMassCombatStatsFragment* StatsFrag = EntityManager.GetFragmentDataPtr<FMassCombatStatsFragment>(Entity))
                     {
                         StatsFrag->CastTime = UnitBase->CastTime;

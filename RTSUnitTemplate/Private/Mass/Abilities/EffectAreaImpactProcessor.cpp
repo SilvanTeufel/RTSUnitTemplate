@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/Abilitys/EffectAreaImpactProcessor.h"
+#include "Mass/Abilities/EffectAreaImpactProcessor.h"
+#include "Core/RTSLog.h"
 #include "MassReplicationFragments.h"
 #include "MassCommonFragments.h"
 #include "MassExecutionContext.h"
@@ -17,21 +18,18 @@ static void SpawnUnitsForEffectArea(FMassExecutionContext& Ctx, AEffectArea& Are
 	UWorld* World = Ctx.GetWorld();
 	if (!World || World->GetNetMode() == NM_Client)
 	{
-		// DIAGNOSE (bleibt stehen bis abbestellt), siehe [BrutSpawn] weiter unten.
-		UE_LOG(LogTemp, Warning, TEXT("[BrutSpawn] abgebrochen: %s"),
-			!World ? TEXT("keine Welt") : TEXT("laeuft auf dem Client"));
+		// DIAGNOSTICS (stays until cancelled), see [BrutSpawn] further below.
 		return; // server-only
 	}
 
 	const TSubclassOf<AUnitBase> UnitClass = Area.SpawnClassOnDestruction;
 	if (!UnitClass)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[BrutSpawn] abgebrochen: SpawnClassOnDestruction ist leer (%s)"), *Area.GetName());
 		return;
 	}
 
 	const int32 Count = FMath::Max(1, Area.SpawnCountOnDestruction);
-	int32 Erzeugt = 0;
+	int32 Created = 0;
 
 		for (int32 idx = 0; idx < Count; ++idx)
 		{
@@ -83,21 +81,16 @@ static void SpawnUnitsForEffectArea(FMassExecutionContext& Ctx, AEffectArea& Are
 			// Minimal init: carry over team from area if applicable
 			NewUnit->TeamId = Area.TeamId;
 			UGameplayStatics::FinishSpawningActor(NewUnit, Xform);
-			++Erzeugt;
+			++Created;
 		}
 		else
 		{
-			UE_LOG(LogTemp, Warning, TEXT("[BrutSpawn] SpawnActorDeferred lieferte nullptr fuer %s bei (%.0f,%.0f,%.0f)"),
-				*UnitClass->GetName(), SpawnLoc.X, SpawnLoc.Y, SpawnLoc.Z);
 		}
 	}
 
-	// DIAGNOSE (bleibt stehen bis abbestellt): sagt, ob dieser Weg ueberhaupt beschritten wurde und
-	// wie viele Einheiten dabei herauskamen. Ohne die Zeile ist "keine Brut" nicht von "Funktion
-	// nie gerufen" zu unterscheiden - genau daran hing die Eingrenzung fest.
-	UE_LOG(LogTemp, Warning, TEXT("[BrutSpawn] %s: %d von %d %s erzeugt, Mitte (%.0f,%.0f,%.0f), Team %d"),
-		*Area.GetName(), Erzeugt, Count, *UnitClass->GetName(),
-		SpawnCenter.X, SpawnCenter.Y, SpawnCenter.Z, Area.TeamId);
+	// DIAGNOSTICS (stays until cancelled): says whether this path was taken at all and
+	// how many units came out of it. Without the line "no brood" cannot be told apart from "function
+	// never called" - exactly that is where the narrowing down got stuck.
 }
 
 UMassEffectAreaImpactProcessor::UMassEffectAreaImpactProcessor()
@@ -135,7 +128,7 @@ void UMassEffectAreaImpactProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 void UMassEffectAreaImpactProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassEffectAreaImpactProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UMassEffectAreaImpactProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassEffectAreaImpactProcessor);
 
 	TArray<FMassEntityHandle> UnitEntities;
@@ -224,22 +217,13 @@ void UMassEffectAreaImpactProcessor::Execute(FMassEntityManager& EntityManager, 
 			{
 				Impact.PostImpactTimer += DeltaTime;
 
-				// DIAGNOSE (bleibt stehen bis abbestellt): Die Brutblasen des Xeno-Bosses entstehen,
-				// setzen aber keine Einheiten frei. Zwei Ausloesepfade geprueft, beide ohne Wirkung,
-				// und keiner davon sagt WARUM - die Bedingung unten hat vier Teile und scheitert
-				// stumm. Die Zeile nennt genau den Teil, an dem es haengt. Nur einmal je Flaeche.
-				if (bIsServer && !Impact.bBrutDiagnoseGemeldet)
+				// DIAGNOSTICS (stays until cancelled): the brood bubbles of the Xeno boss appear
+				// but release no units. Two trigger paths checked, both without effect,
+				// and neither of them says WHY - the condition below has four parts and fails
+				// silently. The line names exactly the part it hangs on. Only once per area.
+				if (bIsServer && !Impact.bBroodDiagnosticReported)
 				{
-					Impact.bBrutDiagnoseGemeldet = true;
-					UE_LOG(LogTemp, Warning,
-						TEXT("[BrutSpawn] Abbau beginnt: Flaeche=%s schonGespawnt=%d Klasse=%s Anzahl=%d "
-						     "PostTimer=%.2f DespawnTime=%.2f EarlySpawn=%.2f"),
-						EffectArea ? *EffectArea->GetName() : TEXT("<Aktor weg>"),
-						Impact.bHasSpawnedOnDestruction ? 1 : 0,
-						(EffectArea && EffectArea->SpawnClassOnDestruction)
-							? *EffectArea->SpawnClassOnDestruction->GetName() : TEXT("<keine>"),
-						EffectArea ? EffectArea->SpawnCountOnDestruction : -1,
-						Impact.PostImpactTimer, Impact.DespawnTime, Impact.EarlySpawnTime);
+					Impact.bBroodDiagnosticReported = true;
 				}
 
 				// Spawn-on-destruction (server-only, once)

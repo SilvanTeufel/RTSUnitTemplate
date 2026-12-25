@@ -5,14 +5,14 @@
 #include "MassProcessor.h"
 #include "MassEntityTypes.h"
 #include "MassCommonFragments.h"
-// === FÜGE DIESEN INCLUDE HINZU ===
-#include "MassSignalTypes.h" // Enthält FMassSignalPayloadBase
+// === ADD THIS INCLUDE ===
+#include "MassSignalTypes.h" // Contains FMassSignalPayloadBase
 // ================================
-#include "Core/UnitData.h" // Dein Enum etc.
+#include "Core/UnitData.h" // Your enum etc.
 #include "MassEntityQuery.h"
 #include "AttackStateProcessor.generated.h"
 
-// Forward Decls für Fragmente, Tags und Systeme
+// Forward decls for fragments, tags and systems
 struct FMassExecutionContext;
 struct FMassStateAttackTag;
 struct FMassAIStateFragment;
@@ -24,10 +24,10 @@ struct FMassActorFragment;
 struct FTransformFragment;
 struct FMassStatePauseTag;
 struct FMassStateChaseTag;
-struct FMassStateIdleTag; // Falls Ziel verloren geht
-class UMassSignalSubsystem; // Für Schadens-Signale
+struct FMassStateIdleTag; // In case the target is lost
+class UMassSignalSubsystem; // For damage signals
 
-// Beispiel für eine Signal-Payload Struktur (optional, aber gut für klare Datenübergabe)
+// Example of a signal payload struct (optional, but good for clear data passing)
 USTRUCT()
 struct FMassDamageSignalPayload
 {
@@ -37,10 +37,10 @@ struct FMassDamageSignalPayload
     float DamageAmount = 0.f;
 
     UPROPERTY()
-    bool bIsMagicDamage = false; // Oder DamageType Enum
+    bool bIsMagicDamage = false; // Or DamageType enum
 
     UPROPERTY()
-    FMassEntityHandle Instigator; // Wer hat den Schaden verursacht?
+    FMassEntityHandle Instigator; // Who caused the damage?
 };
 
 
@@ -61,25 +61,25 @@ protected:
     float ExecutionInterval = 0.1f;
 
     /**
-     * Hysterese fuer den Wechsel Angriff -> Chase/Run.
+     * Hysteresis for the transition attack -> chase/run.
      *
-     * Der Eintritt in den Angriff passiert bei Dist <= AttackRange, der Austritt lief bis
-     * dahin bei exakt derselben Schwelle. Eine Einheit direkt an der Reichweitengrenze
-     * kippte deshalb jeden Tick zwischen Angriff und Chase hin und her - sichtbar als
-     * Zucken in der Animation, obwohl der Gegner unmittelbar daneben steht.
-     * Der Angriff wird jetzt erst bei AttackRange * diesem Faktor abgebrochen.
+     * Entering the attack happens at Dist <= AttackRange, leaving used to run at exactly
+     * the same threshold. A unit right at the range limit therefore flipped every tick
+     * between attack and chase - visible as
+     * twitching in the animation although the enemy stands right next to it.
+     * The attack is now only aborted at AttackRange * this factor.
      */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate, meta = (ClampMin = "1.0"))
     float AttackRangeHysteresis = 1.15f;
 
     /**
-     * Laesst einen bereits begonnenen Angriff zu Ende laufen, wenn das Ziel dazwischen
-     * stirbt, statt sofort abzubrechen.
+     * Lets an already started attack run to the end if the target dies in between,
+     * instead of aborting immediately.
      *
-     * Ohne das kam eine Einheit mit langer AttackDuration (Siege-Kanone) im Getuemmel nie
-     * zum Schuss: Ziel stirbt waehrend des Zielens -> Abbruch -> Zustandswechsel setzt
-     * StateTimer auf 0 -> naechstes Ziel -> von vorn. Der Schuss geht jetzt auf die letzte
-     * bekannte Position; danach greift der normale Pause-Uebergang.
+     * Without this, a unit with a long AttackDuration (siege cannon) never got to
+     * shoot in the melee: target dies during aiming -> abort -> state change sets
+     * StateTimer to 0 -> next target -> from the start. The shot now goes to the last
+     * known position; after that the normal pause transition applies.
      */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
     bool bFinishAttackOnTargetLoss = true;

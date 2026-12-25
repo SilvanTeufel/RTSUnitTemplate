@@ -9,9 +9,9 @@
 
 struct FMassExecutionContext;
 struct FMassStateDeadTag;
-struct FMassAIStateFragment; // Für Timer
+struct FMassAIStateFragment; // For timers
 struct FMassVelocityFragment;
-struct FMassActorFragment; // Für Effekte/Destroy
+struct FMassActorFragment; // For effects/destroy
 
 UCLASS()
 class RTSUNITTEMPLATE_API UDeathStateProcessor : public UMassProcessor

@@ -16,7 +16,7 @@ struct FMassPatrolFragment;
 struct FMassMoveTargetFragment;
 struct FMassStatePatrolIdleTag;
 struct FMassStateChaseTag;
-class UNavigationSystemV1; // Für Random Point
+class UNavigationSystemV1; // For Random Point
 
 UCLASS()
 class RTSUNITTEMPLATE_API UPatrolRandomStateProcessor : public UMassProcessor

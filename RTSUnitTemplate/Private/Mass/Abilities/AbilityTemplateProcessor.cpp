@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/Abilitys/AbilityTemplateProcessor.h"
+#include "Mass/Abilities/AbilityTemplateProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
@@ -14,7 +15,7 @@ UAbilityTemplateProcessor::UAbilityTemplateProcessor()
 {
 	ExecutionFlags = (int32)EProcessorExecutionFlags::Server | (int32)EProcessorExecutionFlags::Standalone;
 	ExecutionOrder.ExecuteInGroup = UE::Mass::ProcessorGroupNames::Behavior;
-	// Hier werden GAS-Daten fremder Actor angefasst - das gehoert auf den GameThread.
+	// GAS data of other actors is touched here - that belongs on the GameThread.
 	bRequiresGameThreadExecution = true;
 }
 
@@ -30,7 +31,7 @@ void UAbilityTemplateProcessor::Execute(FMassEntityManager& EntityManager,
                                         FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UAbilityTemplateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UAbilityTemplateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UAbilityTemplateProcessor);
 
 	UWorld* World = GetWorld();
@@ -39,8 +40,8 @@ void UAbilityTemplateProcessor::Execute(FMassEntityManager& EntityManager,
 		return;
 	}
 
-	// Langsam laufen lassen: die Vorlage aendert sich selten, und es ist nur zu pruefen,
-	// ob eine Einheit inzwischen Punkte hat.
+	// Run slowly: the template rarely changes, and it only needs checking
+	// whether a unit has points by now.
 	TimeSinceLastRun += Context.GetDeltaTimeSeconds();
 	if (TimeSinceLastRun < ExecutionInterval)
 	{
@@ -48,13 +49,13 @@ void UAbilityTemplateProcessor::Execute(FMassEntityManager& EntityManager,
 	}
 	TimeSinceLastRun -= ExecutionInterval;
 
-	UAbilityTemplateSubsystem* Vorlagen = World->GetSubsystem<UAbilityTemplateSubsystem>();
-	if (!Vorlagen)
+	UAbilityTemplateSubsystem* Templates = World->GetSubsystem<UAbilityTemplateSubsystem>();
+	if (!Templates)
 	{
 		return;
 	}
 
-	int32 Angewandt = 0;
+	int32 Applied = 0;
 	EntityQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& ChunkContext)
 	{
 		const int32 NumEntities = ChunkContext.GetNumEntities();
@@ -68,59 +69,54 @@ void UAbilityTemplateProcessor::Execute(FMassEntityManager& EntityManager,
 			{
 				continue;
 			}
-			// Keine Punktpruefung mehr (02.09.2026): die Vorlage soll unabhaengig vom
-			// Punktestand greifen, sonst bekaeme ein Teil der Klasse sie nie.
+			// No point check anymore (02.09.2026): the template should apply regardless of
+			// the point balance, otherwise part of the class would never get it.
 
 			TArray<FGameplayTag> Tags;
-			Vorlagen->SammleTags(Unit->TeamId, Tags);
+			Templates->GatherTags(Unit->TeamId, Tags);
 			for (const FGameplayTag& Tag : Tags)
 			{
-				// Beide Tag-Begriffe zulassen: die Slot-Knoepfe des Choosers merken sich den
-				// TalentTag der Einheit, die Tier-Knoepfe einen Units.Tier.N aus UnitTags.
-				// ALevelUnit::DoesAttributeTreeNodeMatchUnit prueft ebenfalls beides.
+				// Allow both tag terms: the chooser's slot buttons remember the unit's
+				// TalentTag, the tier buttons a Units.Tier.N from UnitTags.
+				// ALevelUnit::DoesAttributeTreeNodeMatchUnit also checks both.
 				if (!(Unit->TalentTag == Tag || Unit->UnitTags.HasTag(Tag)))
 				{
 					continue;
 				}
-				const FTierAbilityTemplate* Vorlage = Vorlagen->Hole(Unit->TeamId, Tag);
-				if (!Vorlage)
+				const FTierAbilityTemplate* Template = Templates->Hole(Unit->TeamId, Tag);
+				if (!Template)
 				{
 					continue;
 				}
 
 				for (int32 Slot = 0; Slot < 4; ++Slot)
 				{
-					const EGASAbilityInputID Gewuenscht = Vorlage->Hole(Slot);
-					if (Gewuenscht == EGASAbilityInputID::None)
+					const EGASAbilityInputID Desired = Template->Hole(Slot);
+					if (Desired == EGASAbilityInputID::None)
 					{
 						continue;
 					}
-					// Nur setzen, wenn der Slot noch frei ist - eine bewusste Abweichung
-					// des Spielers an einer einzelnen Einheit soll nicht ueberschrieben werden.
-					EGASAbilityInputID Aktuell = EGASAbilityInputID::None;
+					// Only set if the slot is still free - a deliberate deviation
+					// by the player on a single unit should not be overwritten.
+					EGASAbilityInputID Current = EGASAbilityInputID::None;
 					switch (Slot)
 					{
-					case 0:  Aktuell = Unit->OffensiveAbilityID; break;
-					case 1:  Aktuell = Unit->DefensiveAbilityID; break;
-					case 2:  Aktuell = Unit->AttackAbilityID;    break;
-					default: Aktuell = Unit->ThrowAbilityID;     break;
+					case 0:  Current = Unit->OffensiveAbilityID; break;
+					case 1:  Current = Unit->DefensiveAbilityID; break;
+					case 2:  Current = Unit->AttackAbilityID;    break;
+					default: Current = Unit->ThrowAbilityID;     break;
 					}
-					if (Aktuell != EGASAbilityInputID::None)
+					if (Current != EGASAbilityInputID::None)
 					{
 						continue;
 					}
-					if (Unit->ApplyAbilityFromTemplate(Gewuenscht, Slot))
+					if (Unit->ApplyAbilityFromTemplate(Desired, Slot))
 					{
-						++Angewandt;
+						++Applied;
 					}
 				}
 			}
 		}
 	});
 
-	if (Angewandt > 0)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[Vorlage] %d Faehigkeiten automatisch nachgetragen."),
-			Angewandt);
-	}
 }

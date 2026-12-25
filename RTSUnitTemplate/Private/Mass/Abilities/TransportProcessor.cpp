@@ -1,6 +1,7 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-#include "Mass/Abilitys/TransportProcessor.h"
+#include "Mass/Abilities/TransportProcessor.h"
+#include "Core/RTSLog.h"
 #include "MassCommonFragments.h"
 #include "Mass/UnitMassTag.h"
 #include "MassSignalSubsystem.h"
@@ -93,8 +94,6 @@ void UTransportProcessor::Execute(FMassEntityManager& EntityManager, FMassExecut
 					// Signal the follower to load
 					if (SignalSubsystem)
 					{
-						UE_LOG(LogTemp, Log, TEXT("[TransportProcessor] Signalling LoadUnit for Entity [%d:%d] to Transporter [%d:%d] (Dist: %.2f, Range: %.2f)"), 
-							FollowerContext.GetEntity(i).Index, FollowerContext.GetEntity(i).SerialNumber, TargetEntity.Index, TargetEntity.SerialNumber, FMath::Sqrt(DistSq), FMath::Sqrt(RangeSq));
 						SignalSubsystem->SignalEntityDeferred(FollowerContext, UnitSignals::LoadUnit, FollowerContext.GetEntity(i));
 					}
 				}
@@ -121,7 +120,6 @@ void UTransportProcessor::Execute(FMassEntityManager& EntityManager, FMassExecut
 				{
 					TransportContext.Defer().RemoveTag<FMassTransportProcessorActiveTag>(TransporterEntity);
 					TransportFrag.DeactivationTimer = 0.f;
-					UE_LOG(LogTemp, Log, TEXT("[TransportProcessor] Deactivating Transporter [%d:%d] due to inactivity (30s)"), TransporterEntity.Index, TransporterEntity.SerialNumber);
 				}
 			}
 			else

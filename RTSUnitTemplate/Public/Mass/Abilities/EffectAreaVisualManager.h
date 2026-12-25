@@ -6,7 +6,7 @@
 #include "MassEntityTypes.h"
 #include "MassEntityManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Subsystems/ResourceVisualManager.h" // For FMeshMaterialKey
+#include "System/ResourceVisualManager.h" // For FMeshMaterialKey
 #include "EffectAreaVisualManager.generated.h"
 
 class AEffectArea;

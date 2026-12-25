@@ -1,6 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-#include "Mass/Abilitys/EffectAreaSpawnSignalProcessor.h"
+#include "Mass/Abilities/EffectAreaSpawnSignalProcessor.h"
 #include "MassSignalSubsystem.h"
 #include "Mass/UnitMassTag.h"
 #include "Actors/EffectArea.h"
@@ -72,7 +72,7 @@ void UEffectAreaSpawnSignalProcessor::SignalEntities(FMassEntityManager& EntityM
 							NewArea->BaseRadius = ImpactList[i].BaseRadius;
 							NewArea->StartRadius = ImpactList[i].StartRadius;
 							NewArea->EndRadius = ImpactList[i].EndRadius;
-							// Sonst verliert eine duplizierte Flaeche ihre feste Sichtgroesse.
+							// Otherwise a duplicated area loses its fixed visual size.
 							NewArea->ScaleMesh = ImpactList[i].bScaleMesh;
 						}
 						NewArea->DuplicationRadius = DuplicateFrag.DuplicationRadius;

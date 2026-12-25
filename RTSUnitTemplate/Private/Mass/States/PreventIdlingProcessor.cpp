@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/States/PreventIdlingProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
@@ -16,16 +17,16 @@ UPreventIdlingProcessor::UPreventIdlingProcessor()
 	ProcessingPhase = EMassProcessingPhase::PostPhysics;
 	bAutoRegisterWithProcessingPhases = true;
 
-	// Es werden nur eigene Fragmente gelesen und Signale verzoegert abgesetzt -
-	// kein Zugriff auf fremde Entities, also kein Game-Thread-Zwang.
+	// Only own fragments are read and signals emitted deferred -
+	// no access to foreign entities, so no game-thread requirement.
 	bRequiresGameThreadExecution = false;
 }
 
 void UPreventIdlingProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
-	// Die Forderung nach FMassPatrolFragment filtert nebenbei alles heraus, was
-	// gar keine Patrouille kennt - Gebaeude und Effektflaechen fallen so von
-	// selbst aus der Abfrage.
+	// Requiring FMassPatrolFragment also filters out everything that
+	// has no patrol at all - buildings and effect areas thus drop out of the query
+	// by themselves.
 	auto Setup = [&EntityManager](FMassEntityQuery& Query)
 	{
 		Query.Initialize(EntityManager);
@@ -35,7 +36,7 @@ void UPreventIdlingProcessor::ConfigureQueries(const TSharedRef<FMassEntityManag
 		Query.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
 		Query.AddRequirement<FMassPatrolFragment>(EMassFragmentAccess::ReadOnly);
 
-		// Wer kaempft, castet oder gerade getroffen wird, wird nicht angefasst.
+		// Whoever is fighting, casting or being hit is left alone.
 		Query.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 		Query.AddTagRequirement<FMassStateAttackTag>(EMassFragmentPresence::None);
 		Query.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::None);
@@ -85,31 +86,31 @@ void UPreventIdlingProcessor::RunQuery(FMassEntityQuery& Query, FMassExecutionCo
 
 			++DbgSeen;
 
-			// Mitten im Zustandswechsel nicht dazwischenfunken.
+			// Do not interfere in the middle of a state change.
 			if (StateFrag.SwitchingState)
 			{
 				++DbgSwitching;
 				continue;
 			}
 
-			// Wer ein Ziel hat, steht nicht sinnlos herum - darum kuemmert sich
-			// der Kampfpfad, und ein Patrouillenbefehl wuerde ihn stoeren.
+			// Whoever has a target is not standing around pointlessly - the combat path
+			// takes care of that, and a patrol command would disturb it.
 			if (TargetFrag.bHasValidTarget)
 			{
 				++DbgHasTarget;
 				continue;
 			}
 
-			// Ohne Wegpunkt gibt es kein Patrouillenziel; PISwitcher wuerde nur
-			// den Zustandstimer zuruecksetzen und die Einheit bliebe stehen.
+			// Without a waypoint there is no patrol target; PISwitcher would only
+			// reset the state timer and the unit would stay put.
 			if (PatrolFrag.TargetWaypointLocation.IsNearlyZero())
 			{
 				++DbgNoWaypoint;
 				continue;
 			}
 
-			// Nur wirksam, wenn MaxIdleSeconds ausdruecklich hochgesetzt wurde -
-			// siehe die Begruendung an der Deklaration.
+			// Only effective if MaxIdleSeconds was explicitly raised -
+			// see the reasoning at the declaration.
 			if (MaxIdleSeconds > 0.f && StateFrag.StateTimer < MaxIdleSeconds)
 			{
 				++DbgTooEarly;
@@ -123,8 +124,8 @@ void UPreventIdlingProcessor::RunQuery(FMassEntityQuery& Query, FMassExecutionCo
 				StateFrag.PlaceholderSignal = UnitSignals::PatrolRandom;
 			}
 
-			// Derselbe Weg, den die Einheit von allein gegangen waere: der
-			// Handler sucht ein neues Zufallsziel und schaltet auf PatrolRandom.
+			// The same path the unit would have taken by itself: the
+			// handler looks for a new random target and switches to PatrolRandom.
 			SignalSubsystem->SignalEntityDeferred(ChunkContext, UnitSignals::PISwitcher, ChunkContext.GetEntity(i));
 			StateFrag.StateTimer = 0.f;
 		}
@@ -134,7 +135,7 @@ void UPreventIdlingProcessor::RunQuery(FMassEntityQuery& Query, FMassExecutionCo
 void UPreventIdlingProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UPreventIdlingProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UPreventIdlingProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UPreventIdlingProcessor);
 
 	TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -161,8 +162,6 @@ void UPreventIdlingProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 		if (DbgLogAccu >= 3.f)
 		{
 			DbgLogAccu = 0.f;
-			UE_LOG(LogTemp, Warning, TEXT("PREVIDLE PatrolIdle{%s} Idle{%s}"),
-				*PatrolIdleReport, *IdleReport);
 		}
 	}
 }

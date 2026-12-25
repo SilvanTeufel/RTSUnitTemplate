@@ -3,7 +3,7 @@
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
 
-// Fragmente und Tags
+// Fragments and tags
 #include "MassCommonFragments.h"
 #include "MassMovementFragments.h"
 #include "Mass/UnitMassTag.h"
@@ -11,8 +11,8 @@
 #include "MassActorSubsystem.h"   
 #include "MassNavigationFragments.h"
 #include "MassSignalSubsystem.h"
-#include "Characters/Unit/UnitBase.h" // Für Cast
-#include "Actors/Waypoint.h"      // Für Waypoint-Interaktion (falls noch nötig)
+#include "Characters/Unit/UnitBase.h" // For Cast
+#include "Actors/Waypoint.h"      // For waypoint interaction (if still needed)
 #include "Mass/Signals/MySignals.h"
 #include "Async/Async.h"
 #include "ProfilingDebugging/CsvProfiler.h"
@@ -30,14 +30,14 @@ void UPatrolRandomStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityM
 {
     EntityQuery.Initialize(EntityManager);
     
-	EntityQuery.AddTagRequirement<FMassStatePatrolRandomTag>(EMassFragmentPresence::All); // Nur Chase-Entitäten
+	EntityQuery.AddTagRequirement<FMassStatePatrolRandomTag>(EMassFragmentPresence::All); // Only chase entities
 
-	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Zustand ändern, Timer lesen
-	EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly); // Ziel lesen
-	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly); // Eigene Position lesen
-	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Eigene Stats lesen
-	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Bewegungsziel setzen
-	EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite); // Geschwindigkeit setzen (zum Stoppen)
+	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Change state, read timer
+	EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly); // Read target
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly); // Read own position
+	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Read own stats
+	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Set move target
+	EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite); // Set speed (for stopping)
     
 	EntityQuery.AddRequirement<FMassPatrolFragment>(EMassFragmentAccess::ReadWrite); // Request the patrol fragment
 
@@ -61,7 +61,7 @@ void UPatrolRandomStateProcessor::InitializeInternal(UObject& Owner, const TShar
 void UPatrolRandomStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UPatrolRandomStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UPatrolRandomStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UPatrolRandomStateProcessor);
 
     // --- Throttling Check ---

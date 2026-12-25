@@ -21,10 +21,10 @@ void UIsAttackedStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityMan
 {
     EntityQuery.Initialize(EntityManager);
     
-	EntityQuery.AddTagRequirement<FMassStateIsAttackedTag>(EMassFragmentPresence::All); // Nur für Entities in diesem Zustand
+	EntityQuery.AddTagRequirement<FMassStateIsAttackedTag>(EMassFragmentPresence::All); // Only for entities in this state
     
-	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Timer lesen/schreiben
-	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Dauer lesen
+	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite); // Read/write timer
+	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly); // Read duration
     EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadOnly);
     
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
@@ -42,7 +42,7 @@ void UIsAttackedStateProcessor::InitializeInternal(UObject& Owner, const TShared
 void UIsAttackedStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UIsAttackedStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UIsAttackedStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UIsAttackedStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();

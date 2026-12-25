@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/States/Worker/GoToBaseStateProcessor.h" // Adjust path
+#include "Core/RTSLog.h"
 
 // Engine & Mass includes
 #include "MassCommonFragments.h"
@@ -72,7 +73,7 @@ void UGoToBaseStateProcessor::InitializeInternal(UObject& Owner, const TSharedRe
 void UGoToBaseStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UGoToBaseStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UGoToBaseStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UGoToBaseStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -187,23 +188,23 @@ void UGoToBaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, F
                 }
             }
 
-            // --- 1b2. Pfadende-Settle (Variante b aus #150, R131) ---
-            // GEMESSEN: ein Arbeiter stand von Sekunde 10 bis 160 bei Dist 784 zur Basis, aber
-            // nur 12 Einheiten von seinem eigenen MoveTarget.Center. Der Server klemmt Center
-            // auf das Pfadende (#105) - reicht der Pfad nicht bis zur Basis, hat die Einheit
-            // ihr Ziel erreicht, ohne die Ankunftsbedingung oben je erfuellen zu koennen.
-            // Ein neues Ziel zu setzen hilft nachweislich NICHT (der Server klemmt sofort
-            // wieder auf dasselbe Pfadende; genau deshalb blieb diese Klasse beim ersten Fix
-            // unveraendert). Also derselbe Ausgang wie beim Crowd-Settle daneben: abladen und
-            // neu disponieren, statt auf eine Ankunft zu warten, die der Pfad nicht hergibt.
+            // --- 1b2. Path-end settle (variant b from #150, R131) ---
+            // MEASURED: a worker stood from second 10 to 160 at Dist 784 to the base, but
+            // only 12 units from its own MoveTarget.Center. The server clamps Center
+            // to the path end (#105) - if the path does not reach the base, the unit has
+            // reached its target without ever being able to satisfy the arrival condition above.
+            // Setting a new target demonstrably does NOT help (the server immediately clamps
+            // to the same path end again; that is why this class stayed unchanged with the first fix).
+            // So the same exit as the crowd settle next to it: unload and
+            // reschedule instead of waiting for an arrival the path does not provide.
             if (bHasVelocity && !AIState.SwitchingState &&
                 AIState.StateTimer >= PathEndSettleMinStateTime &&
                 DistanceToTargetCenter > WorkerStats.BaseArrivalDistance * CrowdSettleRadiusMultiplier)
             {
-                const float ZielAbstand = FVector::Dist2D(CurrentTransform.GetLocation(), MoveTarget.Center);
-                // Tempo mitpruefen, damit eine Einheit, die gerade normal auf einen nahen
-                // Zwischenpunkt zulaeuft, nicht faelschlich abgeraeumt wird.
-                if (ZielAbstand <= PathEndSettleRadius &&
+                const float TargetDistance = FVector::Dist2D(CurrentTransform.GetLocation(), MoveTarget.Center);
+                // Also check speed, so a unit that is just walking normally towards a nearby
+                // intermediate point is not wrongly cleared.
+                if (TargetDistance <= PathEndSettleRadius &&
                     VelocityList[i].Value.Size2D() <= CrowdSettleSpeedThreshold)
                 {
                     AIState.SwitchingState = true;
@@ -216,46 +217,40 @@ void UGoToBaseStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, F
                 }
             }
 
-            // --- 1c. Diagnose #150: Arbeiter haengt UNTERWEGS (nur Messung, kein Eingriff) ---
-            // Der Crowd-Settle darueber verlangt Basisnaehe. Wer weiter draussen blockiert wird,
-            // faellt durch beide Raster: das MoveTarget wird hier bewusst nicht mehr nachgefuehrt
-            // (siehe der auskommentierte Aufruf unten, Fix gegen die R105-Endlosschleife), also
-            // bleibt die Einheit auf ihr altes Ziel gedreht stehen - genau das vom Nutzer
-            // gemeldete "dreht sich auf der Stelle, waehrend sie eine Ressource traegt".
-            // Diese Zeile stellt nur fest, OB und WIE OFT das passiert. Vor Auslieferung raus.
+            // --- 1c. Diagnostic #150: worker stuck EN ROUTE (measurement only, no intervention) ---
+            // The crowd settle above requires base proximity. Whoever is blocked further out
+            // falls through both sieves: the MoveTarget is deliberately no longer updated here
+            // (see the commented-out call below, fix against the R105 endless loop), so
+            // the unit stays standing turned towards its old target - exactly the
+            // "spins on the spot while carrying a resource" reported by the user.
+            // This line only establishes WHETHER and HOW OFTEN that happens. Remove before delivery.
             if (bHasVelocity && AIState.StateTimer >= StuckLogIntervalSeconds &&
                 DistanceToTargetCenter > WorkerStats.BaseArrivalDistance * CrowdSettleRadiusMultiplier)
             {
                 const float Speed2D = VelocityList[i].Value.Size2D();
                 if (Speed2D <= StuckLogSpeedThreshold)
                 {
-                    // Nur beim Ueberschreiten eines Vielfachen loggen - sonst kaeme bei
-                    // ExecutionInterval 0.1 s je Einheit zehnmal pro Sekunde eine Zeile.
-                    const int32 VorherStufe = (int32)((AIState.StateTimer - ExecutionInterval) / StuckLogIntervalSeconds);
-                    const int32 JetztStufe  = (int32)(AIState.StateTimer / StuckLogIntervalSeconds);
-                    if (JetztStufe > VorherStufe)
+                    // Log only when crossing a multiple - otherwise, with
+                    // ExecutionInterval 0.1 s, each unit would produce a line ten times per second.
+                    const int32 PreviousLevel = (int32)((AIState.StateTimer - ExecutionInterval) / StuckLogIntervalSeconds);
+                    const int32 CurrentLevel  = (int32)(AIState.StateTimer / StuckLogIntervalSeconds);
+                    if (CurrentLevel > PreviousLevel)
                     {
-                        const FVector Ort = CurrentTransform.GetLocation();
-                        // ZielAbst = Entfernung zum aktuellen MoveTarget.Center, NICHT zur Basis.
-                        // Der Unterschied entscheidet die Diagnose der Variante (b): ist er klein,
-                        // waehrend Dist zur Basis gross bleibt, dann klemmt der Server Center auf
-                        // ein entartetes Pfadende (der Arbeiter laeuft auf den Punkt zu, auf dem er
-                        // schon steht) - das ist der Mechanismus aus #105. Ist er dagegen gross,
-                        // will die Einheit wirklich weiter und wird physisch aufgehalten.
-                        const float ZielAbst = FVector::Dist2D(Ort, MoveTarget.Center);
-                        UE_LOG(LogTemp, Warning,
-                            TEXT("[ArbeiterHaengt] %d %d Dist %d Zeit %.1f Tempo %.0f ZielAbst %d ZielRest %d"),
-                            FMath::RoundToInt(Ort.X), FMath::RoundToInt(Ort.Y),
-                            FMath::RoundToInt(DistanceToTargetCenter), AIState.StateTimer, Speed2D,
-                            FMath::RoundToInt(ZielAbst),
-                            FMath::RoundToInt(MoveTarget.DistanceToGoal));
+                        const FVector BuildingLocation = CurrentTransform.GetLocation();
+                        // TargetDist = distance to the current MoveTarget.Center, NOT to the base.
+                        // The difference decides the diagnosis of variant (b): if it is small
+                        // while Dist to the base stays large, the server is clamping Center to
+                        // a degenerate path end (the worker walks to the point it
+                        // already stands on) - that is the mechanism from #105. If it is large, however,
+                        // the unit really wants to continue and is physically held up.
+                        const float TargetDist = FVector::Dist2D(BuildingLocation, MoveTarget.Center);
 
-                        // Der Ausweg: Ziel neu setzen, damit der Laeufer einen frischen Pfad
-                        // anfordert. BEWUSST nur hier, im selben ratenbegrenzten Zweig - also
-                        // hoechstens alle StuckLogIntervalSeconds einmal und nur bei belegtem
-                        // Stillstand. Genau daran ist R105 gescheitert: der Aufruf stand
-                        // ungebremst in JEDEM Takt, und weil die Pfadsuche die Geschwindigkeit
-                        // auf null setzt, hat er die Einheit dauerhaft gelaehmt statt befreit.
+                        // The way out: set the target anew so the walker requests a fresh
+                        // path. DELIBERATELY only here, in the same rate-limited branch - i.e.
+                        // at most once every StuckLogIntervalSeconds and only with proven
+                        // standstill. That is exactly where R105 failed: the call was
+                        // unthrottled in EVERY tick, and because path search sets the velocity
+                        // to zero, it permanently paralysed the unit instead of freeing it.
                         if (!AIState.SwitchingState)
                         {
                             UpdateMoveTarget(MoveTarget, WorkerStats.BasePosition,

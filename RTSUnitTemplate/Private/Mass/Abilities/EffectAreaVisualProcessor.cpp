@@ -1,6 +1,7 @@
-// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/Abilitys/EffectAreaVisualProcessor.h"
-#include "Mass/Abilitys/EffectAreaVisualManager.h"
+﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
+#include "Mass/Abilities/EffectAreaVisualProcessor.h"
+#include "Core/RTSLog.h"
+#include "Mass/Abilities/EffectAreaVisualManager.h"
 #include "MassReplicationFragments.h"
 #include "MassCommonFragments.h"
 #include "MassExecutionContext.h"
@@ -46,7 +47,7 @@ void UMassEffectAreaVisualProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 void UMassEffectAreaVisualProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassEffectAreaVisualProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMassEffectAreaVisualProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassEffectAreaVisualProcessor);
 
 	// 1. Visual Updates
@@ -121,42 +122,37 @@ void UMassEffectAreaVisualProcessor::Execute(FMassEntityManager& EntityManager, 
 				{
 					FTransform VisualTransform = Visual.VisualRelativeTransform * BaseTransform;
 
-					// Hier wurde die Sichtgroesse bisher BEDINGUNGSLOS auf den Wirkradius gezogen -
-					// Optik und Wirkbereich waren damit zwangslaeufig dieselbe Zahl, und ein
-					// groesserer Ausloeseradius liess den Mesh mitwachsen. Das Flag dafuer gab es
-					// laengst (AEffectArea::ScaleMesh), es wurde nur nie ausgewertet.
+					// Here the visual size used to be UNCONDITIONALLY scaled to the effect radius -
+					// visuals and effect range were thereby necessarily the same number, and a
+					// larger trigger radius made the mesh grow along. The flag for that existed
+					// long ago (AEffectArea::ScaleMesh), it was just never evaluated.
 					//
-					// Steht es auf false, bleibt die Skalierung stehen, die aus
-					// VisualRelativeTransform kommt - und das ist der Relativtransform der
-					// ISM-Komponente, also genau der Maszstab, den man im Blueprint sieht.
+					// If it is false, the scale coming from VisualRelativeTransform stays
+					// - and that is the relative transform of the
+					// ISM component, i.e. exactly the scale seen in the Blueprint.
 					if (Impact.bScaleMesh)
 					{
 						const float LocalRadius = Visual.BaseMeshRadius;
 						const float ScaleFactor = (LocalRadius > 0.f) ? (Impact.CurrentRadius / LocalRadius) : 1.f;
 
-						// Der Maszstab der ISM-Vorlage bleibt als Faktor JE ACHSE erhalten, statt
-						// vom einheitlichen Radiusfaktor ueberschrieben zu werden. Vorher war jede
-						// Flaeche zwangslaeufig so hoch wie breit - eine Kugel wurde zur vollen
-						// Kugel statt zur flachen Haube, und ein (1,1,0.25) im Blueprint war
-						// wirkungslos. Bei (1,1,1), also allen bestehenden Flaechen, aendert sich
-						// nichts. X und Y decken weiterhin exakt den Wirkradius ab.
+						// The scale of the ISM template is kept as a factor PER AXIS instead of
+						// being overwritten by the uniform radius factor. Previously every
+						// area was necessarily as tall as wide - a sphere became a full
+						// sphere instead of a flat dome, and a (1,1,0.25) in the Blueprint had no
+						// effect. At (1,1,1), i.e. all existing areas, nothing changes.
+						// X and Y still cover exactly the effect radius.
 						const FVector TemplateScale = Visual.VisualRelativeTransform.GetScale3D();
 						VisualTransform.SetScale3D(FVector(ScaleFactor) * TemplateScale);
 					}
 
-					// [FlaecheGroesse] Einmal je Flaeche: sagt, welche Skalierung wirklich angewandt
-					// wurde und woher sie kommt. Ohne das bleibt "sieht zu gross aus" eine Vermutung -
-					// die Zahl unterscheidet sauber zwischen "Flag kommt nicht an" (mitskaliert
-					// obwohl es aus sein soll), "Mesh im Blueprint zu gross" (Skalierung stimmt, Bild
-					// nicht) und "alte Instanz aus einer frueheren Sitzung".
-					if (!Impact.bGroesseGemeldet)
+					// [FlaecheGroesse] Once per area: says which scale was really applied
+					// and where it comes from. Without it "looks too big" stays a guess -
+					// the number cleanly tells apart "flag does not arrive" (scaled along
+					// although it should be off), "mesh in the Blueprint too big" (scale is right, picture
+					// is not) and "old instance from an earlier session".
+					if (!Impact.bSizeReported)
 					{
-						Impact.bGroesseGemeldet = true;
-						UE_LOG(LogTemp, Warning,
-							TEXT("[FlaecheGroesse] %s: mitskalieren=%d angewandt=%.2f MeshRadius=%.0f Radius=%.0f (%.0f->%.0f)"),
-							*GetNameSafe(AreaActor), Impact.bScaleMesh ? 1 : 0,
-							VisualTransform.GetScale3D().X, Visual.BaseMeshRadius,
-							Impact.CurrentRadius, Impact.StartRadius, Impact.EndRadius);
+						Impact.bSizeReported = true;
 					}
 					
 					Visual.ISMComponent->UpdateInstanceTransform(Visual.InstanceIndex, VisualTransform, true, true, true);

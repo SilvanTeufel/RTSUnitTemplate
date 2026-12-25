@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/UnitApplyMassMovementProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassCommonFragments.h"
 #include "MassActorSubsystem.h"
@@ -13,37 +14,37 @@
 #include "Characters/Unit/AbilityUnit.h"
 #include "EngineUtils.h"
 
-// Patt-Aufloesung an Hindernissen - die Begruendung steht am Feld bTangentialAvoidance
-// im Header, damit sie dort steht, wo der Schalter sichtbar ist.
-FVector UUnitApplyMassMovementProcessor::RedirectedAvoidanceForce(const FVector& Ausweichkraft, const FVector& Sollgeschwindigkeit, const FVector& Istgeschwindigkeit) const
+// Deadlock resolution at obstacles - the rationale is on the field bTangentialAvoidance
+// in the header, so it sits where the switch is visible.
+FVector UUnitApplyMassMovementProcessor::RedirectedAvoidanceForce(const FVector& EvadeForce, const FVector& TargetVelocity, const FVector& ActualVelocity) const
 {
-	if (!bTangentialAvoidance) return Ausweichkraft;
-	if (Ausweichkraft.IsNearlyZero() || Sollgeschwindigkeit.IsNearlyZero()) return Ausweichkraft;
+	if (!bTangentialAvoidance) return EvadeForce;
+	if (EvadeForce.IsNearlyZero() || TargetVelocity.IsNearlyZero()) return EvadeForce;
 
-	const FVector Laufrichtung = Sollgeschwindigkeit.GetSafeNormal();
-	const float FrontalAnteil = FVector::DotProduct(Ausweichkraft, Laufrichtung);
-	if (FrontalAnteil >= 0.f) return Ausweichkraft;   // schiebt mit, kein Patt
+	const FVector MoveDirection = TargetVelocity.GetSafeNormal();
+	const float FrontalShare = FVector::DotProduct(EvadeForce, MoveDirection);
+	if (FrontalShare >= 0.f) return EvadeForce;   // pushes along, no deadlock
 
-	const FVector FrontalTeil = Laufrichtung * FrontalAnteil;
-	FVector SeitlicherTeil = Ausweichkraft - FrontalTeil;
-	if (SeitlicherTeil.IsNearlyZero())
+	const FVector FrontalPart = MoveDirection * FrontalShare;
+	FVector LateralPart = EvadeForce - FrontalPart;
+	if (LateralPart.IsNearlyZero())
 	{
-		// Exakt frontal - dann gibt die Geometrie keine Seite vor. Immer dieselbe Seite waehlen,
-		// damit zwei Einheiten sich nicht gegenseitig hin und her schieben.
-		SeitlicherTeil = FVector(-Laufrichtung.Y, Laufrichtung.X, 0.f);
+		// Exactly head-on - then the geometry gives no side. Always pick the same side,
+		// so two units do not push each other back and forth.
+		LateralPart = FVector(-MoveDirection.Y, MoveDirection.X, 0.f);
 	}
 
-	// Die Gesamtstaerke bleibt erhalten, sie wandert nur in die seitliche Richtung - aber nur, wenn die Einheit
-	// wirklich festsitzt. Faehrt sie noch zuegig (Panzer durch die Luecke zwischen zwei anderen), heben sich die
-	// Kraefte beider Nachbarn seitlich fast auf; den winzigen Rest auf volle Staerke aufzublasen hiess: volle Kraft
-	// nach links, beim Ueberqueren der Mitte volle Kraft nach rechts - die Panzer wackelten (05.12.2026). Dann bleibt
-	// es beim natuerlichen seitlichen Anteil; erst beim Abbremsen unter ~25 % des Solltempos greift die Umlenkung.
-	const float SollTempo = Sollgeschwindigkeit.Size2D();
-	const float Vorankommen = SollTempo > KINDA_SMALL_NUMBER ? FVector::DotProduct(Istgeschwindigkeit, Laufrichtung) / SollTempo : 0.f;
-	const float Festsitzen = 1.f - FMath::SmoothStep(0.25f, 0.6f, Vorankommen);
-	const FVector Umgelenkt = SeitlicherTeil.GetSafeNormal() * Ausweichkraft.Size2D();
-	const FVector Umlenkung = FMath::Lerp(SeitlicherTeil, Umgelenkt, Festsitzen);
-	return FrontalTeil * FMath::Clamp(AvoidanceBrakeFactor, 0.f, 1.f) + Umlenkung;
+	// The total magnitude is preserved, it only moves to the sideways direction - but only if the unit
+	// is really stuck. If it is still moving briskly (tank through the gap between two others), the
+	// sideways forces of both neighbours almost cancel; blowing the tiny remainder up to full magnitude meant: full force
+	// to the left, when crossing the middle full force to the right - the tanks wobbled (05.12.2026). Then
+	// the natural sideways share stays; only when slowing below ~25 % of the target speed does the redirection kick in.
+	const float TargetSpeed = TargetVelocity.Size2D();
+	const float Progress = TargetSpeed > KINDA_SMALL_NUMBER ? FVector::DotProduct(ActualVelocity, MoveDirection) / TargetSpeed : 0.f;
+	const float Stuck = 1.f - FMath::SmoothStep(0.25f, 0.6f, Progress);
+	const FVector Redirected = LateralPart.GetSafeNormal() * EvadeForce.Size2D();
+	const FVector Redirection = FMath::Lerp(LateralPart, Redirected, Stuck);
+	return FrontalPart * FMath::Clamp(AvoidanceBrakeFactor, 0.f, 1.f) + Redirection;
 }
 #include "Mass/UnitNavigationFragments.h"
 #include "Steering/MassSteeringFragments.h"
@@ -72,7 +73,7 @@ UUnitApplyMassMovementProcessor::UUnitApplyMassMovementProcessor(): EntityQuery(
 	bRequiresGameThreadExecution = true;
 }
 
-// Harte Navmesh-Sperre fuer den Bewegungsschritt (siehe ClampStepToNavMesh).
+// Hard navmesh barrier for the movement step (see ClampStepToNavMesh).
 static TAutoConsoleVariable<int32> CVarRTS_NavClamp(
 	TEXT("RTS.Move.NavClamp"),
 	1,
@@ -145,16 +146,16 @@ void UUnitApplyMassMovementProcessor::ConfigureQueries(const TSharedRef<FMassEnt
 	EntityQuery.AddTagRequirement<FMassStateIsAttackedTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
-	// LUX-ANPASSUNG (16.08.2026): sperrt auf FMassStopWhileAimingTag statt auf
-	// FMassRotateToMouseTag, damit die direkt gesteuerte CameraUnit beim Zielen laufen
-	// darf. Alle anderen Einheiten tragen beide Tags -> Verhalten unveraendert.
+	// LUX-ANPASSUNG (16.08.2026): gates on FMassStopWhileAimingTag instead of
+	// FMassRotateToMouseTag, so the directly controlled CameraUnit may walk while
+	// aiming. All other units carry both tags -> behaviour unchanged.
 	// Original: AddTagRequirement<FMassRotateToMouseTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassStopWhileAimingTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FRunAnimationTag>(EMassFragmentPresence::None);
 	
 	EntityQuery.AddConstSharedRequirement<FMassMovementParameters>(EMassFragmentPresence::All);
 	
-	// Neu planen, wenn die Navmesh-Sperre die Einheit an einer Kante festhaelt.
+	// Replan when the navmesh barrier holds the unit at an edge.
 	EntityQuery.AddRequirement<FUnitNavigationPathFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
 	EntityQuery.RegisterWithProcessor(*this);
 
@@ -194,9 +195,9 @@ void UUnitApplyMassMovementProcessor::ConfigureQueries(const TSharedRef<FMassEnt
 	ClientEntityQuery.AddTagRequirement<FMassStateIsAttackedTag>(EMassFragmentPresence::None);
 	ClientEntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	ClientEntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
-	// LUX-ANPASSUNG (16.08.2026): sperrt auf FMassStopWhileAimingTag statt auf
-	// FMassRotateToMouseTag, damit die direkt gesteuerte CameraUnit beim Zielen laufen
-	// darf. Alle anderen Einheiten tragen beide Tags -> Verhalten unveraendert.
+	// LUX-ANPASSUNG (16.08.2026): gates on FMassStopWhileAimingTag instead of
+	// FMassRotateToMouseTag, so the directly controlled CameraUnit may walk while
+	// aiming. All other units carry both tags -> behaviour unchanged.
 	// Original: AddTagRequirement<FMassRotateToMouseTag>(EMassFragmentPresence::None);
 	ClientEntityQuery.AddTagRequirement<FMassStopWhileAimingTag>(EMassFragmentPresence::None);
 	ClientEntityQuery.AddTagRequirement<FRunAnimationTag>(EMassFragmentPresence::None);
@@ -207,7 +208,7 @@ void UUnitApplyMassMovementProcessor::ConfigureQueries(const TSharedRef<FMassEnt
 
 void UUnitApplyMassMovementProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitApplyMassMovementProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UUnitApplyMassMovementProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitApplyMassMovementProcessor);
 
 
@@ -253,8 +254,8 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
         const TConstArrayView<FMassActorFragment> ActorList = LocalContext.GetFragmentView<FMassActorFragment>();
 
         const bool bFreezeXY = LocalContext.DoesArchetypeHaveTag<FMassStateStopXYMovementTag>();
-        // Arbeiter duerfen weiter bis an Ressource/Baustelle/Basis heran - deren Umgebung ist oft aus dem
-        // Navmesh ausgeschnitten, die Sperre wuerde sie am Rand anhalten.
+        // Workers may still go right up to resource/construction site/base - their surroundings are often cut out
+        // of the navmesh, the barrier would stop them at the rim.
         const bool bNavClampChunk = CVarRTS_NavClamp.GetValueOnAnyThread() != 0
             && !LocalContext.DoesArchetypeHaveTag<FMassStateGoToResourceExtractionTag>()
             && !LocalContext.DoesArchetypeHaveTag<FMassStateResourceExtractionTag>()
@@ -283,19 +284,14 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
             {
                 if (Actor->GetName().Contains(TEXT("ConstructionSite")) || Actor->GetName().Contains(TEXT("ConstructionUnit")))
                 {
-                     if (!Velocity.Value.IsNearlyZero() || !Steering.DesiredVelocity.IsNearlyZero() || !Force.Value.IsNearlyZero())
-                     {
-                        UE_LOG(LogTemp, Warning, TEXT("[DEBUG_LOG] UnitApplyMassMovementProcessor Client: %s - Velocity: %s, Steering: %s, Force: %s"), 
-                            *Actor->GetName(), *Velocity.Value.ToString(), *Steering.DesiredVelocity.ToString(), *Force.Value.ToString());
-                     }
                 }
             }
 
-            // DIAGNOSE (17.08.2026): laeuft dieser Applier auf dem Client fuer die direkt gesteuerte
-            // Einheit ueberhaupt? Silvan meldet nach dem Entfernen meines Velocity-Schreibens wieder
-            // "Schlittschuhe", also Velocity=0 - das waere nur erklaerbar, wenn dieser Zweig die
-            // Entity nicht erreicht oder sie hier ausgebremst wird. Nur die direkt gesteuerte
-            // Einheit, hoechstens dreimal pro Sekunde.
+            // DIAGNOSTIC (17.08.2026): does this applier even run on the client for the directly controlled
+            // unit? After I removed my velocity write, Silvan reports "ice skating" again,
+            // i.e. Velocity=0 - that would only be explainable if this branch does not reach the
+            // entity or it gets slowed down here. Only the directly controlled
+            // unit, at most three times per second.
             if (DoesEntityHaveTag(EntityManager, LocalContext.GetEntity(EntityIndex),
                                   FMassDirectControlTag::StaticStruct()))
             {
@@ -304,10 +300,6 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                 if (CVarRTS_MoveDiag.GetValueOnAnyThread() != 0 && Now - LastOutput > 0.33)
                 {
                     LastOutput = Now;
-                    UE_LOG(LogTemp, Warning,
-                        TEXT("[ApplierDiag] CLIENT laeuft: Vel=%.0f Desired=%.0f Force=%.0f MaxSpeed=%.0f Accel=%.0f CanMove=%d"),
-                        Velocity.Value.Size2D(), Steering.DesiredVelocity.Size2D(), Force.Value.Size2D(),
-                        MovementParams.MaxSpeed, MovementParams.MaxAcceleration, (int32)AIState.CanMove);
                 }
             }
 
@@ -353,7 +345,7 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                 FNavLocation ProjectedLocation;
                 // Use capsule-based extent to detect if we are on the mesh or inside a DirtyArea
                 bool bNeedsAvoidance = false;
-                // Der Schritt wurde an einer Navmesh-Kante gestoppt.
+                // The step was stopped at a navmesh edge.
                 bool bClampedAtEdge = false;
                 const bool bProjected = NavSys->ProjectPointToNavigation(NewLocation, ProjectedLocation, ProjectionExtent);
                 const float OffMesh2D = bProjected ? FVector::Dist2D(NewLocation, ProjectedLocation.Location) : 0.f;
@@ -361,26 +353,26 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                 {
                     bNeedsAvoidance = true;
 
-                    // HARTE SPERRE: der Schritt wuerde das Navmesh verlassen. Separation, Ausweichen und
-                    // Formationslenkung sind Kraefte in der Ebene - sie fragen nicht, wohin sie schieben. Ohne
-                    // Sperre landete die Einheit neben dem Netz, und die Bodenhoehe zog sie die Klippe hoch.
-                    // Der Schritt endet am naechsten Netzpunkt: die Einheit gleitet an der Kante entlang.
-                    // Nur fuer frisch uebertretene Kanten (Abstand <= Schrittweite bzw. Kapselradius) - wer
-                    // schon weit daneben steht, wird nicht teleportiert, sondern wie bisher zurueckgefuehrt.
+                    // HARD BARRIER: the step would leave the navmesh. Separation, avoidance and
+                    // formation steering are forces in the plane - they do not ask where they push. Without
+                    // the barrier the unit ended up beside the mesh, and the ground height pulled it up the cliff.
+                    // The step ends at the nearest mesh point: the unit slides along the edge.
+                    // Only for freshly crossed edges (distance <= step length or capsule radius) - whoever
+                    // is already far off is not teleported but guided back as before.
                     if (bProjected && bNavClampChunk
                         && OffMesh2D <= FMath::Max(FVector::Dist2D(NewLocation, CurrentLocation) + 10.f, Characteristics.CapsuleRadius))
                     {
-                        // Aussennormale der Kante: vom Netzpunkt zum verworfenen Schrittziel.
+                        // Outward normal of the edge: from the mesh point to the rejected step target.
                         FVector EdgeNormal(NewLocation.X - ProjectedLocation.Location.X, NewLocation.Y - ProjectedLocation.Location.Y, 0.f);
                         EdgeNormal.Normalize();
 
                         NewLocation.X = ProjectedLocation.Location.X;
                         NewLocation.Y = ProjectedLocation.Location.Y;
 
-                        // Geschwindigkeit: nur den Anteil IN die Kante streichen, der Rest (entlang der Kante)
-                        // bleibt. Gemessen 07.10.: die erste Fassung setzte sie auf den Ruecksetzsprung
-                        // (Schritt/DeltaTime) - der zeigte jedes Bild woandershin, und die Drehung, die der
-                        // Geschwindigkeit folgt (RotateTowardsMovement), zitterte.
+                        // Velocity: only remove the component INTO the edge, the rest (along the edge)
+                        // stays. Measured 07.10.: the first version set it to the set-back jump
+                        // (step/DeltaTime) - that pointed somewhere else every frame, and the rotation that
+                        // follows the velocity (RotateTowardsMovement) jittered.
                         const float IntoEdge = Velocity.Value.X * EdgeNormal.X + Velocity.Value.Y * EdgeNormal.Y;
                         if (IntoEdge > 0.f)
                         {
@@ -392,15 +384,15 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                     }
                     else if (bNavClampChunk && !bFreezeXY)
                     {
-                        // RUECKFUEHRUNG: die Einheit steht schon weiter neben dem Netz, als ein Schritt
-                        // erklaert (alter Schub, Spawn im Gebaeude, Sperre war fuer ihren Zustand aus).
-                        // Von dort kommt sie allein nicht zurueck: der UnitMovementProcessor findet fuer
-                        // einen Start neben dem Netz keinen Pfad ("bleiben stehen"), die Sollgeschwindigkeit
-                        // bleibt null, und nur noch Ausweich-/Separationskraefte schieben sie hin und her -
-                        // das war das Haengen mit Drehzittern (07./08.10.). Hier laeuft sie deshalb selbst
-                        // zum naechsten Netzpunkt zurueck, mit fester Richtung (ruhige Drehung). Danach
-                        // plant der UnitMovementProcessor wie gewohnt zum Ziel.
-                        // Nur wenn ihr Pfad sie NICHT ohnehin zum Netz fuehrt.
+                        // RETURN: the unit already stands further beside the mesh than one step
+                        // explains (old push, spawn inside a building, barrier was off for its state).
+                        // It cannot get back from there on its own: the UnitMovementProcessor finds no
+                        // path for a start beside the mesh ("stay put"), the desired velocity
+                        // stays zero, and only avoidance/separation forces still push it back and forth -
+                        // that was the hanging with rotation jitter (07./08.10.). So here it walks
+                        // back to the nearest mesh point itself, with a fixed direction (calm rotation). Afterwards
+                        // the UnitMovementProcessor plans to the target as usual.
+                        // Only if its path does NOT lead it to the mesh anyway.
                         FNavLocation RecoveryLocation = ProjectedLocation;
                         bool bRecoveryFound = bProjected;
                         if (!bRecoveryFound)
@@ -424,15 +416,15 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                                 Velocity.Value.X = Dir.X * RecoverySpeed;
                                 Velocity.Value.Y = Dir.Y * RecoverySpeed;
 
-                                // Pfad NICHT verwerfen: jede Neusuche von neben dem Netz aus konnte auf einer
-                                // falschen Netzinsel starten (08.10.: mehr Haenger mit dieser Fassung).
+                                // Do NOT discard the path: every new search from beside the mesh could start on a
+                                // wrong mesh island (08.10.: more hangers with that version).
                             }
                         }
                     }
                 }
                 else
                 {
-                    // NEU: Check, ob der projizierte Punkt in einer UNavArea_Obstacle (Energy Wall) liegt!
+                    // NEW: check whether the projected point lies in a UNavArea_Obstacle (Energy Wall)!
                     if (const ARecastNavMesh* Recast = Cast<ARecastNavMesh>(NavSys->GetNavDataForProps(FNavAgentProperties())))
                     {
                         const uint32 PolyAreaID = Recast->GetPolyAreaID(ProjectedLocation.NodeRef);
@@ -449,28 +441,28 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                     LocalContext.Defer().AddTag<FMassSoftAvoidanceTag>(LocalContext.GetEntity(EntityIndex));
                 }
 
-                // Haengt die Einheit an der Kante fest, zeigt ihr Pfad hinter die Kante: der naechste
-                // Wegpunkt wurde geplant, bevor sie seitlich abgedraengt wurde, und liegt jetzt jenseits
-                // der Klippe. Gleiten allein kommt dort nie an - die Richtung kippt jedes Bild zwischen
-                // Wegpunkt und Kante (Drehzittern). Also Pfad verwerfen; der UnitMovementProcessor plant
-                // im naechsten Takt neu, ab der aktuellen (auf das Netz projizierten) Position.
+                // If the unit hangs at the edge, its path points behind the edge: the next
+                // waypoint was planned before it was pushed aside, and now lies beyond
+                // the cliff. Sliding alone never gets there - the direction flips every frame between
+                // waypoint and edge (rotation jitter). So discard the path; the UnitMovementProcessor replans
+                // on the next tick, from the current (mesh-projected) position.
                 if (NavPathList.Num() > 0)
                 {
                     FUnitNavigationPathFragment& NavPath = NavPathList[EntityIndex];
-                    // SICHTPRUEFUNG statt Richtungsregel (08.10., Log [RunStall]): die Pfadverfolgung schaltet
-                    // den Wegpunkt nach der Naehe zum Pfadsegment weiter (RTS_AdvancePathIndexByProjection).
-                    // Wird eine Einheit an einer Klippenecke seitlich vorbeigedrueckt, springt sie auf einen
-                    // Wegpunkt HINTER der Ecke - die Luftlinie dorthin fuehrt ueber die Klippe. Frueher fuhr sie
-                    // hoch, mit der Sperre drueckt sie gegen die Kante, kommt nicht naeher, und nach 6 s schaltet
-                    // der RunStall-Waechter sie auf Idle (Haengen bis zum naechsten Befehl).
-                    // Steht sie eine Weile an der Kante, wird deshalb geprueft, ob der Wegpunkt auf dem Netz
-                    // ueberhaupt sichtbar ist. Nur dann neu planen - Nachbarn, die sie beim Marsch an der Kante
-                    // entlang andruecken, loesen nichts aus (Wegpunkt sichtbar).
-                    // Zweiter Ausloeser (08.10., [RunStall] mit Navmesh-Daten): Einheiten am Fuss einer Rampe
-                    // standen AUF dem Netz, die Sperre griff nie (KantenSek=0), aber der Wegpunkt oben auf der
-                    // Rampe war nicht sichtbar (SichtBlockiert=1) - die Rampenseite hielt sie auf. Deshalb
-                    // auch pruefen, wenn die Einheit deutlich langsamer ist, als sie will. Im Gedraenge
-                    // kostet das nur einen Strahl je 0,3 s; ist der Wegpunkt sichtbar, passiert nichts.
+                    // VISIBILITY CHECK instead of a direction rule (08.10., log [RunStall]): path following advances
+                    // the waypoint by proximity to the path segment (RTS_AdvancePathIndexByProjection).
+                    // If a unit is pushed sideways past a cliff corner, it jumps to a
+                    // waypoint BEHIND the corner - the straight line there goes over the cliff. It used to drive
+                    // up, with the barrier it presses against the edge, gets no closer, and after 6 s
+                    // the RunStall watchdog switches it to Idle (hanging until the next order).
+                    // If it stands at the edge for a while, it is therefore checked whether the waypoint is even
+                    // visible on the mesh. Only then replan - neighbours that press it against the edge
+                    // while marching along it trigger nothing (waypoint visible).
+                    // Second trigger (08.10., [RunStall] with navmesh data): units at the foot of a ramp
+                    // stood ON the mesh, the barrier never kicked in (KantenSek=0), but the waypoint up on the
+                    // ramp was not visible (SichtBlockiert=1) - the ramp side held them up. So
+                    // also check when the unit is clearly slower than it wants to be. In a crowd
+                    // this costs only one ray per 0.3 s; if the waypoint is visible, nothing happens.
                     const float DesiredSpeed2D = DesiredHorizontalVelocity.Size();
                     const bool bMuchTooSlow = DesiredSpeed2D > 100.f && DeltaTime > KINDA_SMALL_NUMBER
                         && FVector::Dist2D(NewLocation, CurrentLocation) / DeltaTime < DesiredSpeed2D * 0.35f;
@@ -480,7 +472,7 @@ void UUnitApplyMassMovementProcessor::ExecuteClient(FMassEntityManager& EntityMa
                     }
                     else
                     {
-                        // Abklingen statt Nullsetzen: in einer Ecke wechselt die Sperre Bild fuer Bild.
+                        // Decay instead of resetting to zero: in a corner the barrier toggles frame by frame.
                         NavPath.NavClampSeconds = FMath::Max(0.f, NavPath.NavClampSeconds - DeltaTime * 0.5f);
                     }
                     if (NavPath.NavClampSeconds >= NavClampRepathSeconds)
@@ -514,19 +506,19 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
 {
     const float DeltaTime = FMath::Min(0.1f, Context.GetDeltaTimeSeconds());
 
-    // Blockiert-Zaehler: Einheiten, die laufen WOLLEN (Sollgeschwindigkeit gesetzt), sich aber
-    // faktisch nicht bewegen. Das ist das Symptom "haengt am Gebaeude fest", unabhaengig davon,
-    // ob die Einheit gerade einen berechneten Pfad ablaeuft - der StuckTimer im
-    // UnitStateProcessor greift naemlich nur im Wegpunktmodus und sieht diesen Fall nicht.
+    // Blocked counter: units that WANT to walk (desired velocity set) but effectively
+    // do not move. That is the symptom "stuck at a building", regardless of
+    // whether the unit is currently following a computed path - the StuckTimer in the
+    // UnitStateProcessor only works in waypoint mode and does not see this case.
     int32 BlockedUnits = 0;
-    // Kraftbilanz der blockierten Einheiten - siehe Kommentar an der Zaehlstelle.
+    // Force balance of the blocked units - see comment at the counting site.
     double AvoidanceForceSum = 0.0;
     double CosineSum = 0.0;
     int32 WithAvoidanceForce = 0;
     int32 OpposingForceCount = 0;
-    // Zweite Erklaerung, die geprueft werden muss: der Tag FMassStateStopXYMovementTag setzt
-    // die Geschwindigkeit hart auf null (bFreezeXY weiter unten) - unabhaengig von Soll und
-    // Pfad. Traegt eine blockierte Einheit ihn, ist die Ausweichkraft gar nicht die Ursache.
+    // Second explanation that must be checked: the tag FMassStateStopXYMovementTag sets
+    // the velocity hard to zero (bFreezeXY further below) - independent of desired value and
+    // path. If a blocked unit carries it, the avoidance force is not the cause at all.
     int32 BlockedWithFreeze = 0;
     double DesiredSpeedSum = 0.0;
     double ResultSpeedSum = 0.0;
@@ -538,46 +530,46 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
     double DeltaTimeSum = 0.0;
     double StepSum = 0.0;
     int32 MovingUnits = 0;
-    // Zusaetzlich getrennt: frisch gespawnte Einheiten (juenger als 15 s). Genau die bleiben
-    // laut Beobachtung am Gebaeude haengen. Die Gesamtquote allein taugt dafuer nicht - sie
-    // enthaelt auch normales Gedraenge im Kampf, das nichts mit dem Spawn zu tun hat.
+    // Additionally separate: freshly spawned units (younger than 15 s). Exactly those
+    // remain stuck at the building according to observation. The overall ratio alone is no good for that - it
+    // also contains normal crowding in combat, which has nothing to do with spawning.
     int32 BlockedYoung = 0;
     int32 MovingYoung = 0;
 
-    // Dritte, entscheidende Messgroesse: Einheiten, die sich ueber laengere Zeit kaum von der
-    // Stelle bewegen - UNABHAENGIG davon, ob sie laufen wollen.
+    // Third, decisive metric: units that barely move from the spot over a longer
+    // time - REGARDLESS of whether they want to walk.
     //
-    // Die Quote oben erfasst nur Einheiten mit gesetzter Sollgeschwindigkeit. Wer am Gebaeude
-    // klebt, weil er gar keinen Bewegungsauftrag mehr bekommt (Zustand haengt statt Physik),
-    // hat Sollgeschwindigkeit null und taucht dort NICHT auf. Genau dieser Fall wird hier
-    // gezaehlt: Position je Einheit merken und pruefen, wie lange sie sich nicht bewegt hat.
-    const double JetztWelt = Context.GetWorld() ? Context.GetWorld()->GetTimeSeconds() : 0.0;
+    // The ratio above only covers units with a set desired velocity. Whoever sticks to a
+    // building because it no longer gets a movement order at all (state stuck instead of physics)
+    // has desired velocity zero and does NOT show up there. Exactly this case is
+    // counted here: remember the position per unit and check how long it has not moved.
+    const double CurrentWorld = Context.GetWorld() ? Context.GetWorld()->GetTimeSeconds() : 0.0;
     int32 LongStationary = 0;
     int32 Observed = 0;
-    // Getrennt gezaehlt: Gebaeude stehen naturgemaess still und wuerden die Zahl sonst
-    // aufblaehen. Nur der Rest ist ein Befund.
+    // Counted separately: buildings naturally stand still and would otherwise inflate
+    // the number. Only the rest is a finding.
     int32 StationaryBuildings = 0;
-    // Und getrennt die Arbeiter: sie sollen nie laenger stillstehen, waehrend eine Kampfeinheit
-    // auf Wachposition das voellig zu Recht tut. Nur diese Zahl trifft die Beobachtung
-    // "Arbeiter bleiben am Gebaeude haengen".
+    // And the workers separately: they should never stand still for long, while a combat unit
+    // on guard duty quite rightly does. Only this number matches the observation
+    // "workers get stuck at the building".
     int32 StationaryWorkers = 0;
     int32 WorkersTotal = 0;
-    // Und der eigentliche Diagnosewert: in WELCHEM Zustand stehen die festgefahrenen
-    // Arbeiter? Erst das sagt, wo der Fehler sitzt - im Bauen, im Sammeln, im Ruecklauf.
+    // And the actual diagnostic value: in WHICH state are the stuck
+    // workers? Only that says where the bug sits - in building, in gathering, on the way back.
     TMap<uint8, int32> StalledStateCounts;
-    // Die eigentliche Kennzahl. Ein Arbeiter im Zustand Build oder ResourceExtraction steht
-    // voellig zu Recht still - er baut bzw. sammelt gerade, und diese beiden machen 56 % aller
-    // Stillstaende aus. Sie mitzuzaehlen verwaessert jede Verbesserung um mehr als die Haelfte.
-    // Gezaehlt wird deshalb nur, wer sich BEWEGEN WILL und trotzdem steht.
+    // The actual key figure. A worker in state Build or ResourceExtraction stands
+    // still quite rightly - it is building or gathering, and these two make up 56 % of all
+    // standstills. Counting them would dilute every improvement by more than half.
+    // So only those are counted who WANT TO MOVE and still stand.
     int32 MovingWorkers = 0;
     int32 StalledMovingWorkers = 0;
 
-    // Abstand zum naechsten Gebaeude - fuer die Haenger UND fuer alle laufwilligen Arbeiter.
-    // Ohne die zweite Verteilung sagt die erste nichts: sind ohnehin die meisten Arbeiter in
-    // Gebaeudenaehe unterwegs, waere 'viele Haenger stehen nahe Gebaeuden' kein Befund.
-    if (Context.GetWorld() && (JetztWelt - BuildingLocationsStamp > 1.0 || JetztWelt < BuildingLocationsStamp))
+    // Distance to the nearest building - for the hangers AND for all workers that want to walk.
+    // Without the second distribution the first says nothing: if most workers travel near
+    // buildings anyway, 'many hangers stand near buildings' would be no finding.
+    if (Context.GetWorld() && (CurrentWorld - BuildingLocationsStamp > 1.0 || CurrentWorld < BuildingLocationsStamp))
     {
-        BuildingLocationsStamp = JetztWelt;
+        BuildingLocationsStamp = CurrentWorld;
         BuildingLocations.Reset();
         for (TActorIterator<ABuildingBase> It(Context.GetWorld()); It; ++It)
         {
@@ -585,16 +577,16 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
         }
     }
     int32 StalledNear = 0, StalledMid = 0, StalledFar = 0;
-    // Kraft getrennt nach Gebaeudenaehe: der DynamicObstacleRegProcessor traegt grosse
-    // Objekte als KRANZ vieler kleiner Teilhindernisse ein (je 100 Radius auf dem Umfang),
-    // und im MovingAvoidance bekommt jeder Kontakt seine eigene Separationskraft, die alle
-    // aufaddiert werden. Dicht am Gebaeude muesste die Kraft deshalb deutlich groesser sein
-    // als im freien Feld - wenn das stimmt, ist der Kranz die Ursache.
+    // Force split by building proximity: the DynamicObstacleRegProcessor registers large
+    // objects as a RING of many small sub-obstacles (100 radius each on the circumference),
+    // and in MovingAvoidance every contact gets its own separation force, which are all
+    // summed up. Close to a building the force would therefore have to be clearly larger
+    // than in open field - if that is true, the ring is the cause.
     double ForceNearSum = 0.0; int32 ForceNearCount = 0;
     double ForceFarSum = 0.0; int32 ForceFarCount = 0;
     int32 AllNear = 0, AllMid = 0, AllFar = 0;
 
-    EntityQuery.ForEachEntityChunk(Context, [this, DeltaTime, JetztWelt, &DesiredSpeedSum, &ResultSpeedSum, &PreviousSpeedSum, &ForceVsTravelSum, &DesiredVsTravelSum, &WithTravel, &AccelSum, &DeltaTimeSum, &StepSum, &BlockedWithFreeze, &AvoidanceForceSum, &CosineSum, &WithAvoidanceForce, &OpposingForceCount, &BlockedUnits, &MovingUnits, &BlockedYoung, &MovingYoung, &LongStationary, &Observed, &StationaryBuildings, &StationaryWorkers, &WorkersTotal, &StalledStateCounts, &MovingWorkers, &StalledMovingWorkers, &StalledNear, &StalledMid, &StalledFar, &ForceNearSum, &ForceNearCount, &ForceFarSum, &ForceFarCount, &AllNear, &AllMid, &AllFar](FMassExecutionContext& LocalContext)
+    EntityQuery.ForEachEntityChunk(Context, [this, DeltaTime, CurrentWorld, &DesiredSpeedSum, &ResultSpeedSum, &PreviousSpeedSum, &ForceVsTravelSum, &DesiredVsTravelSum, &WithTravel, &AccelSum, &DeltaTimeSum, &StepSum, &BlockedWithFreeze, &AvoidanceForceSum, &CosineSum, &WithAvoidanceForce, &OpposingForceCount, &BlockedUnits, &MovingUnits, &BlockedYoung, &MovingYoung, &LongStationary, &Observed, &StationaryBuildings, &StationaryWorkers, &WorkersTotal, &StalledStateCounts, &MovingWorkers, &StalledMovingWorkers, &StalledNear, &StalledMid, &StalledFar, &ForceNearSum, &ForceNearCount, &ForceFarSum, &ForceFarCount, &AllNear, &AllMid, &AllFar](FMassExecutionContext& LocalContext)
     {
         const int32 NumEntities = LocalContext.GetNumEntities();
         if (NumEntities == 0) return;
@@ -612,8 +604,8 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
         const TConstArrayView<FMassActorFragment> ActorList = LocalContext.GetFragmentView<FMassActorFragment>();
 
         const bool bFreezeXY = LocalContext.DoesArchetypeHaveTag<FMassStateStopXYMovementTag>();
-        // Arbeiter duerfen weiter bis an Ressource/Baustelle/Basis heran - deren Umgebung ist oft aus dem
-        // Navmesh ausgeschnitten, die Sperre wuerde sie am Rand anhalten.
+        // Workers may still go right up to resource/construction site/base - their surroundings are often cut out
+        // of the navmesh, the barrier would stop them at the rim.
         const bool bNavClampChunk = CVarRTS_NavClamp.GetValueOnAnyThread() != 0
             && !LocalContext.DoesArchetypeHaveTag<FMassStateGoToResourceExtractionTag>()
             && !LocalContext.DoesArchetypeHaveTag<FMassStateResourceExtractionTag>()
@@ -642,11 +634,6 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
             {
                 if (Actor->GetName().Contains(TEXT("ConstructionSite")) || Actor->GetName().Contains(TEXT("ConstructionUnit")))
                 {
-                     if (!Velocity.Value.IsNearlyZero() || !Steering.DesiredVelocity.IsNearlyZero() || !Force.Value.IsNearlyZero())
-                     {
-                        UE_LOG(LogTemp, Warning, TEXT("[DEBUG_LOG] UnitApplyMassMovementProcessor Server: %s - Velocity: %s, Steering: %s, Force: %s"), 
-                            *Actor->GetName(), *Velocity.Value.ToString(), *Steering.DesiredVelocity.ToString(), *Force.Value.ToString());
-                     }
                 }
             }
 
@@ -690,7 +677,7 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                 FNavLocation ProjectedLocation;
                 // Use capsule-based extent to detect if we are on the mesh or inside a DirtyArea
                 bool bNeedsAvoidance = false;
-                // Der Schritt wurde an einer Navmesh-Kante gestoppt.
+                // The step was stopped at a navmesh edge.
                 bool bClampedAtEdge = false;
                 const bool bProjected = NavSys->ProjectPointToNavigation(NewLocation, ProjectedLocation, ProjectionExtent);
                 const float OffMesh2D = bProjected ? FVector::Dist2D(NewLocation, ProjectedLocation.Location) : 0.f;
@@ -698,26 +685,26 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                 {
                     bNeedsAvoidance = true;
 
-                    // HARTE SPERRE: der Schritt wuerde das Navmesh verlassen. Separation, Ausweichen und
-                    // Formationslenkung sind Kraefte in der Ebene - sie fragen nicht, wohin sie schieben. Ohne
-                    // Sperre landete die Einheit neben dem Netz, und die Bodenhoehe zog sie die Klippe hoch.
-                    // Der Schritt endet am naechsten Netzpunkt: die Einheit gleitet an der Kante entlang.
-                    // Nur fuer frisch uebertretene Kanten (Abstand <= Schrittweite bzw. Kapselradius) - wer
-                    // schon weit daneben steht, wird nicht teleportiert, sondern wie bisher zurueckgefuehrt.
+                    // HARD BARRIER: the step would leave the navmesh. Separation, avoidance and
+                    // formation steering are forces in the plane - they do not ask where they push. Without
+                    // the barrier the unit ended up beside the mesh, and the ground height pulled it up the cliff.
+                    // The step ends at the nearest mesh point: the unit slides along the edge.
+                    // Only for freshly crossed edges (distance <= step length or capsule radius) - whoever
+                    // is already far off is not teleported but guided back as before.
                     if (bProjected && bNavClampChunk
                         && OffMesh2D <= FMath::Max(FVector::Dist2D(NewLocation, CurrentLocation) + 10.f, Characteristics.CapsuleRadius))
                     {
-                        // Aussennormale der Kante: vom Netzpunkt zum verworfenen Schrittziel.
+                        // Outward normal of the edge: from the mesh point to the rejected step target.
                         FVector EdgeNormal(NewLocation.X - ProjectedLocation.Location.X, NewLocation.Y - ProjectedLocation.Location.Y, 0.f);
                         EdgeNormal.Normalize();
 
                         NewLocation.X = ProjectedLocation.Location.X;
                         NewLocation.Y = ProjectedLocation.Location.Y;
 
-                        // Geschwindigkeit: nur den Anteil IN die Kante streichen, der Rest (entlang der Kante)
-                        // bleibt. Gemessen 07.10.: die erste Fassung setzte sie auf den Ruecksetzsprung
-                        // (Schritt/DeltaTime) - der zeigte jedes Bild woandershin, und die Drehung, die der
-                        // Geschwindigkeit folgt (RotateTowardsMovement), zitterte.
+                        // Velocity: only remove the component INTO the edge, the rest (along the edge)
+                        // stays. Measured 07.10.: the first version set it to the set-back jump
+                        // (step/DeltaTime) - that pointed somewhere else every frame, and the rotation that
+                        // follows the velocity (RotateTowardsMovement) jittered.
                         const float IntoEdge = Velocity.Value.X * EdgeNormal.X + Velocity.Value.Y * EdgeNormal.Y;
                         if (IntoEdge > 0.f)
                         {
@@ -729,15 +716,15 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                     }
                     else if (bNavClampChunk && !bFreezeXY)
                     {
-                        // RUECKFUEHRUNG: die Einheit steht schon weiter neben dem Netz, als ein Schritt
-                        // erklaert (alter Schub, Spawn im Gebaeude, Sperre war fuer ihren Zustand aus).
-                        // Von dort kommt sie allein nicht zurueck: der UnitMovementProcessor findet fuer
-                        // einen Start neben dem Netz keinen Pfad ("bleiben stehen"), die Sollgeschwindigkeit
-                        // bleibt null, und nur noch Ausweich-/Separationskraefte schieben sie hin und her -
-                        // das war das Haengen mit Drehzittern (07./08.10.). Hier laeuft sie deshalb selbst
-                        // zum naechsten Netzpunkt zurueck, mit fester Richtung (ruhige Drehung). Danach
-                        // plant der UnitMovementProcessor wie gewohnt zum Ziel.
-                        // Nur wenn ihr Pfad sie NICHT ohnehin zum Netz fuehrt.
+                        // RETURN: the unit already stands further beside the mesh than one step
+                        // explains (old push, spawn inside a building, barrier was off for its state).
+                        // It cannot get back from there on its own: the UnitMovementProcessor finds no
+                        // path for a start beside the mesh ("stay put"), the desired velocity
+                        // stays zero, and only avoidance/separation forces still push it back and forth -
+                        // that was the hanging with rotation jitter (07./08.10.). So here it walks
+                        // back to the nearest mesh point itself, with a fixed direction (calm rotation). Afterwards
+                        // the UnitMovementProcessor plans to the target as usual.
+                        // Only if its path does NOT lead it to the mesh anyway.
                         FNavLocation RecoveryLocation = ProjectedLocation;
                         bool bRecoveryFound = bProjected;
                         if (!bRecoveryFound)
@@ -761,15 +748,15 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                                 Velocity.Value.X = Dir.X * RecoverySpeed;
                                 Velocity.Value.Y = Dir.Y * RecoverySpeed;
 
-                                // Pfad NICHT verwerfen: jede Neusuche von neben dem Netz aus konnte auf einer
-                                // falschen Netzinsel starten (08.10.: mehr Haenger mit dieser Fassung).
+                                // Do NOT discard the path: every new search from beside the mesh could start on a
+                                // wrong mesh island (08.10.: more hangers with that version).
                             }
                         }
                     }
                 }
                 else
                 {
-                    // NEU: Check, ob der projizierte Punkt in einer UNavArea_Obstacle (Energy Wall) liegt!
+                    // NEW: check whether the projected point lies in a UNavArea_Obstacle (Energy Wall)!
                     if (const ARecastNavMesh* Recast = Cast<ARecastNavMesh>(NavSys->GetNavDataForProps(FNavAgentProperties())))
                     {
                         const uint32 PolyAreaID = Recast->GetPolyAreaID(ProjectedLocation.NodeRef);
@@ -786,28 +773,28 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                     LocalContext.Defer().AddTag<FMassSoftAvoidanceTag>(LocalContext.GetEntity(EntityIndex));
                 }
 
-                // Haengt die Einheit an der Kante fest, zeigt ihr Pfad hinter die Kante: der naechste
-                // Wegpunkt wurde geplant, bevor sie seitlich abgedraengt wurde, und liegt jetzt jenseits
-                // der Klippe. Gleiten allein kommt dort nie an - die Richtung kippt jedes Bild zwischen
-                // Wegpunkt und Kante (Drehzittern). Also Pfad verwerfen; der UnitMovementProcessor plant
-                // im naechsten Takt neu, ab der aktuellen (auf das Netz projizierten) Position.
+                // If the unit hangs at the edge, its path points behind the edge: the next
+                // waypoint was planned before it was pushed aside, and now lies beyond
+                // the cliff. Sliding alone never gets there - the direction flips every frame between
+                // waypoint and edge (rotation jitter). So discard the path; the UnitMovementProcessor replans
+                // on the next tick, from the current (mesh-projected) position.
                 if (NavPathList.Num() > 0)
                 {
                     FUnitNavigationPathFragment& NavPath = NavPathList[EntityIndex];
-                    // SICHTPRUEFUNG statt Richtungsregel (08.10., Log [RunStall]): die Pfadverfolgung schaltet
-                    // den Wegpunkt nach der Naehe zum Pfadsegment weiter (RTS_AdvancePathIndexByProjection).
-                    // Wird eine Einheit an einer Klippenecke seitlich vorbeigedrueckt, springt sie auf einen
-                    // Wegpunkt HINTER der Ecke - die Luftlinie dorthin fuehrt ueber die Klippe. Frueher fuhr sie
-                    // hoch, mit der Sperre drueckt sie gegen die Kante, kommt nicht naeher, und nach 6 s schaltet
-                    // der RunStall-Waechter sie auf Idle (Haengen bis zum naechsten Befehl).
-                    // Steht sie eine Weile an der Kante, wird deshalb geprueft, ob der Wegpunkt auf dem Netz
-                    // ueberhaupt sichtbar ist. Nur dann neu planen - Nachbarn, die sie beim Marsch an der Kante
-                    // entlang andruecken, loesen nichts aus (Wegpunkt sichtbar).
-                    // Zweiter Ausloeser (08.10., [RunStall] mit Navmesh-Daten): Einheiten am Fuss einer Rampe
-                    // standen AUF dem Netz, die Sperre griff nie (KantenSek=0), aber der Wegpunkt oben auf der
-                    // Rampe war nicht sichtbar (SichtBlockiert=1) - die Rampenseite hielt sie auf. Deshalb
-                    // auch pruefen, wenn die Einheit deutlich langsamer ist, als sie will. Im Gedraenge
-                    // kostet das nur einen Strahl je 0,3 s; ist der Wegpunkt sichtbar, passiert nichts.
+                    // VISIBILITY CHECK instead of a direction rule (08.10., log [RunStall]): path following advances
+                    // the waypoint by proximity to the path segment (RTS_AdvancePathIndexByProjection).
+                    // If a unit is pushed sideways past a cliff corner, it jumps to a
+                    // waypoint BEHIND the corner - the straight line there goes over the cliff. It used to drive
+                    // up, with the barrier it presses against the edge, gets no closer, and after 6 s
+                    // the RunStall watchdog switches it to Idle (hanging until the next order).
+                    // If it stands at the edge for a while, it is therefore checked whether the waypoint is even
+                    // visible on the mesh. Only then replan - neighbours that press it against the edge
+                    // while marching along it trigger nothing (waypoint visible).
+                    // Second trigger (08.10., [RunStall] with navmesh data): units at the foot of a ramp
+                    // stood ON the mesh, the barrier never kicked in (KantenSek=0), but the waypoint up on the
+                    // ramp was not visible (SichtBlockiert=1) - the ramp side held them up. So
+                    // also check when the unit is clearly slower than it wants to be. In a crowd
+                    // this costs only one ray per 0.3 s; if the waypoint is visible, nothing happens.
                     const float DesiredSpeed2D = DesiredHorizontalVelocity.Size();
                     const bool bMuchTooSlow = DesiredSpeed2D > 100.f && DeltaTime > KINDA_SMALL_NUMBER
                         && FVector::Dist2D(NewLocation, CurrentLocation) / DeltaTime < DesiredSpeed2D * 0.35f;
@@ -817,7 +804,7 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                     }
                     else
                     {
-                        // Abklingen statt Nullsetzen: in einer Ecke wechselt die Sperre Bild fuer Bild.
+                        // Decay instead of resetting to zero: in a corner the barrier toggles frame by frame.
                         NavPath.NavClampSeconds = FMath::Max(0.f, NavPath.NavClampSeconds - DeltaTime * 0.5f);
                     }
                     if (NavPath.NavClampSeconds >= NavClampRepathSeconds)
@@ -840,12 +827,12 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                 }
             }
 
-            // Will die Einheit laufen, kommt aber nicht vom Fleck?
+            // Does the unit want to walk but does not get anywhere?
             if (DesiredVelocity.SizeSquared2D() > FMath::Square(50.f))
             {
-                const bool bSteht = FVector::DistSquared2D(NewLocation, CurrentLocation) < FMath::Square(0.5f);
+                const bool bStands = FVector::DistSquared2D(NewLocation, CurrentLocation) < FMath::Square(0.5f);
                 ++MovingUnits;
-                if (bSteht)
+                if (bStands)
                 {
                     ++BlockedUnits;
                     if (bFreezeXY)
@@ -853,68 +840,68 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                         ++BlockedWithFreeze;
                     }
 
-                    // Warum steht sie? Die Ausweichkraft geht direkt in die Beschleunigung ein
-                    // (AccelInput + HorizontalAvoidanceForce). Zeigt sie gegen die Laufrichtung,
-                    // heben sich beide auf und die Einheit tritt auf der Stelle. Der Kosinus
-                    // zwischen Sollrichtung und Ausweichkraft macht genau das sichtbar:
-                    // -1 = exakt entgegengesetzt, +1 = gleiche Richtung.
-                    // Gemessen wird die WIRKSAME Kraft, nicht die rohe: die Umlenkung veraendert
-                    // nur die wirksame, und genau deren Richtung entscheidet, ob die Einheit
-                    // ausgebremst wird. Die rohe Kraft zu messen konnte den Effekt der
-                    // Korrektur gar nicht zeigen.
+                    // Why is it standing? The avoidance force goes directly into the acceleration
+                    // (AccelInput + HorizontalAvoidanceForce). If it points against the walking direction,
+                    // both cancel out and the unit treads on the spot. The cosine
+                    // between desired direction and avoidance force makes exactly that visible:
+                    // -1 = exactly opposite, +1 = same direction.
+                    // The EFFECTIVE force is measured, not the raw one: the redirection changes
+                    // only the effective one, and exactly its direction decides whether the unit
+                    // gets slowed down. Measuring the raw force could not show the effect of the
+                    // fix at all.
                     if (!EffectiveAvoidanceForce.IsNearlyZero())
                     {
-                        const float Kosinus = FVector::DotProduct(
+                        const float Cosine = FVector::DotProduct(
                             DesiredHorizontalVelocity.GetSafeNormal(), EffectiveAvoidanceForce.GetSafeNormal());
                         AvoidanceForceSum += EffectiveAvoidanceForce.Size2D();
-                        // Die Geschwindigkeiten selbst: Soll, das berechnete Ergebnis und die
-                        // Beschleunigung. Ist NewHorizontalVelocity spuerbar groesser als null,
-                        // die Position aber unveraendert, wird die Bewegung ausserhalb dieses
-                        // Prozessors wieder zurueckgenommen.
+                        // The velocities themselves: desired, the computed result and the
+                        // acceleration. If NewHorizontalVelocity is noticeably greater than zero
+                        // but the position unchanged, the movement is taken back again outside
+                        // this processor.
                         DesiredSpeedSum += DesiredHorizontalVelocity.Size2D();
-                        // Zwei Winkel trennen die Faelle: zeigt die AUSWEICHKRAFT gegen die
-                        // laufende Bewegung, bremst die Avoidance. Zeigt das SOLL gegen die
-                        // laufende Bewegung, springt die Zielrichtung hin und her und die
-                        // Beschleunigung loescht die eigene Fahrt aus - zwei ganz
-                        // verschiedene Ursachen mit ganz verschiedenen Korrekturen.
+                        // Two angles separate the cases: if the AVOIDANCE FORCE points against the
+                        // current motion, avoidance is braking. If the DESIRED value points against the
+                        // current motion, the target direction jumps back and forth and the
+                        // acceleration cancels out the unit's own movement - two entirely
+                        // different causes with entirely different fixes.
                         if (!CurrentHorizontalVelocity.IsNearlyZero())
                         {
-                            const FVector Fahrt = CurrentHorizontalVelocity.GetSafeNormal();
-                            ForceVsTravelSum += FVector::DotProduct(Fahrt, EffectiveAvoidanceForce.GetSafeNormal());
-                            DesiredVsTravelSum += FVector::DotProduct(Fahrt, DesiredHorizontalVelocity.GetSafeNormal());
+                            const FVector Travel = CurrentHorizontalVelocity.GetSafeNormal();
+                            ForceVsTravelSum += FVector::DotProduct(Travel, EffectiveAvoidanceForce.GetSafeNormal());
+                            DesiredVsTravelSum += FVector::DotProduct(Travel, DesiredHorizontalVelocity.GetSafeNormal());
                             ++WithTravel;
                         }
 
-                        // Verhaeltnis der Kraefte: die Ausweichkraft geht ungefiltert in
-                        // dieselbe Summe wie die Zielbeschleunigung. Ist sie ein Vielfaches
-                        // davon, kann sie die Zielansteuerung dauerhaft neutralisieren - dann
-                        // ist eine Begrenzung der Kraft der richtige Hebel, nicht ihre Richtung.
+                        // Ratio of the forces: the avoidance force goes unfiltered into the
+                        // same sum as the target acceleration. If it is a multiple
+                        // of that, it can permanently neutralise the steering to the target - then
+                        // limiting the force is the right lever, not its direction.
                         AccelSum += AccelInput.Size2D();
-                        // Der Zeitschritt selbst: die Geschwindigkeit wird mit
-                        // (AccelInput + Kraft) * DeltaTime * 4 fortgeschrieben. Wird DeltaTime
-                        // gross - viele Partien parallel, Zeitdehnung, Lastspitze -, schiesst
-                        // dieser Schritt ueber die Sollgeschwindigkeit hinaus und die Einheit
-                        // pendelt, statt sich einzuschwingen.
+                        // The time step itself: the velocity is integrated with
+                        // (AccelInput + force) * DeltaTime * 4. If DeltaTime gets
+                        // large - many matches in parallel, time dilation, load spike -, this step
+                        // overshoots the desired velocity and the unit
+                        // oscillates instead of settling.
                         DeltaTimeSum += DeltaTime;
                         StepSum += (AccelInput + EffectiveAvoidanceForce).Size2D() * DeltaTime * 4.f;
                         ResultSpeedSum += NewHorizontalVelocity.Size2D();
                         PreviousSpeedSum += CurrentHorizontalVelocity.Size2D();
-                        CosineSum += Kosinus;
+                        CosineSum += Cosine;
                         ++WithAvoidanceForce;
-                        if (Kosinus < -0.5f)
+                        if (Cosine < -0.5f)
                         {
                             ++OpposingForceCount;
                         }
                     }
                 }
 
-                // Alter ueber den zugehoerigen Actor: frisch gespawnt heisst hier juenger als 15 s.
-                if (const AActor* Besitzer = ActorList[EntityIndex].Get())
+                // Age via the associated actor: freshly spawned means younger than 15 s here.
+                if (const AActor* Owner = ActorList[EntityIndex].Get())
                 {
-                    if (Besitzer->GetGameTimeSinceCreation() < 15.f)
+                    if (Owner->GetGameTimeSinceCreation() < 15.f)
                     {
                         ++MovingYoung;
-                        if (bSteht)
+                        if (bStands)
                         {
                             ++BlockedYoung;
                         }
@@ -922,21 +909,21 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                 }
             }
 
-            // Standwache: je Einheit die letzte Position und den Zeitpunkt merken. Wer sich
-            // seit mehr als 30 Weltsekunden um weniger als 150 uu bewegt hat, gilt als
-            // festgefahren - unabhaengig von Bewegungswillen und Zustand.
+            // Standstill watch: remember the last position and timestamp per unit. Whoever has
+            // moved less than 150 uu in more than 30 world seconds counts as
+            // stuck - regardless of intent to move and state.
             {
                 ++Observed;
-                const AAbilityUnit* AlsEinheitFuerZustand = Cast<AAbilityUnit>(ActorList[EntityIndex].Get());
+                const AAbilityUnit* AsUnitForState = Cast<AAbilityUnit>(ActorList[EntityIndex].Get());
                 float LastBuildingDistance = TNumericLimits<float>::Max();
                 const bool bIsWorker = Cast<AWorkingUnitBase>(ActorList[EntityIndex].Get()) != nullptr;
                 bool bWantsToMove = false;
                 if (bIsWorker)
                 {
                     ++WorkersTotal;
-                    if (AlsEinheitFuerZustand)
+                    if (AsUnitForState)
                     {
-                        switch (AlsEinheitFuerZustand->GetUnitState())
+                        switch (AsUnitForState->GetUnitState())
                         {
                         case UnitData::Run:
                         case UnitData::Patrol:
@@ -955,25 +942,25 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                     if (bWantsToMove)
                     {
                         ++MovingWorkers;
-                        float NaechstesGebaeude = TNumericLimits<float>::Max();
-                        for (const FVector& Ort : BuildingLocations)
+                        float NearestBuilding = TNumericLimits<float>::Max();
+                        for (const FVector& BuildingLocation : BuildingLocations)
                         {
-                            NaechstesGebaeude = FMath::Min(NaechstesGebaeude, (float)FVector::Dist2D(NewLocation, Ort));
+                            NearestBuilding = FMath::Min(NearestBuilding, (float)FVector::Dist2D(NewLocation, BuildingLocation));
                         }
-                        if (NaechstesGebaeude < 300.f)       ++AllNear;
-                        else if (NaechstesGebaeude < 800.f)  ++AllMid;
+                        if (NearestBuilding < 300.f)       ++AllNear;
+                        else if (NearestBuilding < 800.f)  ++AllMid;
                         else                                 ++AllFar;
-                        LastBuildingDistance = NaechstesGebaeude;
+                        LastBuildingDistance = NearestBuilding;
                     }
                 }
-                const FMassEntityHandle Wer = LocalContext.GetEntity(EntityIndex);
-                FStationaryWatch& Wache = StationaryWatches.FindOrAdd(Wer);
-                if (Wache.Zeitpunkt <= 0.0 || FVector::DistSquared2D(NewLocation, Wache.Ort) > FMath::Square(150.f))
+                const FMassEntityHandle Who = LocalContext.GetEntity(EntityIndex);
+                FStationaryWatch& Guard = StationaryWatches.FindOrAdd(Who);
+                if (Guard.Time <= 0.0 || FVector::DistSquared2D(NewLocation, Guard.BuildingLocation) > FMath::Square(150.f))
                 {
-                    Wache.Ort = NewLocation;
-                    Wache.Zeitpunkt = JetztWelt;
+                    Guard.BuildingLocation = NewLocation;
+                    Guard.Time = CurrentWorld;
                 }
-                else if (JetztWelt - Wache.Zeitpunkt > 30.0)
+                else if (CurrentWorld - Guard.Time > 30.0)
                 {
                     ++LongStationary;
                     if (Cast<ABuildingBase>(ActorList[EntityIndex].Get()))
@@ -1000,9 +987,9 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
                                 ++ForceFarCount;
                             }
                         }
-                        if (const AAbilityUnit* AlsEinheit = Cast<AAbilityUnit>(ActorList[EntityIndex].Get()))
+                        if (const AAbilityUnit* AsUnitBase = Cast<AAbilityUnit>(ActorList[EntityIndex].Get()))
                         {
-                            StalledStateCounts.FindOrAdd(static_cast<uint8>(AlsEinheit->GetUnitState().GetValue()))++;
+                            StalledStateCounts.FindOrAdd(static_cast<uint8>(AsUnitBase->GetUnitState().GetValue()))++;
                         }
                     }
                 }
@@ -1014,71 +1001,57 @@ void UUnitApplyMassMovementProcessor::ExecuteServer(FMassEntityManager& EntityMa
         }
     });
 
-    // Ab hier nur noch Belegzeilen - siehe RTS.MoveDiag. Im Normalfall wird der ganze Abschnitt
-    // uebersprungen, damit das Ausgabeprotokoll im Spiel leer bleibt.
+    // From here on only evidence lines - see RTS.MoveDiag. Normally the whole section
+    // is skipped so the output log stays empty in the game.
     if (CVarRTS_MoveDiag.GetValueOnGameThread() == 0)
     {
         return;
     }
 
-    // Belegzeile, hoechstens einmal pro Sekunde: Anteil der Einheiten, die laufen wollen, aber
-    // stehen. Steigt diese Zahl, klemmt es an der Bewegung - genau das beobachtete Bild.
-    // Belegzeile der Standwache - eigene Drosselung, damit sie auch dann erscheint, wenn
-    // gerade keine laufwillige Einheit blockiert ist.
+    // Evidence line, at most once per second: share of units that want to walk but
+    // stand. If this number rises, movement is jamming - exactly the observed picture.
+    // Evidence line of the standstill watch - its own throttle, so it also appears when
+    // no unit that wants to walk is currently blocked.
     if (LongStationary > 0)
     {
-        static thread_local double LetzteStandMeldung = 0.0;
-        if (JetztWelt - LetzteStandMeldung > 5.0 || JetztWelt < LetzteStandMeldung)
+        static thread_local double LastStatusReport = 0.0;
+        if (CurrentWorld - LastStatusReport > 5.0 || CurrentWorld < LastStatusReport)
         {
-            LetzteStandMeldung = JetztWelt;
+            LastStatusReport = CurrentWorld;
 
             if (MovingWorkers > 0)
             {
 
 
-                if (ForceNearCount > 0 || ForceFarCount > 0)
-                {
-                }
             }
 
-            // Aufschluesselung nach Zustand, absteigend nicht noetig - die Zahlen sind klein.
-            // Zustaende als Klartext: eine rohe Enum-Zahl im Log muss spaeter jemand von Hand
-            // nachschlagen und bleibt erfahrungsgemaess unentschluesselt liegen.
-            const UEnum* ZustandsEnum = StaticEnum<UnitData::EState>();
-            FString Aufschluesselung;
-            for (const TPair<uint8, int32>& Eintrag : StalledStateCounts)
+            // Breakdown by state, sorting descending not needed - the numbers are small.
+            // States as plain text: someone would later have to look up a raw enum number in the log
+            // by hand, and from experience it stays undeciphered.
+            const UEnum* StateEnum = StaticEnum<UnitData::EState>();
+            FString Breakdown;
+            for (const TPair<uint8, int32>& ListEntry : StalledStateCounts)
             {
-                const FString Name = ZustandsEnum
-                    ? ZustandsEnum->GetNameStringByValue(Eintrag.Key)
-                    : FString::FromInt(Eintrag.Key);
-                Aufschluesselung += FString::Printf(TEXT("%s=%d "), *Name, Eintrag.Value);
-            }
-            if (!Aufschluesselung.IsEmpty())
-            {
+                const FString Name = StateEnum
+                    ? StateEnum->GetNameStringByValue(ListEntry.Key)
+                    : FString::FromInt(ListEntry.Key);
+                Breakdown += FString::Printf(TEXT("%s=%d "), *Name, ListEntry.Value);
             }
         }
     }
 
     if (MovingUnits > 0 && BlockedUnits > 0)
     {
-        static thread_local double LetzteMeldung = 0.0;
-        const double Jetzt = Context.GetWorld() ? Context.GetWorld()->GetTimeSeconds() : 0.0;
-        if (Jetzt - LetzteMeldung > 1.0 || Jetzt < LetzteMeldung)
+        static thread_local double LastReport = 0.0;
+        const double NowSeconds = Context.GetWorld() ? Context.GetWorld()->GetTimeSeconds() : 0.0;
+        if (NowSeconds - LastReport > 1.0 || NowSeconds < LastReport)
         {
-            LetzteMeldung = Jetzt;
+            LastReport = NowSeconds;
 
             if (WithAvoidanceForce > 0)
             {
 
 
-                if (WithTravel > 0)
-                {
-
-
-                    UE_LOG(LogTemp, Warning, TEXT("[Zeitschritt] DeltaTime %.3f s, Tempoaenderung je Takt %.0f (Soll %.0f, vorher %.0f)"),
-                        DeltaTimeSum / WithAvoidanceForce, StepSum / WithAvoidanceForce,
-                        DesiredSpeedSum / WithAvoidanceForce, PreviousSpeedSum / WithAvoidanceForce);
-                }
             }
         }
     }

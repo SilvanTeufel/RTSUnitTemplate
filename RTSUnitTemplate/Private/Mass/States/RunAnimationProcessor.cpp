@@ -20,10 +20,10 @@ void URunAnimationProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
 {
 	EntityQuery.Initialize(EntityManager);
 	EntityQuery.AddTagRequirement<FRunAnimationTag>(EMassFragmentPresence::All);
-	// Optional, nicht Pflicht: eine Entitaet, die den Tag OHNE Fragment traegt, wuerde sonst gar
-	// nicht erst erfasst - und weil dieser Prozessor der einzige ist, der den Tag wieder entfernt,
-	// bliebe sie fuer immer darin haengen. Genau so ist sie auf dem Client eingefroren. Fehlt das
-	// Fragment, greift unten die Vorgabedauer und der Tag faellt trotzdem weg.
+	// Optional, not mandatory: an entity that carries the tag WITHOUT the fragment would otherwise not
+	// even be captured - and because this processor is the only one that removes the tag again,
+	// it would stay stuck in it forever. That is exactly how it froze on the client. If the
+	// fragment is missing, the default duration below applies and the tag is still removed.
 	EntityQuery.AddRequirement<FRunAnimationFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite);
 	EntityQuery.RegisterWithProcessor(*this);
@@ -32,7 +32,7 @@ void URunAnimationProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
 void URunAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/URunAnimationProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/URunAnimationProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(URunAnimationProcessor);
 
 	EntityQuery.ForEachEntityChunk(Context, ([&](FMassExecutionContext& ChunkContext)
@@ -40,19 +40,19 @@ void URunAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassExe
 		const float DeltaTime = ChunkContext.GetDeltaTimeSeconds();
 		auto StateFrags = ChunkContext.GetMutableFragmentView<FMassAIStateFragment>();
 		auto RunAnimFrags = ChunkContext.GetFragmentView<FRunAnimationFragment>();
-		const bool bHatFragmente = RunAnimFrags.Num() > 0;
-		constexpr float VorgabeDauer = 1.0f;
+		const bool bHasFragments = RunAnimFrags.Num() > 0;
+		constexpr float DefaultDuration = 1.0f;
 
 		for (int32 i = 0; i < ChunkContext.GetNumEntities(); ++i)
 		{
 			StateFrags[i].StateTimer += DeltaTime;
-			const float Dauer = bHatFragmente ? RunAnimFrags[i].Duration : VorgabeDauer;
-			if (StateFrags[i].StateTimer >= Dauer)
+			const float DurationSeconds = bHasFragments ? RunAnimFrags[i].Duration : DefaultDuration;
+			if (StateFrags[i].StateTimer >= DurationSeconds)
 			{
 				// Timer finished: remove the tag and fragment
 				StateFrags[i].StateTimer = 0.f;
 				Context.Defer().RemoveTag<FRunAnimationTag>(ChunkContext.GetEntity(i));
-				if (bHatFragmente)
+				if (bHasFragments)
 				{
 					Context.Defer().RemoveFragment<FRunAnimationFragment>(ChunkContext.GetEntity(i));
 				}

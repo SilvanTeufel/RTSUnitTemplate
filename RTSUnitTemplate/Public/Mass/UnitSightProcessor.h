@@ -47,7 +47,7 @@ private:
 	FMassEntityQuery ProjectileQuery;
 	
 	float TimeSinceLastRun = 0.0f;
-	const float ExecutionInterval = 0.2f; // Intervall für die Detektion (z.B. 5x pro Sekunde)
+	const float ExecutionInterval = 0.2f; // Interval for detection (e.g. 5x per second)
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassSignalSubsystem> SignalSubsystem;

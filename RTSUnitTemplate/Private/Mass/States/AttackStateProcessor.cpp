@@ -2,18 +2,18 @@
 #include "Mass/States/AttackStateProcessor.h" // Passe Pfad an
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
-#include "MassSignalSubsystem.h" // Für Schadens-Signal
+#include "MassSignalSubsystem.h" // For damage signal
 
-// Fragmente und Tags
+// Fragments and tags
 #include "MassActorSubsystem.h"   
 #include "MassMovementFragments.h"
 #include "Mass/UnitMassTag.h"
-#include "MassCommonFragments.h" // Für Transform
+#include "MassCommonFragments.h" // For transform
 #include "MassActorSubsystem.h"  
 #include "MassReplicationFragments.h"
 #include "Mass/Replication/RTSWorldCacheSubsystem.h"
 #include "Mass/Replication/UnitClientBubbleInfo.h"
-// Für Actor-Cast und Projektil-Spawn (Beispiel)
+// For actor cast and projectile spawn (example)
 #include "MassArchetypeTypes.h"
 #include "Characters/Unit/UnitBase.h"
 #include "Mass/Signals/MySignals.h"
@@ -81,7 +81,7 @@ void UAttackStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager
 void UAttackStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UAttackStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UAttackStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UAttackStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -233,13 +233,13 @@ void UAttackStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMa
 
     const float Dist = FVector::Dist2D(Transform.GetLocation(), TargetFrag.LastKnownLocation);
     const FMassAgentCharacteristicsFragment& CharFrag = *CharFragPtr;
-    // Gleicher Defekt wie im PauseStateProcessor (dort als Absturz aufgetreten:
-    // "Assertion failed: CurrentArchetype", MassEntityManager.cpp:2367): bIsTargetActive ist
-    // am Funktionsanfang berechnet, zwischen dort und hier liegen ~45 Zeilen mit Deferred
-    // Commands. Stirbt das Ziel in diesem Fenster oder wechselt es den Archetyp, behauptet
-    // das alte Flag weiterhin "aktiv" und der Zugriff assertet. Die GameThread-Bindung
-    // schuetzt gegen fremde Threads, nicht gegen einen veralteten eigenen Guard.
-    // Vorbild fuer die saubere Variante: ChaseStateProcessor.cpp:395 prueft inline am Zugriff.
+    // Same defect as in PauseStateProcessor (occurred there as a crash:
+    // "Assertion failed: CurrentArchetype", MassEntityManager.cpp:2367): bIsTargetActive is
+    // computed at the function start, between there and here lie ~45 lines with deferred
+    // commands. If the target dies in that window or changes archetype, the
+    // old flag still claims "active" and the access asserts. The GameThread binding
+    // protects against foreign threads, not against a stale guard of our own.
+    // Model for the clean variant: ChaseStateProcessor.cpp:395 checks inline at the access.
     bIsTargetActive = bIsTargetActive && RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.TargetEntity);
 
     FMassAgentCharacteristicsFragment* TargetCharFrag = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetFrag.TargetEntity) : nullptr;
@@ -249,7 +249,8 @@ void UAttackStateProcessor::ClientExecute(FMassEntityManager& EntityManager, FMa
     const float CombinedRadii = RTSUnitUtils::GetCombinedRadii(CharFrag, Transform, TargetCharFrag, TargetTransform, TargetFrag.LastKnownLocation);
     const float AttackRange = Stats.AttackRange + CombinedRadii;
 
-    if (Dist <= AttackRange)
+    // The server's hysteresis keeps a unit at the range edge attacking; the client follows it (ClientServerHoldsCombat).
+    if (Dist <= AttackRange || RTSUnitUtils::ClientServerHoldsCombat(EntityManager, Entity, Actor))
     {
         if (StateFrag.StateTimerClient >= Stats.AttackDuration)
         {
@@ -331,12 +332,12 @@ void UAttackStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
         MoveTarget.IntentAtGoal = EMassMovementAction::Stand;
     }
 
-    // Haengengebliebenes SwitchingState loesen - VOR jedem Ausstieg aus dieser Funktion.
-    // Der Aufruf stand frueher hinter den "Freund ausser Reichweite"- und "Ziel verloren"-Zweigen,
-    // die das Flag selbst setzen und dann zurueckkehren: die Einheit setzte das Flag, uebersprang
-    // den Watchdog, traf im naechsten Tick dieselbe Bedingung an und blieb dauerhaft haengen.
-    // Derselbe Fehler steckte im ChaseStateProcessor und wurde dort messbar (160 s ohne einen
-    // einzigen Positionswechsel).
+    // Release a stuck SwitchingState - BEFORE any exit from this function.
+    // The call used to be behind the "friend out of range" and "target lost" branches,
+    // which set the flag themselves and then return: the unit set the flag, skipped
+    // the watchdog, hit the same condition in the next tick and stayed stuck permanently.
+    // The same bug was in ChaseStateProcessor and became measurable there (160 s without a
+    // single position change).
     RTSUnitUtils::TickSwitchingStateWatchdog(StateFrag, ExecutionInterval);
 
     bool bIsTargetActive = EntityManager.IsEntityActive(TargetFrag.TargetEntity) && EntityManager.IsEntityBuilt(TargetFrag.TargetEntity);
@@ -361,10 +362,10 @@ void UAttackStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
 
     const bool bLostTarget = !bIsTargetActive || !TargetFrag.bHasValidTarget || bIsTargetDead;
 
-    // Ein bereits laufender Angriff wird zu Ende gebracht, statt beim Tod des Ziels
-    // abzubrechen. Sonst setzt der Zustandswechsel StateTimer zurueck und eine Einheit mit
-    // langer AttackDuration faengt bei jedem neuen Ziel wieder von vorn an - im Getuemmel
-    // kommt sie damit nie zum Schuss. Der Schuss geht auf LastKnownLocation.
+    // An attack already running is finished instead of being aborted when the target
+    // dies. Otherwise the state change resets StateTimer and a unit with a
+    // long AttackDuration starts over with every new target - in the melee
+    // it therefore never gets a shot off. The shot goes to LastKnownLocation.
     const bool bAttackInProgress = bFinishAttackOnTargetLoss
         && StateFrag.StateTimer > 0.f
         && StateFrag.StateTimer <= Stats.AttackDuration;
@@ -381,26 +382,26 @@ void UAttackStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
         return;
     }
 
-    // (Watchdog laeuft jetzt weiter oben, vor den Ausstiegszweigen.)
+    // (Watchdog now runs further up, before the exit branches.)
 
     const FMassAgentCharacteristicsFragment& CharFrag = *CharFragPtr;
-    // Gleicher Defekt wie im PauseStateProcessor (dort als Absturz aufgetreten:
-    // "Assertion failed: CurrentArchetype", MassEntityManager.cpp:2367): bIsTargetActive ist
-    // am Funktionsanfang berechnet, zwischen dort und hier liegen ~45 Zeilen mit Deferred
-    // Commands. Stirbt das Ziel in diesem Fenster oder wechselt es den Archetyp, behauptet
-    // das alte Flag weiterhin "aktiv" und der Zugriff assertet. Die GameThread-Bindung
-    // schuetzt gegen fremde Threads, nicht gegen einen veralteten eigenen Guard.
-    // Vorbild fuer die saubere Variante: ChaseStateProcessor.cpp:395 prueft inline am Zugriff.
+    // Same defect as in PauseStateProcessor (occurred there as a crash:
+    // "Assertion failed: CurrentArchetype", MassEntityManager.cpp:2367): bIsTargetActive is
+    // computed at the function start, between there and here lie ~45 lines with deferred
+    // commands. If the target dies in that window or changes archetype, the
+    // old flag still claims "active" and the access asserts. The GameThread binding
+    // protects against foreign threads, not against a stale guard of our own.
+    // Model for the clean variant: ChaseStateProcessor.cpp:395 checks inline at the access.
     bIsTargetActive = bIsTargetActive && RTSUnitUtils::IsEntityUsable(EntityManager, TargetFrag.TargetEntity);
 
     FMassAgentCharacteristicsFragment* TargetCharFrag = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(TargetFrag.TargetEntity) : nullptr;
     FTransformFragment* TargetTransformFrag = bIsTargetActive ? EntityManager.GetFragmentDataPtr<FTransformFragment>(TargetFrag.TargetEntity) : nullptr;
     const FTransform* TargetTransform = TargetTransformFrag ? &TargetTransformFrag->GetTransform() : nullptr;
 
-    // Lebendes Ziel = seine jetzige Position ist die letzte bekannte. Ohne das schlug die
-    // Einheit endlos auf einen eingefrorenen Geisterpunkt neben sich ein; ausfuehrliche
-    // Begruendung in UPauseStateProcessor::ServerExecute. Nur serverseitig - der
-    // Client-Pfad lebt von den replizierten Werten.
+    // Living target = its current position is the last known one. Without that the
+    // unit attacked a frozen ghost point next to itself endlessly; detailed
+    // reasoning in UPauseStateProcessor::ServerExecute. Server side only - the
+    // client path lives off the replicated values.
     if (bIsTargetActive && TargetTransform)
     {
         const_cast<FMassAITargetFragment&>(TargetFrag).LastKnownLocation = TargetTransform->GetLocation();
@@ -411,10 +412,10 @@ void UAttackStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
     const float CombinedRadii = RTSUnitUtils::GetCombinedRadii(CharFrag, Transform, TargetCharFrag, TargetTransform, TargetFrag.LastKnownLocation);
     const float AttackRange = Stats.AttackRange + CombinedRadii;
 
-    // Austritt aus dem Angriff mit Hysterese: der Eintritt passiert bei AttackRange, der
-    // Abbruch erst ab AttackRange * AttackRangeHysteresis. Ohne diesen Abstand kippte eine
-    // Einheit an der Reichweitengrenze jeden Tick zwischen Angriff und Chase/Run und zuckte
-    // sichtbar, obwohl der Gegner direkt daneben stand.
+    // Exit from the attack with hysteresis: entry happens at AttackRange, the
+    // abort only from AttackRange * AttackRangeHysteresis. Without this gap a
+    // unit at the range border flipped between attack and chase/run every tick and visibly
+    // twitched although the enemy stood right next to it.
     const float BreakOffRange = AttackRange * FMath::Max(1.f, AttackRangeHysteresis);
 
     if (Dist <= BreakOffRange)
@@ -430,14 +431,14 @@ void UAttackStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
                 }
                 StateFrag.HasAttacked = true;
             }
-            // Fernkampf mit SpawnProjectileAtPercentage > 0: der Schuss faellt nicht mehr beim
-            // Eintritt in den Angriff (Ende der Pause), sondern nach dem eingestellten Anteil der
-            // Angriffsdauer. HasAttacked dient dabei als Sperre, damit es bei einem Angriff genau
-            // einmal ausloest; im Nahkampfzweig hat das Feld dieselbe Aufgabe.
+            // Ranged with SpawnProjectileAtPercentage > 0: the shot no longer happens on
+            // entry into the attack (end of the pause), but after the configured share of the
+            // attack duration. HasAttacked serves as a lock so it triggers exactly once per
+            // attack; in the melee branch the field has the same job.
             else if (Stats.bUseProjectile && Stats.SpawnProjectileAtPercentage > 0.f && !StateFrag.HasAttacked)
             {
-                const float Anteil = FMath::Clamp(Stats.SpawnProjectileAtPercentage, 0.f, 1.f);
-                if (StateFrag.StateTimer >= Stats.AttackDuration * Anteil)
+                const float Share = FMath::Clamp(Stats.SpawnProjectileAtPercentage, 0.f, 1.f);
+                if (StateFrag.StateTimer >= Stats.AttackDuration * Share)
                 {
                     if (SignalSubsystem)
                     {
@@ -452,10 +453,10 @@ void UAttackStateProcessor::ServerExecute(FMassEntityManager& EntityManager, FMa
             StateFrag.SwitchingState = true;
             if (SignalSubsystem)
             {
-                // Nachzuegler: bei einem Anteil nahe 1.0 kann der Takt die Schwelle ueberspringen,
-                // dann faellt der Schuss hier. RangedAttack fuehrt den ganzen Angriff aus (Schaden,
-                // Faehigkeiten, Projektil), deshalb muss es vor dem Pause-Signal stehen - beide
-                // werden in dieser Reihenfolge zugestellt.
+                // Straggler: with a share close to 1.0 the tick can skip the threshold,
+                // then the shot happens here. RangedAttack carries out the whole attack (damage,
+                // abilities, projectile), so it must come before the pause signal - both
+                // are delivered in this order.
                 if (Stats.bUseProjectile && Stats.SpawnProjectileAtPercentage > 0.f && !StateFrag.HasAttacked)
                 {
                     SignalSubsystem->SignalEntityDeferred(Context, UnitSignals::RangedAttack, Entity);

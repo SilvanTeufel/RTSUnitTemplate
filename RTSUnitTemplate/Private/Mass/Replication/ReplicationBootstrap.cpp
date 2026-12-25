@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Replication/ReplicationBootstrap.h"
+#include "Core/RTSLog.h"
 
 #include "Engine/World.h"
 #include "MassReplicationSubsystem.h"
@@ -70,7 +71,6 @@ namespace
 				// Register unconditionally to avoid early GetBubbleInfoClassHandle error logs in cook/packaging
 				const FMassBubbleInfoClassHandle Handle = RepSub->RegisterBubbleInfoClass(BubbleCls);
 				GWorldToUnitBubbleHandle.Add(World, Handle);
-				UE_LOG(LogTemp, Log, TEXT("[RTS] Registered UnitClientBubbleInfo for world %s (retry path)"), *World->GetName());
 
 				// Clear retry timer once registered
 				if (FTimerHandle* HandlePtr = GRetryTimers.Find(World))
@@ -99,7 +99,6 @@ namespace
 				// Register unconditionally to avoid early GetBubbleInfoClassHandle error logs in cook/packaging
 				const FMassBubbleInfoClassHandle Handle = RepSub->RegisterBubbleInfoClass(BubbleCls);
 				GWorldToUnitBubbleHandle.Add(&World, Handle);
-				UE_LOG(LogTemp, Log, TEXT("[RTS] Registered UnitClientBubbleInfo for world %s (init path)"), *World.GetName());
 			}
 			else
 			{
@@ -112,7 +111,6 @@ namespace
 					FTimerHandle Handle;
 					World.GetTimerManager().SetTimer(Handle, Del, 0.1f, true);
 					GRetryTimers.Add(&World, Handle);
-					UE_LOG(LogTemp, Log, TEXT("[RTS] Scheduled retry for UnitClientBubbleInfo registration in world %s"), *World.GetName());
 				}
 			}
 		}

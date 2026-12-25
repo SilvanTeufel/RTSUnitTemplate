@@ -36,7 +36,7 @@ void UMassResourcePlacementProcessor::ConfigureQueries(const TSharedRef<FMassEnt
 
 void UMassResourcePlacementProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassResourcePlacementProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMassResourcePlacementProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassResourcePlacementProcessor);
 
     // Batch-Update: collect updates per ISM component instead of calling UpdateInstanceTransform individually
@@ -67,11 +67,11 @@ void UMassResourcePlacementProcessor::Execute(FMassEntityManager& EntityManager,
                         static const FName SocketName(TEXT("ResourceSocket"));
                         ResourceTransform = Worker->GetMesh()->GetSocketTransform(SocketName);
                     } else {
-                        // Fallback for ISMs: Mass-Lage, NICHT die Aktorlage. Die getragene Ressource
-                        // wird hier jedes Bild an diese Transformation gesetzt; mit der Aktorlage
-                        // wuerde sie unter der Drosselung (siehe ActorSyncScaleStartUnits) bis zu
-                        // 0,5 s hinter dem Traeger herruckeln. Der skelettale Zweig darueber ist
-                        // nicht betroffen - solche Einheiten werden gar nicht erst gedrosselt.
+                        // Fallback for ISMs: Mass pose, NOT the actor pose. The carried resource
+                        // is set to this transform every frame here; with the actor pose
+                        // it would lag behind the carrier by up to 0.5 s under throttling (see ActorSyncScaleStartUnits).
+                        // The skeletal branch above is
+                        // not affected - such units are not throttled in the first place.
                         ResourceTransform = Worker->GetMassActorTransform();
                     }
 

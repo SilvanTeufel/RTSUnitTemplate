@@ -2,6 +2,7 @@
 
 
 #include "Mass/Replication/MassUnitReplicatorBase.h"
+#include "Core/RTSLog.h"
 
 #include "MassCommonFragments.h"
 
@@ -10,7 +11,7 @@ namespace ReplicationSliceControl
 {
 	static int32 GStartIndex = -1;
 	static int32 GCount = -1;
-	// Alternative zum Bereich: genau diese Chunk-Indizes (nur geaenderte Einheiten). Hat Vorrang.
+	// Alternative to the range: exactly these chunk indices (only changed units). Takes precedence.
 	static const TArray<int32>* GIndices = nullptr;
 	static bool IsActive()
 	{
@@ -284,7 +285,6 @@ void UMassUnitReplicatorBase::AddEntity(FMassEntityHandle Entity, FMassReplicati
     {
         if (RepLogLevel() >= 1)
         {
-            UE_LOG(LogTemp, Warning, TEXT("UMassUnitReplicatorBase::AddEntity - No AUnitClientBubbleInfo available in world %s"), *World->GetName());
         }
         return;
     }
@@ -292,10 +292,6 @@ void UMassUnitReplicatorBase::AddEntity(FMassEntityHandle Entity, FMassReplicati
     UMassEntitySubsystem* MassSubsystem = World->GetSubsystem<UMassEntitySubsystem>();
     if (!MassSubsystem)
     {
-        if (bEnableImportantLogs)
-        {
-            UE_LOG(LogTemp, Warning, TEXT("UMassUnitReplicatorBase::AddEntity - No MassEntitySubsystem available in world %s"), *World->GetName());
-        }
         return;
     }
 
@@ -312,7 +308,6 @@ void UMassUnitReplicatorBase::AddEntity(FMassEntityHandle Entity, FMassReplicati
     {
         if (RepLogLevel() >= 1)
         {
-            UE_LOG(LogTemp, Warning, TEXT("UMassUnitReplicatorBase::AddEntity - Entity missing required fragments (NetID or Transform). Skipping registration."));
         }
         return;
     }
@@ -458,7 +453,7 @@ void UMassUnitReplicatorBase::AddEntity(FMassEntityHandle Entity, FMassReplicati
 
         if (RepLogLevel() >= 2)
         {
-            //UE_LOG(LogTemp, Log, TEXT("ServerReplicate (Add): NetID=%u Health=%.1f/%.1f Run=%.1f Team=%d Flying=%d Invis=%d FlyH=%.1f StateT=%.2f CanAtk=%d CanMove=%d Hold=%d"),
+            //UE_LOG(LogRTSMass, Log, TEXT("ServerReplicate (Add): NetID=%u Health=%.1f/%.1f Run=%.1f Team=%d Flying=%d Invis=%d FlyH=%.1f StateT=%.2f CanAtk=%d CanMove=%d Hold=%d"),
             //    NetID.GetValue(), NewItem.CS_Health, NewItem.CS_MaxHealth, NewItem.CS_RunSpeed, NewItem.CS_TeamId,
             //    NewItem.AC_bIsFlying?1:0, NewItem.AC_bIsInvisible?1:0, NewItem.AC_FlyHeight,
             //    NewItem.AIS_StateTimer, NewItem.AIS_CanAttack?1:0, NewItem.AIS_CanMove?1:0, NewItem.AIS_HoldPosition?1:0);
@@ -567,7 +562,6 @@ void UMassUnitReplicatorBase::RemoveEntity(FMassEntityHandle Entity, FMassReplic
     {
         if (RepLogLevel() >= 1)
         {
-            UE_LOG(LogTemp, Warning, TEXT("UMassUnitReplicatorBase::RemoveEntity - No AUnitClientBubbleInfo available in world %s"), *World->GetName());
         }
         return;
     }
@@ -577,7 +571,6 @@ void UMassUnitReplicatorBase::RemoveEntity(FMassEntityHandle Entity, FMassReplic
     {
         if (RepLogLevel() >= 1)
         {
-            UE_LOG(LogTemp, Warning, TEXT("UMassUnitReplicatorBase::RemoveEntity - No MassEntitySubsystem available in world %s"), *World->GetName());
         }
         return;
     }
@@ -586,7 +579,6 @@ void UMassUnitReplicatorBase::RemoveEntity(FMassEntityHandle Entity, FMassReplic
     const FMassNetworkIDFragment* NetIDFrag = EntityManager.GetFragmentDataPtr<FMassNetworkIDFragment>(Entity);
     if (!NetIDFrag)
     {
-        UE_LOG(LogTemp, Warning, TEXT("UMassUnitReplicatorBase::RemoveEntity - Entity missing FMassNetworkIDFragment. Skipping."));
         return;
     }
     const FMassNetworkID& NetID = NetIDFrag->NetID;
@@ -641,7 +633,7 @@ void UMassUnitReplicatorBase::ProcessClientReplication(FMassExecutionContext& Co
     const int32 LoopStart = bUseSlice ? FMath::Clamp(SliceStart, 0, FMath::Max(0, NumEntities-1)) : 0;
     const int32 LoopEnd = bUseSlice ? FMath::Clamp(SliceStart + SliceCount, LoopStart, NumEntities) : NumEntities;
 
-    // Der Kick-Prozessor reicht nur die geaenderten Einheiten als Indexliste durch; sonst gilt der Bereich.
+    // The kick processor only passes the changed units through as an index list; otherwise the range applies.
     TArray<int32, TInlineAllocator<64>> LoopIndices;
     if (const TArray<int32>* SliceIndices = ReplicationSliceControl::GetIndices())
     {
@@ -682,7 +674,6 @@ void UMassUnitReplicatorBase::ProcessClientReplication(FMassExecutionContext& Co
         }
         if (Bubbles.Num() == 0)
         {
-            UE_LOG(LogTemp, Warning, TEXT("MassUnitReplicatorBase: No AUnitClientBubbleInfo available in world to populate Agents."));
             return;
         }
 

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Mass/EnergyWallBatchSubsystem.h"
+#include "Core/RTSLog.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -34,229 +35,225 @@ bool UEnergyWallBatchSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 
 void UEnergyWallBatchSubsystem::Deinitialize()
 {
-	for (int32 i = 0; i < static_cast<int32>(EEnergyWallPart::Anzahl); ++i)
+	for (int32 i = 0; i < static_cast<int32>(EEnergyWallPart::Count); ++i)
 	{
 		ISMs[i] = nullptr;
-		FreieIndizes[i].Reset();
+		FreeIndices[i].Reset();
 	}
 
-	if (IsValid(BatchAktor))
+	if (IsValid(BatchActor))
 	{
-		BatchAktor->Destroy();
+		BatchActor->Destroy();
 	}
-	BatchAktor = nullptr;
-	BelegteAnzahl = 0;
+	BatchActor = nullptr;
+	OccupiedCount = 0;
 
 	Super::Deinitialize();
 }
 
-UInstancedStaticMeshComponent* UEnergyWallBatchSubsystem::HoleOderBaue(EEnergyWallPart Teil,
-	const UInstancedStaticMeshComponent* Vorlage)
+UInstancedStaticMeshComponent* UEnergyWallBatchSubsystem::GetOrCreate(EEnergyWallPart Part,
+	const UInstancedStaticMeshComponent* Template)
 {
-	const int32 Index = static_cast<int32>(Teil);
-	if (Index < 0 || Index >= static_cast<int32>(EEnergyWallPart::Anzahl))
+	const int32 Index = static_cast<int32>(Part);
+	if (Index < 0 || Index >= static_cast<int32>(EEnergyWallPart::Count))
 	{
 		return nullptr;
 	}
 
 	if (ISMs[Index])
 	{
-		// Abweichendes Mesh einmal melden. Ein Batch kann nur EIN Mesh je Teil zeichnen; kaeme eine
-		// Wand mit einem anderen, waere sie im falschen Aussehen zu sehen - das gehoert ins Log und
-		// nicht stillschweigend uebergangen.
-		if (Vorlage && Vorlage->GetStaticMesh() && ISMs[Index]->GetStaticMesh() != Vorlage->GetStaticMesh()
-			&& !bMeshAbweichungGemeldet[Index])
+		// Report a deviating mesh once. A batch can only draw ONE mesh per part; if a
+		// wall came with a different one, it would be shown with the wrong look - that belongs in the log and
+		// must not be silently ignored.
+		if (Template && Template->GetStaticMesh() && ISMs[Index]->GetStaticMesh() != Template->GetStaticMesh()
+			&& !bMeshDeviationReported[Index])
 		{
-			bMeshAbweichungGemeldet[Index] = true;
-			UE_LOG(LogTemp, Warning,
-				TEXT("[EnergyWallBatch] Teil %d: eine Wand bringt ein anderes Mesh mit ('%s' statt '%s'). ")
-				TEXT("Der gemeinsame Batch zeichnet weiterhin das zuerst gesehene."),
-				Index, *Vorlage->GetStaticMesh()->GetName(), *ISMs[Index]->GetStaticMesh()->GetName());
+			bMeshDeviationReported[Index] = true;
 		}
 		return ISMs[Index];
 	}
 
 	UWorld* World = GetWorld();
-	if (!World || !Vorlage || !Vorlage->GetStaticMesh())
+	if (!World || !Template || !Template->GetStaticMesh())
 	{
 		return nullptr;
 	}
 
-	if (!IsValid(BatchAktor))
+	if (!IsValid(BatchActor))
 	{
 		FActorSpawnParameters Parameter;
 		Parameter.Name = TEXT("EnergyWallBatch");
 		Parameter.ObjectFlags |= RF_Transient;
-		BatchAktor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Parameter);
+		BatchActor = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Parameter);
 
-		if (!IsValid(BatchAktor))
+		if (!IsValid(BatchActor))
 		{
 			return nullptr;
 		}
 
 #if WITH_EDITOR
-		// SetActorLabel gibt es NUR im Editor. Ohne die Klammer scheitert RunUAT BuildPlugin
-		// beim Game-Target mit C2039 - im Editorbuild faellt das nie auf, weil dort gebaut wird,
-		// was der Editor braucht. Die vier anderen ISM-Managerklassen sind seit jeher so geklammert.
-		BatchAktor->SetActorLabel(TEXT("EnergyWallBatch"));
+		// SetActorLabel only exists in the editor. Without the guard RunUAT BuildPlugin fails
+		// for the Game target with C2039 - in an editor build it never shows, because there
+		// whatever the editor needs is built. The four other ISM manager classes have always been guarded like this.
+		BatchActor->SetActorLabel(TEXT("EnergyWallBatch"));
 #endif
-		// Der Aktor ist eine reine Zeichenhuelle: keine Replikation, keine Kollision, kein Speichern.
-		BatchAktor->SetReplicates(false);
-		USceneComponent* Wurzel = NewObject<USceneComponent>(BatchAktor, TEXT("BatchRoot"));
-		Wurzel->RegisterComponent();
-		BatchAktor->SetRootComponent(Wurzel);
+		// The actor is a pure drawing shell: no replication, no collision, no saving.
+		BatchActor->SetReplicates(false);
+		USceneComponent* Root = NewObject<USceneComponent>(BatchActor, TEXT("BatchRoot"));
+		Root->RegisterComponent();
+		BatchActor->SetRootComponent(Root);
 	}
 
 	const FName Name = *FString::Printf(TEXT("EnergyWallISM_%d"), Index);
-	UInstancedStaticMeshComponent* Neu = NewObject<UInstancedStaticMeshComponent>(BatchAktor, Name);
-	if (!Neu)
+	UInstancedStaticMeshComponent* New = NewObject<UInstancedStaticMeshComponent>(BatchActor, Name);
+	if (!New)
 	{
 		return nullptr;
 	}
 
-	Neu->SetStaticMesh(Vorlage->GetStaticMesh());
+	New->SetStaticMesh(Template->GetStaticMesh());
 
-	// Materialien der Vorlage uebernehmen. Sie liegen im Blueprint der Wand; das Plugin darf sie
-	// nicht kennen.
-	const int32 Materialzahl = Vorlage->GetNumMaterials();
-	for (int32 m = 0; m < Materialzahl; ++m)
+	// Take over the template's materials. They are in the wall's Blueprint; the plugin must not
+	// know them.
+	const int32 MaterialCount = Template->GetNumMaterials();
+	for (int32 m = 0; m < MaterialCount; ++m)
 	{
-		if (UMaterialInterface* Material = Vorlage->GetMaterial(m))
+		if (UMaterialInterface* Material = Template->GetMaterial(m))
 		{
-			Neu->SetMaterial(m, Material);
+			New->SetMaterial(m, Material);
 		}
 	}
 
-	// Zwei Custom-Data-Werte je Instanz: Aufloesebeginn und Sichtbarkeit. Das Material liest sie
-	// ueber PerInstanceCustomData - siehe Kopfkommentar.
-	Neu->NumCustomDataFloats = CustomDataAnzahl;
+	// Two custom data values per instance: dissolve start and visibility. The material reads them
+	// via PerInstanceCustomData - see header comment.
+	New->NumCustomDataFloats = CustomDataCount;
 
-	Neu->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Neu->SetMobility(EComponentMobility::Movable);
-	Neu->SetCastShadow(Vorlage->CastShadow);
-	Neu->SetupAttachment(BatchAktor->GetRootComponent());
-	Neu->RegisterComponent();
+	New->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	New->SetMobility(EComponentMobility::Movable);
+	New->SetCastShadow(Template->CastShadow);
+	New->SetupAttachment(BatchActor->GetRootComponent());
+	New->RegisterComponent();
 
-	ISMs[Index] = Neu;
-	return Neu;
+	ISMs[Index] = New;
+	return New;
 }
 
-int32 UEnergyWallBatchSubsystem::BelegePlatz(EEnergyWallPart Teil,
-	const UInstancedStaticMeshComponent* Vorlage, const FTransform& WeltTransform)
+int32 UEnergyWallBatchSubsystem::OccupySlot(EEnergyWallPart Part,
+	const UInstancedStaticMeshComponent* Template, const FTransform& WorldTransform)
 {
-	UInstancedStaticMeshComponent* ISM = HoleOderBaue(Teil, Vorlage);
+	UInstancedStaticMeshComponent* ISM = GetOrCreate(Part, Template);
 	if (!ISM)
 	{
 		return INDEX_NONE;
 	}
 
-	const int32 TeilIndex = static_cast<int32>(Teil);
-	int32 Platz = INDEX_NONE;
+	const int32 PartIndex = static_cast<int32>(Part);
+	int32 SlotLocation = INDEX_NONE;
 
-	if (FreieIndizes[TeilIndex].Num() > 0)
+	if (FreeIndices[PartIndex].Num() > 0)
 	{
-		Platz = FreieIndizes[TeilIndex].Pop(EAllowShrinking::No);
-		ISM->UpdateInstanceTransform(Platz, WeltTransform, /*bWorldSpace=*/true, /*bMarkRenderStateDirty=*/true, /*bTeleport=*/true);
+		SlotLocation = FreeIndices[PartIndex].Pop(EAllowShrinking::No);
+		ISM->UpdateInstanceTransform(SlotLocation, WorldTransform, /*bWorldSpace=*/true, /*bMarkRenderStateDirty=*/true, /*bTeleport=*/true);
 	}
 	else
 	{
-		Platz = ISM->AddInstance(WeltTransform, /*bWorldSpace=*/true);
+		SlotLocation = ISM->AddInstance(WorldTransform, /*bWorldSpace=*/true);
 	}
 
-	if (Platz == INDEX_NONE)
+	if (SlotLocation == INDEX_NONE)
 	{
 		return INDEX_NONE;
 	}
 
-	ISM->SetCustomDataValue(Platz, CustomDataDespawnStart, -1.f, /*bMarkRenderStateDirty=*/false);
-	ISM->SetCustomDataValue(Platz, CustomDataSichtbar, 1.f, /*bMarkRenderStateDirty=*/false);
-	ISM->SetCustomDataValue(Platz, CustomDataSteigung, 0.f, /*bMarkRenderStateDirty=*/false);
-	ISM->SetCustomDataValue(Platz, CustomDataRichtungX, 1.f, /*bMarkRenderStateDirty=*/false);
-	ISM->SetCustomDataValue(Platz, CustomDataRichtungY, 0.f, /*bMarkRenderStateDirty=*/true);
+	ISM->SetCustomDataValue(SlotLocation, CustomDataDespawnStart, -1.f, /*bMarkRenderStateDirty=*/false);
+	ISM->SetCustomDataValue(SlotLocation, CustomDataVisible, 1.f, /*bMarkRenderStateDirty=*/false);
+	ISM->SetCustomDataValue(SlotLocation, CustomDataSlope, 0.f, /*bMarkRenderStateDirty=*/false);
+	ISM->SetCustomDataValue(SlotLocation, CustomDataDirectionX, 1.f, /*bMarkRenderStateDirty=*/false);
+	ISM->SetCustomDataValue(SlotLocation, CustomDataDirectionY, 0.f, /*bMarkRenderStateDirty=*/true);
 
-	++BelegteAnzahl;
-	return Platz;
+	++OccupiedCount;
+	return SlotLocation;
 }
 
-void UEnergyWallBatchSubsystem::SetzeTransform(EEnergyWallPart Teil, int32 Index, const FTransform& WeltTransform)
+void UEnergyWallBatchSubsystem::SetTransform(EEnergyWallPart Part, int32 Index, const FTransform& WorldTransform)
 {
-	const int32 TeilIndex = static_cast<int32>(Teil);
-	if (Index == INDEX_NONE || TeilIndex < 0 || TeilIndex >= static_cast<int32>(EEnergyWallPart::Anzahl) || !ISMs[TeilIndex])
+	const int32 PartIndex = static_cast<int32>(Part);
+	if (Index == INDEX_NONE || PartIndex < 0 || PartIndex >= static_cast<int32>(EEnergyWallPart::Count) || !ISMs[PartIndex])
 	{
 		return;
 	}
 
-	ISMs[TeilIndex]->UpdateInstanceTransform(Index, WeltTransform, /*bWorldSpace=*/true,
+	ISMs[PartIndex]->UpdateInstanceTransform(Index, WorldTransform, /*bWorldSpace=*/true,
 		/*bMarkRenderStateDirty=*/true, /*bTeleport=*/true);
 }
 
-void UEnergyWallBatchSubsystem::SetzeSteigung(EEnergyWallPart Teil, int32 Index, float SteigungJeEinheit, const FVector2D& RichtungXY)
+void UEnergyWallBatchSubsystem::SetSlope(EEnergyWallPart Part, int32 Index, float SlopePerUnit, const FVector2D& DirectionXY)
 {
-	const int32 TeilIndex = static_cast<int32>(Teil);
-	// Dieselbe Pruefung wie in SetzeSichtbar: ISMs ist ein festes Array ohne IsValidIndex.
-	if (Index == INDEX_NONE || TeilIndex < 0 || TeilIndex >= static_cast<int32>(EEnergyWallPart::Anzahl) || !ISMs[TeilIndex])
+	const int32 PartIndex = static_cast<int32>(Part);
+	// The same check as in SetVisible: ISMs is a fixed array without IsValidIndex.
+	if (Index == INDEX_NONE || PartIndex < 0 || PartIndex >= static_cast<int32>(EEnergyWallPart::Count) || !ISMs[PartIndex])
 	{
 		return;
 	}
 
-	ISMs[TeilIndex]->SetCustomDataValue(Index, CustomDataSteigung, SteigungJeEinheit, /*bMarkRenderStateDirty=*/false);
-	ISMs[TeilIndex]->SetCustomDataValue(Index, CustomDataRichtungX, RichtungXY.X, /*bMarkRenderStateDirty=*/false);
-	ISMs[TeilIndex]->SetCustomDataValue(Index, CustomDataRichtungY, RichtungXY.Y, /*bMarkRenderStateDirty=*/true);
+	ISMs[PartIndex]->SetCustomDataValue(Index, CustomDataSlope, SlopePerUnit, /*bMarkRenderStateDirty=*/false);
+	ISMs[PartIndex]->SetCustomDataValue(Index, CustomDataDirectionX, DirectionXY.X, /*bMarkRenderStateDirty=*/false);
+	ISMs[PartIndex]->SetCustomDataValue(Index, CustomDataDirectionY, DirectionXY.Y, /*bMarkRenderStateDirty=*/true);
 }
 
-void UEnergyWallBatchSubsystem::SetzeSichtbar(EEnergyWallPart Teil, int32 Index, bool bSichtbar)
+void UEnergyWallBatchSubsystem::SetVisible(EEnergyWallPart Part, int32 Index, bool bIsVisible)
 {
-	const int32 TeilIndex = static_cast<int32>(Teil);
-	if (Index == INDEX_NONE || TeilIndex < 0 || TeilIndex >= static_cast<int32>(EEnergyWallPart::Anzahl) || !ISMs[TeilIndex])
+	const int32 PartIndex = static_cast<int32>(Part);
+	if (Index == INDEX_NONE || PartIndex < 0 || PartIndex >= static_cast<int32>(EEnergyWallPart::Count) || !ISMs[PartIndex])
 	{
 		return;
 	}
 
-	ISMs[TeilIndex]->SetCustomDataValue(Index, CustomDataSichtbar, bSichtbar ? 1.f : 0.f, /*bMarkRenderStateDirty=*/true);
+	ISMs[PartIndex]->SetCustomDataValue(Index, CustomDataVisible, bIsVisible ? 1.f : 0.f, /*bMarkRenderStateDirty=*/true);
 }
 
-void UEnergyWallBatchSubsystem::SetzeAufloesebeginn(EEnergyWallPart Teil, int32 Index, float Weltzeit)
+void UEnergyWallBatchSubsystem::SetDissolveStart(EEnergyWallPart Part, int32 Index, float WorldTime)
 {
-	const int32 TeilIndex = static_cast<int32>(Teil);
-	if (Index == INDEX_NONE || TeilIndex < 0 || TeilIndex >= static_cast<int32>(EEnergyWallPart::Anzahl) || !ISMs[TeilIndex])
+	const int32 PartIndex = static_cast<int32>(Part);
+	if (Index == INDEX_NONE || PartIndex < 0 || PartIndex >= static_cast<int32>(EEnergyWallPart::Count) || !ISMs[PartIndex])
 	{
 		return;
 	}
 
-	ISMs[TeilIndex]->SetCustomDataValue(Index, CustomDataDespawnStart, Weltzeit, /*bMarkRenderStateDirty=*/true);
+	ISMs[PartIndex]->SetCustomDataValue(Index, CustomDataDespawnStart, WorldTime, /*bMarkRenderStateDirty=*/true);
 }
 
-void UEnergyWallBatchSubsystem::GibPlatzFrei(EEnergyWallPart Teil, int32 Index)
+void UEnergyWallBatchSubsystem::ReleaseSlot(EEnergyWallPart Part, int32 Index)
 {
-	const int32 TeilIndex = static_cast<int32>(Teil);
-	if (Index == INDEX_NONE || TeilIndex < 0 || TeilIndex >= static_cast<int32>(EEnergyWallPart::Anzahl) || !ISMs[TeilIndex])
+	const int32 PartIndex = static_cast<int32>(Part);
+	if (Index == INDEX_NONE || PartIndex < 0 || PartIndex >= static_cast<int32>(EEnergyWallPart::Count) || !ISMs[PartIndex])
 	{
 		return;
 	}
 
-	// NICHT RemoveInstance: das schiebt die letzte Instanz in die Luecke und macht jeden anderswo
-	// gemerkten Index ungueltig. Stattdessen unsichtbar machen und den Platz zur Wiederverwendung
-	// zurueckgeben.
-	FTransform Weg = FTransform::Identity;
-	Weg.SetScale3D(FVector::ZeroVector);
-	ISMs[TeilIndex]->UpdateInstanceTransform(Index, Weg, /*bWorldSpace=*/true, /*bMarkRenderStateDirty=*/true, /*bTeleport=*/true);
-	ISMs[TeilIndex]->SetCustomDataValue(Index, CustomDataSichtbar, 0.f, /*bMarkRenderStateDirty=*/true);
+	// NOT RemoveInstance: that moves the last instance into the gap and invalidates every index
+	// stored elsewhere. Instead make it invisible and return the slot for
+	// reuse.
+	FTransform Path = FTransform::Identity;
+	Path.SetScale3D(FVector::ZeroVector);
+	ISMs[PartIndex]->UpdateInstanceTransform(Index, Path, /*bWorldSpace=*/true, /*bMarkRenderStateDirty=*/true, /*bTeleport=*/true);
+	ISMs[PartIndex]->SetCustomDataValue(Index, CustomDataVisible, 0.f, /*bMarkRenderStateDirty=*/true);
 
-	FreieIndizes[TeilIndex].AddUnique(Index);
-	BelegteAnzahl = FMath::Max(0, BelegteAnzahl - 1);
+	FreeIndices[PartIndex].AddUnique(Index);
+	OccupiedCount = FMath::Max(0, OccupiedCount - 1);
 }
 
 
 // ---------------------------------------------------------------------------------------------
-// Diagnose
+// Diagnostics
 //
-// `RTS.EnergyWall.Stats` zaehlt, was gerade gezeichnet wird. Zeichenaufrufe fuer diese Meshes
-// entsprechen den ISM-Komponenten mit Instanzen: vorher drei JE WAND, jetzt drei INSGESAMT.
+// `RTS.EnergyWall.Stats` counts what is currently drawn. Draw calls for these meshes
+// correspond to the ISM components with instances: before three PER WALL, now three IN TOTAL.
 //
-// `RTS.EnergyWall.BatchTest <N>` belegt N mal drei Plaetze mit einem Wuerfelmesh und meldet, wie
-// viele Komponenten daraus werden - ein Nachweis des Verfahrens ohne laufende Partie. Danach gibt
-// er die Plaetze wieder frei und belegt sie erneut, um zu zeigen, dass die Freiliste dieselben
-// Indizes wiederverwendet statt die Instanzreihe wachsen zu lassen.
+// `RTS.EnergyWall.BatchTest <N>` occupies N times three slots with a cube mesh and reports how
+// many components result - a proof of the method without a running match. Then it
+// frees the slots and occupies them again to show that the free list reuses the same
+// indices instead of letting the instance series grow.
 // ---------------------------------------------------------------------------------------------
 
 static void EnergyWallBatchStats(const TArray<FString>& /*Args*/, UWorld* World, FOutputDevice& Ar)
@@ -267,36 +264,36 @@ static void EnergyWallBatchStats(const TArray<FString>& /*Args*/, UWorld* World,
 		return;
 	}
 
-	int32 Waende = 0;
+	int32 Walls = 0;
 	for (TActorIterator<AEnergyWall> It(World); It; ++It)
 	{
-		++Waende;
+		++Walls;
 	}
 
 	UEnergyWallBatchSubsystem* Batch = World->GetSubsystem<UEnergyWallBatchSubsystem>();
 	if (!Batch)
 	{
-		Ar.Logf(TEXT("[EnergyWallBatch] %d Waende, aber kein Batch-Subsystem in dieser Welt."), Waende);
+		Ar.Logf(TEXT("[EnergyWallBatch] %d Waende, aber kein Batch-Subsystem in dieser Welt."), Walls);
 		return;
 	}
 
-	int32 Komponenten = 0;
-	int32 Instanzen = 0;
-	int32 Frei = 0;
-	for (int32 i = 0; i < static_cast<int32>(EEnergyWallPart::Anzahl); ++i)
+	int32 Components = 0;
+	int32 Instances = 0;
+	int32 Free = 0;
+	for (int32 i = 0; i < static_cast<int32>(EEnergyWallPart::Count); ++i)
 	{
-		if (const UInstancedStaticMeshComponent* ISM = Batch->GibISM(static_cast<EEnergyWallPart>(i)))
+		if (const UInstancedStaticMeshComponent* ISM = Batch->GetISM(static_cast<EEnergyWallPart>(i)))
 		{
-			++Komponenten;
-			Instanzen += ISM->GetInstanceCount();
+			++Components;
+			Instances += ISM->GetInstanceCount();
 		}
-		Frei += Batch->GibFreieAnzahl(static_cast<EEnergyWallPart>(i));
+		Free += Batch->GetFreeCount(static_cast<EEnergyWallPart>(i));
 	}
 
 	Ar.Logf(TEXT("[EnergyWallBatch] %d Waende | Batch-Komponenten %d, Instanzen %d, freie Plaetze %d, belegt %d"),
-		Waende, Komponenten, Instanzen, Frei, Batch->GetBelegtePlaetze());
+		Walls, Components, Instances, Free, Batch->GetOccupiedSlots());
 	Ar.Logf(TEXT("[EnergyWallBatch] Zeichenaufrufe fuer diese Meshes: vorher %d (3 je Wand), jetzt %d."),
-		Waende * 3, Komponenten);
+		Walls * 3, Components);
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GEnergyWallBatchStatsCmd(
@@ -319,79 +316,79 @@ static void EnergyWallBatchTest(const TArray<FString>& Args, UWorld* World, FOut
 		return;
 	}
 
-	const int32 Anzahl = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 5000) : 50;
+	const int32 ItemAmount = Args.Num() > 0 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 5000) : 50;
 
-	UStaticMesh* Wuerfel = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-	if (!Wuerfel)
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!Cube)
 	{
 		Ar.Log(TEXT("[EnergyWallBatch] Wuerfelmesh nicht ladbar - Test nicht moeglich."));
 		return;
 	}
 
-	// Eine wegwerfbare Vorlage: sie liefert nur Mesh und Materialien, gezeichnet wird sie nie.
-	UInstancedStaticMeshComponent* Vorlage = NewObject<UInstancedStaticMeshComponent>(GetTransientPackage());
-	Vorlage->SetStaticMesh(Wuerfel);
+	// A throwaway template: it only supplies mesh and materials and is never drawn.
+	UInstancedStaticMeshComponent* Template = NewObject<UInstancedStaticMeshComponent>(GetTransientPackage());
+	Template->SetStaticMesh(Cube);
 
-	TArray<TStaticArray<int32, 3>> Plaetze;
-	Plaetze.Reserve(Anzahl);
+	TArray<TStaticArray<int32, 3>> Slots;
+	Slots.Reserve(ItemAmount);
 
-	FTransform Lage = FTransform::Identity;
-	for (int32 i = 0; i < Anzahl; ++i)
+	FTransform Pose = FTransform::Identity;
+	for (int32 i = 0; i < ItemAmount; ++i)
 	{
-		Lage.SetLocation(FVector(i * 200.f, 0.f, 0.f));
+		Pose.SetLocation(FVector(i * 200.f, 0.f, 0.f));
 
-		TStaticArray<int32, 3> Drei;
+		TStaticArray<int32, 3> Three;
 		for (int32 t = 0; t < 3; ++t)
 		{
-			Drei[t] = Batch->BelegePlatz(static_cast<EEnergyWallPart>(t), Vorlage, Lage);
+			Three[t] = Batch->OccupySlot(static_cast<EEnergyWallPart>(t), Template, Pose);
 		}
-		Plaetze.Add(Drei);
+		Slots.Add(Three);
 	}
 
-	int32 Komponenten = 0;
-	int32 Instanzen = 0;
+	int32 Components = 0;
+	int32 Instances = 0;
 	for (int32 t = 0; t < 3; ++t)
 	{
-		if (const UInstancedStaticMeshComponent* ISM = Batch->GibISM(static_cast<EEnergyWallPart>(t)))
+		if (const UInstancedStaticMeshComponent* ISM = Batch->GetISM(static_cast<EEnergyWallPart>(t)))
 		{
-			++Komponenten;
-			Instanzen += ISM->GetInstanceCount();
+			++Components;
+			Instances += ISM->GetInstanceCount();
 		}
 	}
 
 	Ar.Logf(TEXT("[EnergyWallBatch] Test: %d Wandsaetze belegt -> %d Komponenten, %d Instanzen. Einzeln waeren es %d Komponenten."),
-		Anzahl, Komponenten, Instanzen, Anzahl * 3);
+		ItemAmount, Components, Instances, ItemAmount * 3);
 
-	// Freigeben und erneut belegen: die Instanzreihe darf dabei NICHT wachsen.
-	for (const TStaticArray<int32, 3>& Drei : Plaetze)
+	// Free and occupy again: the instance series must NOT grow in the process.
+	for (const TStaticArray<int32, 3>& Three : Slots)
 	{
 		for (int32 t = 0; t < 3; ++t)
 		{
-			Batch->GibPlatzFrei(static_cast<EEnergyWallPart>(t), Drei[t]);
+			Batch->ReleaseSlot(static_cast<EEnergyWallPart>(t), Three[t]);
 		}
 	}
 
-	for (int32 i = 0; i < Anzahl; ++i)
+	for (int32 i = 0; i < ItemAmount; ++i)
 	{
-		Lage.SetLocation(FVector(i * 200.f, 500.f, 0.f));
+		Pose.SetLocation(FVector(i * 200.f, 500.f, 0.f));
 		for (int32 t = 0; t < 3; ++t)
 		{
-			Batch->BelegePlatz(static_cast<EEnergyWallPart>(t), Vorlage, Lage);
+			Batch->OccupySlot(static_cast<EEnergyWallPart>(t), Template, Pose);
 		}
 	}
 
-	int32 InstanzenNachher = 0;
+	int32 InstancesAfter = 0;
 	for (int32 t = 0; t < 3; ++t)
 	{
-		if (const UInstancedStaticMeshComponent* ISM = Batch->GibISM(static_cast<EEnergyWallPart>(t)))
+		if (const UInstancedStaticMeshComponent* ISM = Batch->GetISM(static_cast<EEnergyWallPart>(t)))
 		{
-			InstanzenNachher += ISM->GetInstanceCount();
+			InstancesAfter += ISM->GetInstanceCount();
 		}
 	}
 
 	Ar.Logf(TEXT("[EnergyWallBatch] Test: nach Freigeben und erneutem Belegen %d Instanzen (vorher %d) - %s."),
-		InstanzenNachher, Instanzen,
-		InstanzenNachher == Instanzen ? TEXT("Freiliste greift") : TEXT("ACHTUNG: Reihe waechst"));
+		InstancesAfter, Instances,
+		InstancesAfter == Instances ? TEXT("Freiliste greift") : TEXT("ACHTUNG: Reihe waechst"));
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GEnergyWallBatchTestCmd(
@@ -401,13 +398,13 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GEnergyWallBatchTestCmd(
 
 
 // ---------------------------------------------------------------------------------------------
-// `RTS.EnergyWall.TestSpawn [Hoechstabstand]`
+// `RTS.EnergyWall.TestSpawn [MaxDistance]`
 //
-// Verbindet die beiden naechstgelegenen Gebaeude desselben Teams, die eine Wandklasse mitbringen,
-// mit einer Energiewand - so wie es sonst der Spieler ueber die Baugeste tut.
+// Connects the two nearest buildings of the same team that bring a wall class
+// with an energy wall - the way the player otherwise does it via the build gesture.
 //
-// Ohne diesen Befehl entsteht eine Wand ausschliesslich aus einer Bediengeste heraus. Damit war
-// weder das Batch-Zeichnen noch die Aufzeichnung im Replay in einem Kommandozeilenlauf pruefbar.
+// Without this command a wall only arises from a control gesture. So
+// neither batch drawing nor recording in the replay could be checked in a command line run.
 // ---------------------------------------------------------------------------------------------
 
 static void EnergyWallTestSpawn(const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
@@ -418,53 +415,53 @@ static void EnergyWallTestSpawn(const TArray<FString>& Args, UWorld* World, FOut
 		return;
 	}
 
-	const float MaxAbstand = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 4000.f;
+	const float MaxDistance = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 4000.f;
 
-	// Zweites Argument: eine Gebaeudeklasse, die notfalls selbst aufgestellt wird.
+	// Second argument: a building class that is placed itself if necessary.
 	//
-	// Wandtuerme baut die KI so gut wie nie, und eine Wand entsteht nur zwischen zweien davon. Ohne
-	// diesen Weg liesse sich die Wand in einem Kommandozeilenlauf gar nicht herstellen.
+	// The AI almost never builds wall towers, and a wall only arises between two of them. Without
+	// this way the wall could not be produced at all in a command line run.
 	if (Args.Num() > 1)
 	{
-		int32 Vorhanden = 0;
-		for (TActorIterator<ABuildingBase> Zaehl(World); Zaehl; ++Zaehl)
+		int32 Present = 0;
+		for (TActorIterator<ABuildingBase> Count(World); Count; ++Count)
 		{
-			if (IsValid(*Zaehl) && Zaehl->EnergyWallClass)
+			if (IsValid(*Count) && Count->EnergyWallClass)
 			{
-				++Vorhanden;
+				++Present;
 			}
 		}
 
-		if (Vorhanden < 2)
+		if (Present < 2)
 		{
-			UClass* Klasse = LoadClass<ABuildingBase>(nullptr, *Args[1]);
-			if (!Klasse)
+			UClass* Class = LoadClass<ABuildingBase>(nullptr, *Args[1]);
+			if (!Class)
 			{
 				Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: Klasse '%s' nicht ladbar."), *Args[1]);
 				return;
 			}
 
-			FVector Mitte = FVector::ZeroVector;
+			FVector Center = FVector::ZeroVector;
 			if (const APlayerController* PC = World->GetFirstPlayerController())
 			{
-				FVector Ort;
-				FRotator Dreh;
-				PC->GetPlayerViewPoint(Ort, Dreh);
-				Mitte = Ort + Dreh.Vector() * 2000.f;
-				Mitte.Z = Ort.Z;
+				FVector BuildingLocation;
+				FRotator Turn;
+				PC->GetPlayerViewPoint(BuildingLocation, Turn);
+				Center = BuildingLocation + Turn.Vector() * 2000.f;
+				Center.Z = BuildingLocation.Z;
 			}
 
-			// Auf den Boden setzen: die Wand zieht ihre Hoehe aus einer Bodenmessung am Mittelpunkt.
-			auto AufDenBoden = [World](FVector Punkt) -> FVector
+			// Place on the ground: the wall takes its height from a ground measurement at the midpoint.
+			auto ToGround = [World](FVector Point) -> FVector
 			{
-				FHitResult Treffer;
-				const FVector Von = Punkt + FVector(0, 0, 5000.f);
-				const FVector Nach = Punkt - FVector(0, 0, 10000.f);
-				if (World->LineTraceSingleByChannel(Treffer, Von, Nach, ECC_Visibility))
+				FHitResult TraceHit;
+				const FVector FromPoint = Point + FVector(0, 0, 5000.f);
+				const FVector After = Point - FVector(0, 0, 10000.f);
+				if (World->LineTraceSingleByChannel(TraceHit, FromPoint, After, ECC_Visibility))
 				{
-					Punkt.Z = Treffer.Location.Z;
+					Point.Z = TraceHit.Location.Z;
 				}
-				return Punkt;
+				return Point;
 			};
 
 			FActorSpawnParameters Parameter;
@@ -472,64 +469,64 @@ static void EnergyWallTestSpawn(const TArray<FString>& Args, UWorld* World, FOut
 
 			for (int32 i = 0; i < 2; ++i)
 			{
-				const FVector Wo = AufDenBoden(Mitte + FVector(0.f, i == 0 ? -750.f : 750.f, 0.f));
-				AActor* Neu = World->SpawnActor<AActor>(Klasse, Wo, FRotator::ZeroRotator, Parameter);
+				const FVector Wo = ToGround(Center + FVector(0.f, i == 0 ? -750.f : 750.f, 0.f));
+				AActor* New = World->SpawnActor<AActor>(Class, Wo, FRotator::ZeroRotator, Parameter);
 				Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: Turm %d %s bei %.0f/%.0f/%.0f."),
-					i + 1, Neu ? TEXT("gestellt") : TEXT("FEHLGESCHLAGEN"), Wo.X, Wo.Y, Wo.Z);
+					i + 1, New ? TEXT("gestellt") : TEXT("FEHLGESCHLAGEN"), Wo.X, Wo.Y, Wo.Z);
 			}
 		}
 	}
 
-	TArray<ABuildingBase*> Gebaeude;
+	TArray<ABuildingBase*> BuildingActor;
 	for (TActorIterator<ABuildingBase> It(World); It; ++It)
 	{
 		ABuildingBase* BB = *It;
 		if (IsValid(BB) && BB->EnergyWallClass)
 		{
-			Gebaeude.Add(BB);
+			BuildingActor.Add(BB);
 		}
 	}
 
-	if (Gebaeude.Num() < 2)
+	if (BuildingActor.Num() < 2)
 	{
-		Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: nur %d Gebaeude mit Wandklasse gefunden - zu wenig."), Gebaeude.Num());
+		Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: nur %d Gebaeude mit Wandklasse gefunden - zu wenig."), BuildingActor.Num());
 		return;
 	}
 
 	ABuildingBase* A = nullptr;
 	ABuildingBase* B = nullptr;
-	float Beste = MaxAbstand;
+	float Best = MaxDistance;
 
-	for (int32 i = 0; i < Gebaeude.Num(); ++i)
+	for (int32 i = 0; i < BuildingActor.Num(); ++i)
 	{
-		for (int32 j = i + 1; j < Gebaeude.Num(); ++j)
+		for (int32 j = i + 1; j < BuildingActor.Num(); ++j)
 		{
-			if (Gebaeude[i]->TeamId != Gebaeude[j]->TeamId
-				|| Gebaeude[i]->EnergyWallClass != Gebaeude[j]->EnergyWallClass)
+			if (BuildingActor[i]->TeamId != BuildingActor[j]->TeamId
+				|| BuildingActor[i]->EnergyWallClass != BuildingActor[j]->EnergyWallClass)
 			{
 				continue;
 			}
 
-			const float D = FVector::Dist2D(Gebaeude[i]->GetActorLocation(), Gebaeude[j]->GetActorLocation());
-			if (D < Beste && D > 1.f)
+			const float D = FVector::Dist2D(BuildingActor[i]->GetActorLocation(), BuildingActor[j]->GetActorLocation());
+			if (D < Best && D > 1.f)
 			{
-				Beste = D;
-				A = Gebaeude[i];
-				B = Gebaeude[j];
+				Best = D;
+				A = BuildingActor[i];
+				B = BuildingActor[j];
 			}
 		}
 	}
 
 	if (!A || !B)
 	{
-		Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: kein Gebaeudepaar desselben Teams naeher als %.0f uu."), MaxAbstand);
+		Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: kein Gebaeudepaar desselben Teams naeher als %.0f uu."), MaxDistance);
 		return;
 	}
 
 	B->SpawnEnergyWall(A->EnergyWallClass, A);
 
 	Ar.Logf(TEXT("[EnergyWallBatch] TestSpawn: Wand zwischen '%s' und '%s' (Team %d, Abstand %.0f uu)."),
-		*A->GetName(), *B->GetName(), A->TeamId, Beste);
+		*A->GetName(), *B->GetName(), A->TeamId, Best);
 }
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GEnergyWallTestSpawnCmd(

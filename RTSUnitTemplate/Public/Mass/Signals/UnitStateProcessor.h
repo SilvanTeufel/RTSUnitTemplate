@@ -33,10 +33,10 @@ public:
 	UUnitStateProcessor();
 
 	/**
-	 * Schreibt den Verlauf der Wegsuche je Einheit ins Log ([UnitStateProcessor][Path]).
+	 * Writes the course of the pathfinding per unit into the log ([UnitStateProcessor][Path]).
 	 *
-	 * VORGABE AUS, ebenfalls berichtigt: sie stand auf true und erzeugte Warnungen je Einheit
-	 * und je Wegpunkt.
+	 * DEFAULT OFF, also corrected: it was true and produced warnings per unit
+	 * and per waypoint.
 	 */
 	UPROPERTY(EditAnywhere, Category = RTSUnitTemplate)
 	bool Debug = false;
@@ -54,16 +54,16 @@ public:
 	float ArrivalDistanceMultiplier = 5.f;
 
 	/**
-	 * Hysterese der letzten Reichweitenpruefung vor dem Abschuss in UnitRangedAttack.
+	 * Hysteresis of the last range check before the shot in UnitRangedAttack.
 	 *
-	 * Bis hierher hat die Einheit ihre komplette PauseDuration abgewartet. Eine strikte
-	 * Pruefung verwirft den Schuss dann noch, wenn das Ziel waehrend der Pause ein Stueck
-	 * weggelaufen ist - der ganze Zyklus war umsonst.
+	 * Up to here the unit has waited out its complete PauseDuration. A strict
+	 * check would still discard the shot if the target walked away a bit
+	 * during the pause - the whole cycle was for nothing.
 	 *
-	 * Bewusst etwas groesser als AttackRangeHysteresis (1.15): der Entschluss zu schiessen
-	 * faellt in PauseStateProcessor bei 1.15, danach vergeht noch die Signallaufzeit, in
-	 * der sich das Ziel weiter bewegt. Diese Pruefung ist die letzte vor dem Abschuss und
-	 * darf deshalb nicht knapper sein als der Entschluss.
+	 * Deliberately somewhat larger than AttackRangeHysteresis (1.15): the decision to shoot
+	 * is made in PauseStateProcessor at 1.15, after that the signal latency still passes, in
+	 * which the target keeps moving. This check is the last one before the shot and
+	 * must therefore not be tighter than the decision.
 	 */
 	UPROPERTY(EditAnywhere, Category = RTSUnitTemplate, meta = (ClampMin = "1.0"))
 	float RangedAttackRangeHysteresis = 1.25f;
@@ -86,6 +86,12 @@ private:
 	// Set to true once BeginDestroy starts so handlers can early-out during teardown
 	FThreadSafeBool bIsShuttingDown = false;
 
+	/**
+	 * Shared guard at the start of the AsyncTask(GameThread) lambdas: the processor still exists and is not shutting
+	 * down, EntitySubsystem is set and its world is not tearing down. OutWorld = that world (the former local GTWorld).
+	 */
+	static bool CanRunGameThreadTask(const TWeakObjectPtr<UUnitStateProcessor>& WeakThis, UWorld*& OutWorld);
+
 	// Helper functions to unbind signal delegates safely on the game thread
 	void UnbindDelegates_Internal();
 	void UnbindDelegates_GameThread();
@@ -94,8 +100,6 @@ private:
 	UFUNCTION()
 	void IdlePatrolSwitcher(FName SignalName, TArray<FMassEntityHandle>& Entities);
 
-	UFUNCTION()
-	void ForceSetPatrolRandomTarget(FMassEntityHandle& Entity);
 
 	UFUNCTION()
 	void ChangeUnitState(
@@ -105,7 +109,7 @@ private:
 	
 	void SwitchState(FName SignalName, FMassEntityHandle& Entity, const FMassEntityManager& EntityManager);
 
-	UFUNCTION() // Wichtig für Signal-Registrierung per Name oder Delegate
+	UFUNCTION() // Important for signal registration by name or delegate
 	void SyncUnitBase(FName SignalName, TArray<FMassEntityHandle>& Entities);
 
 	// Repair time sync handler (server-authoritative)
@@ -141,38 +145,21 @@ private:
 	};
 
 
-	const TArray<FName> SightChangeSignals = {
-		UnitSignals::UnitEnterSight,
-		UnitSignals::UnitExitSight
-		};
-	// Delegate handle for unregistering
-	TArray<FDelegateHandle> StateChangeSignalDelegateHandle;
-	
-	FDelegateHandle SyncUnitBaseDelegateHandle;
-	
-	FDelegateHandle SetUnitToChaseSignalDelegateHandle;
-	FDelegateHandle RangedAbilitySignalDelegateHandle;
-	FDelegateHandle MeleeAttackSignalDelegateHandle;
-	FDelegateHandle RangedAttackSignalDelegateHandle;
-	FDelegateHandle StartDeadSignalDelegateHandle;
-	FDelegateHandle EndDeadSignalDelegateHandle;
-	FDelegateHandle IdlePatrolSwitcherDelegateHandle;
+	/** One subscription of this processor to a Mass signal: bound in InitializeInternal, removed in UnbindDelegates_Internal. */
+	struct FSignalBinding
+	{
+		FName SignalName;
+		FDelegateHandle Handle;
+	};
 
-	FDelegateHandle UnitStatePlaceholderDelegateHandle;
-	
-	FDelegateHandle SyncCastTimeDelegateHandle;
-	FDelegateHandle EndCastDelegateHandle;
-	
-	FDelegateHandle ReachedBaseDelegateHandle;
-	FDelegateHandle GetResourceDelegateHandle;
-	FDelegateHandle StartBuildActionDelegateHandle;
-	FDelegateHandle SpawnBuildingRequestDelegateHandle;
+	/**
+	 * All subscriptions in binding order. The order matters: shared signals (RangedAttack, ResourceExtraction, ...) call
+	 * their handlers in binding order, so AddSignalBinding calls must keep their sequence.
+	 */
+	TArray<FSignalBinding> SignalBindings;
 
-	TArray<FDelegateHandle> SightChangeRequestDelegateHandle;
-	FDelegateHandle FogParametersDelegateHandle;
-	FDelegateHandle SpawnSignalDelegateHandle;
-	FDelegateHandle ProjectileImpactSignalDelegateHandle;
-	FDelegateHandle LoadUnitDelegateHandle;
+	/** Subscribes HandlerName (a UFUNCTION of this class) to SignalName and remembers the handle for unbinding. */
+	void AddSignalBinding(FName SignalName, FName HandlerName);
 
 	
 	// Cached subsystem pointers
@@ -234,7 +221,6 @@ private:
 		TArray<FMassEntityHandle>& Entities
 	);
 
-	void HandleReachedBaseClient(FMassEntityHandle Entity, FMassAIStateFragment& StateFrag, FMassEntityManager& EntityManager);
 
 	UFUNCTION()
 	void HandleGetClosestBaseArea(
@@ -266,13 +252,6 @@ private:
 								AUnitBase* UnitToChase, int TeamId, AWaypoint* Waypoint, bool bDoGroundTrace = true, class AWorkArea* BuildArea = nullptr);
 
 
-	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-		void SpawnWorkResource(EResourceType ResourceType, FVector Location, TSubclassOf<class AWorkResource> WRClass, AUnitBase* ActorToLockOn);
-
-		
-	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
-		void DespawnWorkResource(AWorkResource* WorkResource);
-	
 	UFUNCTION()
 	void SyncCastTime(
 		FName SignalName,
@@ -302,13 +281,10 @@ private:
 	UFUNCTION()
 	void HandleUnitSpawnedSignal(FName SignalName, TArray<FMassEntityHandle>& Entities);
 
-	UFUNCTION()
-	void HandleProjectileImpact(FName SignalName, TArray<FMassEntityHandle>& Entities);
 
 	UFUNCTION()
 	void HandleLoadUnit(FName SignalName, TArray<FMassEntityHandle>& Entities);
 	
-	FDelegateHandle UpdateWorkerMovementDelegateHandle;
 		
 	UFUNCTION()
 	void UpdateWorkerMovement(FName SignalName, TArray<FMassEntityHandle>& Entities);
@@ -319,10 +295,5 @@ private:
 	UFUNCTION()
 	void UpdateUnitArrayMovement(FMassEntityHandle& Entity, AUnitBase* UnitBase);
 
-	// Follow feature handlers
-	UFUNCTION()
-	void HandleUpdateFollowMovement(FName SignalName, TArray<FMassEntityHandle>& Entities);
-	UFUNCTION()
-	void HandleCheckFollowAssigned(FName SignalName, TArray<FMassEntityHandle>& Entities);
 		
 };

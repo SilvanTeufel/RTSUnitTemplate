@@ -75,7 +75,7 @@ void UGoToBuildStateProcessor::InitializeInternal(UObject& Owner, const TSharedR
 void UGoToBuildStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UGoToBuildStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UGoToBuildStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UGoToBuildStateProcessor);
 
     TimeSinceLastRun += Context.GetDeltaTimeSeconds();
@@ -152,7 +152,7 @@ void UGoToBuildStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, 
         const TArrayView<FMassAIStateFragment> AIStateList = Context.GetMutableFragmentView<FMassAIStateFragment>();
         const TConstArrayView<FMassCombatStatsFragment> StatsList = Context.GetFragmentView<FMassCombatStatsFragment>();
         const TConstArrayView<FMassAgentCharacteristicsFragment> CharList = Context.GetFragmentView<FMassAgentCharacteristicsFragment>();
-        // Optional: nur fuer die Groesse dessen, was auf der Baustelle steht (siehe unten).
+        // Optional: only for the size of what stands on the construction site (see below).
         const TConstArrayView<FMassActorFragment> ActorList = Context.GetFragmentView<FMassActorFragment>();
  
         const int32 NumEntities = Context.GetNumEntities();
@@ -184,92 +184,92 @@ void UGoToBuildStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, 
             
             const float DistanceToTargetCenter = FVector::Dist2D(CurrentTransform.GetLocation(), WorkerStats.BuildAreaPosition);
 
-            // Groesse dessen, was auf der Baustelle steht, mitrechnen - wie es das Reparieren laengst
-            // tut (FollowRadius + beide Kapselradien). Beim Bauen galt bisher ein FESTER Abstand zur
-            // Mitte (5 x MovementAcceptanceRadius = 250 bei Vorgabe). Die ConstructionUnit wird aber
-            // auf die Grundflaeche skaliert; ihre Kapsel erreicht dabei 350 und mehr. Ist sie groesser
-            // als der Ankunftsabstand, kann der Arbeiter die Bedingung NIE erfuellen - er steht davor
-            // und wartet. Deshalb kommt ihr Radius jetzt oben drauf.
-            float Ankunftsabstand = WorkerStats.BuildAreaArrivalDistance;
+            // Include the size of what stands on the construction site - as repairing has long
+            // done (FollowRadius + both capsule radii). When building, so far a FIXED distance to the
+            // center applied (5 x MovementAcceptanceRadius = 250 by default). The ConstructionUnit,
+            // however, is scaled to the footprint; its capsule then reaches 350 and more. If it is larger
+            // than the arrival distance, the worker can NEVER fulfil the condition - he stands in front of it
+            // and waits. So its radius is now added on top.
+            float ArrivalGap = WorkerStats.BuildAreaArrivalDistance;
             if (!ActorList.IsEmpty())
             {
-                if (const AWorkingUnitBase* Arbeiter = Cast<AWorkingUnitBase>(ActorList[i].Get()))
+                if (const AWorkingUnitBase* WorkerUnit = Cast<AWorkingUnitBase>(ActorList[i].Get()))
                 {
-                    if (const AWorkArea* Flaeche = Arbeiter->BuildArea)
+                    if (const AWorkArea* PlacedArea = WorkerUnit->BuildArea)
                     {
-                        // Bezug ist die GRUNDFLAECHE der Baustelle, nicht die ConstructionUnit.
+                        // The reference is the FOOTPRINT of the construction site, not the ConstructionUnit.
                         //
-                        // Erster Versuch hing am Zeiger Flaeche->ConstructionUnit - der ist beim
-                        // wartenden Arbeiter oft null (gemessen: CUDa=0 in praktisch allen Zeilen),
-                        // dann blieb der Aufschlag aus und die Schwelle stand weiter bei 125, waehrend
-                        // das Hindernis auf dem Platz mehrere hundert Einheiten misst. Die Flaeche
-                        // selbst ist dagegen immer da, und die ConstructionUnit wird ohnehin auf genau
-                        // diese Grundflaeche skaliert - sie ist also das richtige Mass.
-                        float Belegt = 0.f;
-                        if (const UStaticMeshComponent* FlaechenMesh = Flaeche->Mesh)
+                        // The first attempt hung on the pointer Area->ConstructionUnit - it is often null for the
+                        // waiting worker (measured: CUDa=0 in practically all lines),
+                        // then the surcharge was missing and the threshold stayed at 125, while
+                        // the obstacle on the site measures several hundred units. The area
+                        // itself, however, is always there, and the ConstructionUnit is scaled to exactly
+                        // this footprint anyway - so it is the right measure.
+                        float Occupied = 0.f;
+                        if (const UStaticMeshComponent* AreaMesh = PlacedArea->Mesh)
                         {
-                            const FVector Ausdehnung = FlaechenMesh->Bounds.BoxExtent;
-                            Belegt = FMath::Max(Ausdehnung.X, Ausdehnung.Y);
+                            const FVector HalfExtent = AreaMesh->Bounds.BoxExtent;
+                            Occupied = FMath::Max(HalfExtent.X, HalfExtent.Y);
                         }
-                        // Falls die ConstructionUnit doch greifbar ist und groesser misst, gewinnt sie.
-                        if (const AUnitBase* Belegend = Flaeche->ConstructionUnit)
+                        // If the ConstructionUnit is available after all and measures larger, it wins.
+                        if (const AUnitBase* Occupying = PlacedArea->ConstructionUnit)
                         {
-                            if (const UCapsuleComponent* Kapsel = Belegend->GetCapsuleComponent())
+                            if (const UCapsuleComponent* CapsuleComp = Occupying->GetCapsuleComponent())
                             {
-                                Belegt = FMath::Max(Belegt, Kapsel->GetScaledCapsuleRadius());
+                                Occupied = FMath::Max(Occupied, CapsuleComp->GetScaledCapsuleRadius());
                             }
                         }
-                        Ankunftsabstand += Belegt * Flaeche->ConstructionUnitReachFactor;
+                        ArrivalGap += Occupied * PlacedArea->ConstructionUnitReachFactor;
                     }
                 }
             }
 
-            // Marschbefehl nachfassen, wenn der Arbeiter unterwegs stehenbleibt.
+            // Re-issue the march order if the worker stops on the way.
             //
-            // Gemessen am 19.08.: Arbeiter standen mit Abstand 4005 zur Baustelle und SollTempo 0 im
-            // Zustand GoToBuild - dauerhaft. Dieser Prozessor erteilt naemlich SELBST keinen Laufbefehl;
-            // er prueft nur Ankunft und Abbruch. Der Befehl kommt einmalig beim Zustandswechsel aus
-            // UpdateUnitMovement. Faellt das Tempo danach auf 0 (Pfad zu Ende, Ziel verschoben,
-            // Ankunft am alten Zielpunkt), steht der Arbeiter fuer immer und niemand schickt ihn los.
+            // Measured on 19.08.: workers stood 4005 away from the construction site with TargetSpeed 0 in
+            // state GoToBuild - permanently. This processor issues NO move order itself;
+            // it only checks arrival and abort. The order comes once on the state change from
+            // UpdateUnitMovement. If the speed then drops to 0 (path finished, target moved,
+            // arrival at the old target point), the worker stands forever and nobody sends him off.
             //
-            // Nur nachfassen, wenn er wirklich steht ODER das Ziel deutlich abweicht - jeden Takt neu
-            // zu befehlen wuerde die Pfadsuche staendig neu starten und ihn erst recht anhalten
-            // (derselbe Fehler wie beim Verfolgen bewegter Ziele).
-            if (DistanceToTargetCenter > Ankunftsabstand && !AIState.SwitchingState)
+            // Only re-issue if he really stands OR the target differs clearly - commanding anew
+            // every tick would constantly restart the path search and stop him all the more
+            // (the same error as when chasing moving targets).
+            if (DistanceToTargetCenter > ArrivalGap && !AIState.SwitchingState)
             {
-                const bool bStehtStill = MoveTarget.DesiredSpeed.Get() <= KINDA_SMALL_NUMBER;
-                const bool bZielWeit = FVector::Dist2D(MoveTarget.Center, WorkerStats.BuildAreaPosition) > 250.f;
-                if (bStehtStill || bZielWeit)
+                const bool bStandsStill = MoveTarget.DesiredSpeed.Get() <= KINDA_SMALL_NUMBER;
+                const bool bTargetFar = FVector::Dist2D(MoveTarget.Center, WorkerStats.BuildAreaPosition) > 250.f;
+                if (bStandsStill || bTargetFar)
                 {
                     UpdateMoveTarget(MoveTarget, WorkerStats.BuildAreaPosition, Stats.RunSpeed, World);
                 }
             }
 
-            MoveTarget.DistanceToGoal = DistanceToTargetCenter - Ankunftsabstand; // Update distance
+            MoveTarget.DistanceToGoal = DistanceToTargetCenter - ArrivalGap; // Update distance
 
             // Close to the site but stuck (other workers and the construction push it off the arrival circle): after
             // 1.5 s without progress it counts as arrived and joins the build instead of standing next to it.
-            bool bNahUndFest = false;
-            if (DistanceToTargetCenter <= Ankunftsabstand + 400.f)
+            bool bNearAndSettled = false;
+            if (DistanceToTargetCenter <= ArrivalGap + 400.f)
             {
-                const FVector Hier = CurrentTransform.GetLocation();
-                if (FVector::Dist2D(Hier, AIState.LastProgressLocation) > 25.f)
+                const FVector HereLocation = CurrentTransform.GetLocation();
+                if (FVector::Dist2D(HereLocation, AIState.LastProgressLocation) > 25.f)
                 {
-                    AIState.LastProgressLocation = Hier;
+                    AIState.LastProgressLocation = HereLocation;
                     AIState.NoProgressTimer = 0.f;
                 }
                 else
                 {
                     AIState.NoProgressTimer += ExecutionInterval;
                 }
-                bNahUndFest = AIState.NoProgressTimer >= 1.5f;
+                bNearAndSettled = AIState.NoProgressTimer >= 1.5f;
             }
             else
             {
                 AIState.NoProgressTimer = 0.f;
             }
 
-            if ((DistanceToTargetCenter <= Ankunftsabstand || bNahUndFest) && !AIState.SwitchingState)
+            if ((DistanceToTargetCenter <= ArrivalGap || bNearAndSettled) && !AIState.SwitchingState)
             {
                 AIState.SwitchingState = true;
                 // Stop movement immediately and mirror to all clients

@@ -10,7 +10,7 @@
 
 struct FMassEntityManager;
 struct FMassExecutionContext;
-struct FMassStateChaseTag; // Tag für diesen Zustand
+struct FMassStateChaseTag; // Tag for this state
 struct FMassAIStateFragment;
 struct FMassAITargetFragment;
 struct FMassTransformFragment;
@@ -46,16 +46,16 @@ protected:
 	float ExecutionInterval = 0.1f;
 
 	/**
-	 * Anteil der Angriffsreichweite, bei dem Chase als "angekommen" gilt.
+	 * Share of the attack range at which Chase counts as "arrived".
 	 *
-	 * MUSS 1.0 BLEIBEN, solange es keinen zwingenden Grund gibt. Ein Wert < 1 verlangt, dass die
-	 * Einheit NAEHER herangeht als ihre Angriffsreichweite - und das kann physisch unmoeglich sein:
-	 * die Reichweite wird als AttackRange + Radiensumme gerechnet, bei einem Nahkaempfer mit
-	 * Reichweite 200 und Radiensumme 150 fordert 0.9 ganze 35 Einheiten mehr Naehe, die Kollision
-	 * und Separation gar nicht zulassen. Die Einheit jagt dann ewig weiter, ohne je anzukommen -
-	 * gemeldet als "sie sehen den Gegner, laufen aber nie in Angriffsreichweite".
-	 * Das noetige Totband gegen das Hin- und Herkippen sitzt stattdessen auf der Pause-Seite
-	 * (PauseRechaseEpsilon), wo es kein Herankommen erzwingt.
+	 * MUST STAY 1.0 unless there is a compelling reason. A value < 1 requires the
+	 * unit to get CLOSER than its attack range - and that can be physically impossible:
+	 * the range is computed as AttackRange + sum of radii, for a melee fighter with
+	 * range 200 and radius sum 150, 0.9 demands a whole 35 units more closeness that collision
+	 * and separation do not allow at all. The unit then chases forever without ever arriving -
+	 * reported as "they see the enemy but never get into attack range".
+	 * The necessary dead band against flipping back and forth sits on the pause side instead
+	 * (PauseRechaseEpsilon), where it does not force any closing in.
 	 */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate, meta=(ClampMin="0.1", ClampMax="1.0"))
 	float ChaseArrivalRangeFactor = 1.0f;

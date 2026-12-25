@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Mass/Abilitys/EffectAreaVisualManager.h"
+#include "Mass/Abilities/EffectAreaVisualManager.h"
+#include "Core/RTSLog.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
 #include "Actors/EffectArea.h"
@@ -63,9 +64,9 @@ UInstancedStaticMeshComponent* UEffectAreaVisualManager::GetOrCreatePooledISM(US
         ISM->SetMaterial(0, Material);
     }
     ISM->SetCastShadow(bCastShadow);
-    // Vom Vorlagen-ISM uebernehmen. Bisher wurden nur Mesh und Material(0) kopiert: die
-    // Einstellung am Bauplan blieb wirkungslos, weil das SICHTBARE Mesh aus dieser gepoolten
-    // Komponente kommt - deshalb malte das Creep-Decal weiter auf den Cocoon.
+    // Take over from the template ISM. Previously only mesh and material(0) were copied: the
+    // setting on the blueprint had no effect because the VISIBLE mesh comes from this pooled
+    // component - that is why the creep decal kept painting on the cocoon.
     ISM->SetReceivesDecals(bReceivesDecals);
     ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ISM->RegisterComponent();
@@ -87,25 +88,25 @@ void UEffectAreaVisualManager::AddVisualInstance(FMassEntityHandle EntityHandle,
 
     UStaticMesh* Mesh = nullptr;
     UMaterialInterface* Material = nullptr;
-    bool bDecalsErlaubt = true;
+    bool bDecalsAllowed = true;
 
     if (EffectAreaActor->ISMTemplate)
     {
         Mesh = EffectAreaActor->ISMTemplate->GetStaticMesh();
         Material = EffectAreaActor->ISMTemplate->GetMaterial(0);
-        bDecalsErlaubt = EffectAreaActor->ISMTemplate->bReceivesDecals;
+        bDecalsAllowed = EffectAreaActor->ISMTemplate->bReceivesDecals;
     }
 
     if (!Mesh)
     {
-        UE_LOG(LogTemp, Error, TEXT("AddVisualInstance: No Mesh found for EffectArea %s (ISMTemplate: %d)"), *EffectAreaActor->GetName(), EffectAreaActor->ISMTemplate != nullptr);
+        UE_LOG(LogRTSMass, Error, TEXT("AddVisualInstance: No Mesh found for EffectArea %s (ISMTemplate: %d)"), *EffectAreaActor->GetName(), EffectAreaActor->ISMTemplate != nullptr);
         return;
     }
 
-    UInstancedStaticMeshComponent* ISM = GetOrCreatePooledISM(Mesh, Material, false, bDecalsErlaubt);
+    UInstancedStaticMeshComponent* ISM = GetOrCreatePooledISM(Mesh, Material, false, bDecalsAllowed);
     if (!ISM)
     {
-        UE_LOG(LogTemp, Error, TEXT("AddVisualInstance: Failed to get or create pooled ISM for %s"), *EffectAreaActor->GetName());
+        UE_LOG(LogRTSMass, Error, TEXT("AddVisualInstance: Failed to get or create pooled ISM for %s"), *EffectAreaActor->GetName());
         return;
     }
 
@@ -113,7 +114,7 @@ void UEffectAreaVisualManager::AddVisualInstance(FMassEntityHandle EntityHandle,
     Key.Mesh = Mesh;
     Key.Material = Material ? Material : Mesh->GetMaterial(0);
     Key.bCastShadow = false; // AddVisualInstance sets bCastShadow to false in GetOrCreatePooledISM call
-    Key.bReceivesDecals = bDecalsErlaubt;
+    Key.bReceivesDecals = bDecalsAllowed;
 
     VisualFrag->ISMComponent = ISM;
     

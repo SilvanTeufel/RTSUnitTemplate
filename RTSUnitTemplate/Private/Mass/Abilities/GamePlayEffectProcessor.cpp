@@ -1,7 +1,8 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 
-#include "Mass/Abilitys/GamePlayEffectProcessor.h"
+#include "Mass/Abilities/GamePlayEffectProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassActorSubsystem.h"
 #include "MassCommonFragments.h"     // For FMassMoveTargetFragment
@@ -11,8 +12,8 @@
 #include "Mass/UnitMassTag.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 
-// [EffectDiag] Warum bekommt eine Einheit in einer Flaeche (Siege-Zone, Aura) keinen Effekt? 1 = je Lauf die Caster
-// und jede Einheit in Reichweite samt Entscheidung. Standard aus.
+// [EffectDiag] Why does a unit in an area (siege zone, aura) get no effect? 1 = per run the casters
+// and every unit in range including the decision. Off by default.
 static TAutoConsoleVariable<int32> CVarRTS_EffectDiag(
 	TEXT("RTS.EffectDiag"), 0,
 	TEXT("1 = loggt die Caster des GamePlayEffectProcessor und jede Einheit in ihrer Reichweite."));
@@ -50,7 +51,7 @@ void UGamePlayEffectProcessor::ConfigureQueries(const TSharedRef<FMassEntityMana
 void UGamePlayEffectProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UGamePlayEffectProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UGamePlayEffectProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UGamePlayEffectProcessor);
 
     // Optional: Throttle the processor if it doesn't need to run every single frame.
@@ -60,7 +61,7 @@ void UGamePlayEffectProcessor::Execute(FMassEntityManager& EntityManager, FMassE
         return;
     }
     TimeSinceLastRun = 0.0f; // Reset timer
-    //UE_LOG(LogTemp, Error, TEXT("GamePlayEffectProcessor::Execute!!!!"));
+    //UE_LOG(LogRTSMass, Error, TEXT("GamePlayEffectProcessor::Execute!!!!"));
     // --- STEP 1: Gather all active casters and their properties ---
     
     TArray<FCasterData> CasterDataList;
@@ -96,12 +97,8 @@ void UGamePlayEffectProcessor::Execute(FMassEntityManager& EntityManager, FMassE
     const bool bDiag = CVarRTS_EffectDiag.GetValueOnGameThread() > 0;
     if (bDiag)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[EffectDiag] Lauf: %d Caster"), CasterDataList.Num());
         for (const FCasterData& C : CasterDataList)
         {
-            UE_LOG(LogTemp, Warning, TEXT("[EffectDiag] Caster Team %d bei %s Radius %.0f Enemy=%s Friendly=%s Flieger=%d"),
-                C.TeamId, *C.Position.ToCompactString(), FMath::Sqrt(C.RadiusSq), *GetNameSafe(C.EnemyEffect.Get()),
-                *GetNameSafe(C.FriendlyEffect.Get()), C.bAffectFlying ? 1 : 0);
         }
     }
 
@@ -139,7 +136,7 @@ void UGamePlayEffectProcessor::Execute(FMassEntityManager& EntityManager, FMassE
             // For each target, check against every caster
             for (const FCasterData& Caster : CasterDataList)
             {
-                // Eine Bodenflaeche (z. B. die Siege-Zone des EclipseWing) trifft keine Flieger, 11.11.2026.
+                // A ground area (e.g. the siege zone of the EclipseWing) does not hit flyers, 11.11.2026.
                 if (bTargetFlies && !Caster.bAffectFlying)
                 {
                     continue;
@@ -148,12 +145,6 @@ void UGamePlayEffectProcessor::Execute(FMassEntityManager& EntityManager, FMassE
                 // A. Check Distance
                 if (FVector::DistSquared(TargetPosition, Caster.Position) <= Caster.RadiusSq)
                 {
-                    if (bDiag)
-                    {
-                        UE_LOG(LogTemp, Warning, TEXT("[EffectDiag]   %s Team %d Abstand %.0f Flieger=%d EnemyApplied=%d"),
-                            *GetNameSafe(UnitBase), TargetTeamId, FVector::Dist(TargetPosition, Caster.Position), bTargetFlies ? 1 : 0,
-                            EffectTargetFragments[TargetIndex].EnemyEffectApplied ? 1 : 0);
-                    }
                     // B. Check Team Alignment & Apply Effect
                     const bool bIsFriendly = (Caster.TeamId == TargetTeamId);
                     

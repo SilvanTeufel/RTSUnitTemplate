@@ -67,18 +67,18 @@ private:
 	float TresholdAcceptanceMultiplier = 6.f;
 
 	/**
-	 * Aufschlag auf die Rueckkehrschwelle waehrend des Ruhens (Hysterese).
+	 * Margin on the return threshold while resting (hysteresis).
 	 *
-	 * Ein- und Ausstiegsschwelle waren identisch: sobald eine ruhende Einheit weiter als
-	 * SlackRadius * TresholdAcceptanceMultiplier von ihrem Heimatpunkt entfernt lag, lief sie zurueck.
-	 * Genau so weit schiebt die Vermeidung sie aber, wenn Einheiten dicht beieinander oder an einem
-	 * Gebaeude stehen - die Einheit lief zurueck, wurde erneut geschoben, lief zurueck: das
-	 * beobachtete Schwingen. Waehrend UnitMovingAvoidanceProcessor ruhende Einheiten (Action=Stand)
-	 * ueberspringt, gilt das fuer die zurueck laufende Einheit nicht mehr, sie wird also weiter
-	 * geschoben.
+	 * Entry and exit threshold were identical: as soon as a resting unit was further than
+	 * SlackRadius * TresholdAcceptanceMultiplier from its home point, it walked back.
+	 * But that is exactly how far avoidance pushes it when units stand close together or at a
+	 * building - the unit walked back, was pushed again, walked back: the
+	 * observed oscillation. While UnitMovingAvoidanceProcessor skips resting units (Action=Stand),
+	 * this no longer applies to the unit walking back, so it keeps being
+	 * pushed.
 	 *
-	 * Mit dem Aufschlag muss die Verschiebung deutlich groesser sein als die Ankunftstoleranz, bevor
-	 * ueberhaupt zurueck gelaufen wird. 1.0 stellt das alte Verhalten wieder her.
+	 * With the margin the displacement has to be clearly larger than the arrival tolerance before
+	 * it walks back at all. 1.0 restores the old behavior.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "AI")
 	float IdleReturnHysteresis = 2.5f;
@@ -86,8 +86,8 @@ private:
 	/** Same for followers (server): smaller, so they walk back to their follow slot after a fight. */
 	UPROPERTY(EditDefaultsOnly, Category = "AI")
 	float FollowReturnHysteresis = 1.5f;
-	// --- Konfigurationswerte ---
-	// Besser: Diese Werte aus einem Shared Fragment lesen (z.B. FMassAIConfigSharedFragment)
+	// --- Configuration values ---
+	// Better: read these values from a shared fragment (e.g. FMassAIConfigSharedFragment)
 	UPROPERTY(EditDefaultsOnly, Category = "AI")
 	bool bSetUnitsBackToPatrol = true;
 

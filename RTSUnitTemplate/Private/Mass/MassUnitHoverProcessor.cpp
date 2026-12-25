@@ -1,6 +1,7 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Mass/MassUnitHoverProcessor.h"
+#include "Core/RTSLog.h"
 #include "Controller/PlayerController/CustomControllerBase.h"
 #include "Characters/Unit/MassUnitBase.h"
 #include "Characters/Unit/UnitBase.h"
@@ -63,15 +64,15 @@ static TAutoConsoleVariable<int32> CVarHoverSelfTest(
 	TEXT("1 = once: aims at the drawn mesh of every unit on screen and logs [HoverTest] hit rates (with and without screen tolerance)."),
 	ECVF_Default);
 
-// DIE DREI HOVER-FORMEN (01.10.2026).
+// THE THREE HOVER SHAPES (01.10.2026).
 //
-// Nutzervorgabe: Hover = Strahl trifft die echte Kapsel ODER die echte BoxCollision-Box ODER die
-// Mesh-Box - jede nur aus ihren EIGENEN Massen, der vorderste Treffer gewinnt.
+// User requirement: hover = ray hits the real capsule OR the real BoxCollision box OR the
+// mesh box - each from its OWN dimensions only, the foremost hit wins.
 //
-// Die Geometrie selbst steht seit 01.10.2026 (zweiter Durchgang) in RTSUnitGeometry: derselbe Satz
-// Formen dient auch dem Einrasten und der Pfadpruefung der EnergyWall. Gebaeude sind dort an
-// LastGroundLocation verankert statt am FTransformFragment - dessen Z lag bei einem Teil der
-// Gebaeude eine Kapselhalbhoehe zu tief, und genau so tief lag der Hover am WallTower.
+// The geometry itself has been in RTSUnitGeometry since 01.10.2026 (second pass): the same set of
+// shapes also serves snapping and the path check of the EnergyWall. Buildings are anchored there to
+// LastGroundLocation instead of the FTransformFragment - whose Z was, for some of the
+// buildings, a capsule half height too low, and that is exactly how low the hover sat at the WallTower.
 namespace HoverShapes = RTSUnitGeometry;
 
 // PRECISE HOVER (bPreciseHover, buildings): the hover shapes are boxes and capsules - for an L-shaped or round building
@@ -235,11 +236,11 @@ void UMassUnitHoverProcessor::ConfigureQueries(const TSharedRef<FMassEntityManag
 	EntityQuery.AddRequirement<FMassHoverFragment>(EMassFragmentAccess::ReadWrite);
 	EntityQuery.AddTagRequirement<FUnitMassTag>(EMassFragmentPresence::All); // All units and buildings
 
-	// TOTE Entitaeten fallen raus.
+	// DEAD entities drop out.
 	//
-	// Bis zum 21.09.2026 lief der Hover ueber ALLE Einheiten, auch die gefallenen. Das kostete
-	// nicht nur Rechenzeit in genau den Momenten, in denen am meisten los ist - eine Leiche
-	// wurde dabei auch zum gueltigen Klickziel und konnte eine lebende Einheit verdecken.
+	// Until 21.09.2026 the hover ran over ALL units, including fallen ones. That not only cost
+	// compute time in exactly the moments when the most is going on - a corpse
+	// also became a valid click target and could cover a living unit.
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	EntityQuery.RegisterWithProcessor(*this);
 }
@@ -288,13 +289,13 @@ void UMassUnitHoverProcessor::BeginDestroy()
 void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UMassUnitHoverProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UMassUnitHoverProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UMassUnitHoverProcessor);
 
 	UWorld* World = EntityManager.GetWorld();
 	if (!World || !SignalSubsystem) return;
 
-	// Siehe HoverUpdateInterval. Negativ in der Konsolenvariable heisst: Wert aus dem Prozessor.
+	// See HoverUpdateInterval. Negative in the console variable means: value from the processor.
 	const float IntervalOverride = CVarHoverInterval.GetValueOnGameThread();
 	const float UpdateInterval = IntervalOverride >= 0.f ? IntervalOverride : HoverUpdateInterval;
 
@@ -305,11 +306,11 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 	}
 	AccumulatedTime = 0.f;
 
-	// DIAGNOSE (bleibt stehen bis abbestellt), schaltbar ueber rts.hover.diag 1.
+	// DIAGNOSTICS (stays until cancelled), switchable via rts.hover.diag 1.
 	//
-	// Misst, wie weit der gemerkte Bodenwert von der tatsaechlichen Pose abweicht. Genau diese
-	// Abweichung verschob frueher die Trefferkapsel gegen das Bild - unsichtbar bei steiler
-	// Kamera, spuerbar bei flacher. Laeuft VOR der Maus-Abfrage, damit sie auch kopflos misst.
+	// Measures how far the remembered ground value deviates from the actual pose. Exactly this
+	// deviation used to shift the hit capsule against the image - invisible with a steep
+	// camera, noticeable with a flat one. Runs BEFORE the mouse query, so it also measures headless.
 	if (CVarHoverDiag.GetValueOnGameThread() != 0)
 	{
 		HoverDiagTime += 0.1f;
@@ -317,9 +318,9 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 		{
 			HoverDiagTime = 0.f;
 
-			int32 Gesamt = 0;
-			int32 Abweichend = 0;
-			float MaxAbweichung = 0.f;
+			int32 GrandTotal = 0;
+			int32 Deviating = 0;
+			float MaxDeviation = 0.f;
 
 			EntityQuery.ForEachEntityChunk(Context, ([&](FMassExecutionContext& ChunkContext)
 			{
@@ -331,20 +332,17 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 					const FMassAgentCharacteristicsFragment& C = DiagCharFrags[i];
 					const float PoseBasis = DiagTransforms[i].GetTransform().GetLocation().Z
 						- (C.bIsFlying ? (C.bUseBoxComponent ? C.BoxExtent.Z : C.CapsuleHeight) : C.CapsuleHeight);
-					const float AlteBasis = C.bIsFlying
+					const float OldBase = C.bIsFlying
 						? C.LastGroundLocation + C.FlyHeight - (C.bUseBoxComponent ? C.BoxExtent.Z : C.CapsuleHeight)
 						: C.LastGroundLocation;
 
-					const float Delta = FMath::Abs(PoseBasis - AlteBasis);
-					++Gesamt;
-					if (Delta > 50.f) ++Abweichend;
-					MaxAbweichung = FMath::Max(MaxAbweichung, Delta);
+					const float Delta = FMath::Abs(PoseBasis - OldBase);
+					++GrandTotal;
+					if (Delta > 50.f) ++Deviating;
+					MaxDeviation = FMath::Max(MaxDeviation, Delta);
 				}
 			}));
 
-			UE_LOG(LogTemp, Warning,
-				TEXT("[Hover-Diag] %d von %d Einheiten mit Kapselversatz > 50 uu, groesster Versatz %.0f uu | Takt %.3f s | letzte Pruefung %d Entitaeten in %.3f ms"),
-				Abweichend, Gesamt, MaxAbweichung, UpdateInterval, LastCheckedEntities, LastCheckMilliseconds);
 		}
 	}
 
@@ -355,7 +353,7 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 	// No mouse (minimized window, gamepad): no hover - but the self test below still runs.
 	const bool bHaveMouseRay = LocalPC->DeprojectMousePositionToWorld(RayOrigin, RayDirection);
 
-	// Messung der eigentlichen Pruefung - ohne sie ist "zu rechenintensiv?" nicht zu beantworten.
+	// Measurement of the actual test - without it "too expensive to compute?" cannot be answered.
 	const double CheckStartSeconds = FPlatformTime::Seconds();
 	int32 CheckedEntities = 0;
 
@@ -416,7 +414,7 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 				const FTransform& EntityTransform = Transforms[i].GetTransform();
 				const FMassAgentCharacteristicsFragment& CharFrag = CharFrags[i];
 
-				// TREFFERPRUEFUNG (01.10.2026): Vorfilter, dann drei getrennte Formen (siehe HoverShapes).
+				// HIT TEST (01.10.2026): prefilter, then three separate shapes (see HoverShapes).
 				HoverShapes::FShapeSet Shapes;
 				HoverShapes::Build(CharFrag, EntityTransform, Shapes);
 				if (!Shapes.bValid)
@@ -648,12 +646,8 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 					X->Miss += Kind == 2;
 				}
 			}
-			UE_LOG(LogTemp, Warning, TEXT("[HoverTest] tolerance=%.0fpx camPitch=%.0f camZ=%.0f samples=%d self=%d other=%d miss=%d"),
-				Tol, CamRot.Pitch, CamLoc.Z, Total.N, Total.Self, Total.Other, Total.Miss);
 			for (const TPair<FString, FTally>& Pair : PerClass)
 			{
-				UE_LOG(LogTemp, Warning, TEXT("[HoverTest]   %s n=%d self=%d other=%d miss=%d"),
-					*Pair.Key, Pair.Value.N, Pair.Value.Self, Pair.Value.Other, Pair.Value.Miss);
 			}
 		}
 	}
@@ -676,13 +670,13 @@ void UMassUnitHoverProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
 	LastCheckedEntities = CheckedEntities;
 	LastCheckMilliseconds = (float)((FPlatformTime::Seconds() - CheckStartSeconds) * 1000.0);
 
-	// Jeden Durchlauf melden, nicht nur bei Wechsel: faehrt die Maus ins Leere, muss der Eintrag
-	// geloescht werden, sonst bliebe die zuletzt ueberfahrene Einheit fuer immer bevorzugtes
-	// Klickziel und man koennte nichts anderes mehr anklicken.
+	// Report every pass, not only on change: if the mouse moves into empty space, the entry must
+	// be cleared, otherwise the last hovered unit would stay the preferred
+	// click target forever and nothing else could be clicked.
 	LocalPC->SetHoveredUnit(BestUnit.Get());
 
-	// Pruefzeichnung ueber rts.hover.debugdraw (01.10.2026): die drei Formen der ueberfahrenen
-	// Einheit, die getroffene dick. Damit laesst sich im Spiel nachsehen, welche Form greift.
+	// Test drawing via rts.hover.debugdraw (01.10.2026): the three shapes of the hovered
+	// unit, the hit one thick. This lets you see in game which shape applies.
 	if (DebugDrawMode >= 1 && BestEntity.IsValid())
 	{
 		HoverShapes::DrawShapes(World, BestShapes, BestHitShape, DebugDrawLifeTime);

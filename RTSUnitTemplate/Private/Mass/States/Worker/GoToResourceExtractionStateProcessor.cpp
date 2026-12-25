@@ -1,5 +1,6 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/States/Worker/GoToResourceExtractionStateProcessor.h"
+#include "Core/RTSLog.h"
 #include "Components/StaticMeshComponent.h"
 #include "Actors/WorkArea.h"
 #include "Characters/Unit/WorkingUnitBase.h" // Header for this processor
@@ -12,7 +13,7 @@
 // --- Include your specific project Fragments, Tags, and Signals ---
 #include "MassActorSubsystem.h"
 #include "Mass/UnitMassTag.h"       // Contains State Tags (FMassStateGoToResourceExtractionTag)
-#include "Mass/UnitNavigationFragments.h"  // FUnitNavigationPathFragment - nur fuer die Stall-Diagnose
+#include "Mass/UnitNavigationFragments.h"  // FUnitNavigationPathFragment - only for the stall diagnostics
 #include "NavigationSystem.h"
 #include "NavigationData.h"
 #include "Mass/Signals/MySignals.h"
@@ -46,8 +47,8 @@ void UGoToResourceExtractionStateProcessor::ConfigureQueries(const TSharedRef<FM
     // server query still matches entities that lack it). Actor is read for MovementAcceptanceRadius.
     EntityQuery.AddRequirement<FMassClientPredictionFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
     EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
-    // NUR fuer die Diagnose: der Pfadzustand ist die verbliebene offene Frage bei den
-    // GoToResource-Haengern. Optional, damit die Query weiterhin jede Entitaet trifft.
+    // ONLY for diagnostics: the path state is the remaining open question for the
+    // GoToResource stalls. Optional, so the query still matches every entity.
     EntityQuery.AddRequirement<FUnitNavigationPathFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     // EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadOnly); // Might read velocity to see if stuck? Optional.
 
@@ -83,7 +84,7 @@ void UGoToResourceExtractionStateProcessor::InitializeInternal(UObject& Owner, c
 void UGoToResourceExtractionStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UGoToResourceExtractionStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UGoToResourceExtractionStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UGoToResourceExtractionStateProcessor);
 
     //QUICK_SCOPE_CYCLE_COUNTER(STAT_UGoToResourceExtractionStateProcessor_Execute);
@@ -166,9 +167,9 @@ void UGoToResourceExtractionStateProcessor::ExecuteServer(FMassEntityManager& En
         const TArrayView<FMassAIStateFragment> AIStateList = ChunkContext.GetMutableFragmentView<FMassAIStateFragment>();
         const auto CharList = ChunkContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
         const auto CombatStatsList = ChunkContext.GetFragmentView<FMassCombatStatsFragment>();
-        // Optional - kann leer sein, deshalb vor jedem Zugriff auf Num() pruefen.
+        // Optional - can be empty, so check Num() before every access.
         const auto PathList = ChunkContext.GetFragmentView<FUnitNavigationPathFragment>();
-        // Optional: nur fuer die Groesse der Lagerstaette (siehe Ankunftsrechnung unten).
+        // Optional: only for the size of the deposit (see arrival calculation below).
         const TConstArrayView<FMassActorFragment> ActorList = ChunkContext.GetFragmentView<FMassActorFragment>();
 
         for (int32 i = 0; i < NumEntities; ++i)
@@ -227,17 +228,17 @@ void UGoToResourceExtractionStateProcessor::ExecuteServer(FMassEntityManager& En
                 continue;
             }
 
-            // REINE DIAGNOSE, kein Eingriff - erst messen, dann entscheiden.
-            // Auffaellig ist zweierlei: dieser Prozessor hat KEINEN Fortschrittswaechter, und das
-            // Auffrischen des Bewegungsziels ist auskommentiert (Zeile darunter). Das Ziel wird
-            // also nur einmal beim Betreten des Zustands gesetzt. Bleibt der Arbeiter unterwegs
-            // haengen, holt ihn nichts wieder heraus. `GoToResource` ist nach den Chase- und
-            // Run-Korrekturen die groesste verbliebene Haenger-Kategorie (36-60 je Lauf).
+            // PURE DIAGNOSTICS, no intervention - measure first, then decide.
+            // Two things stand out: this processor has NO progress watchdog, and
+            // refreshing the move target is commented out (line below). So the target is only
+            // set once on entering the state. If the worker gets stuck on the way,
+            // nothing gets him out again. After the chase and run fixes `GoToResource` is
+            // the largest remaining stall category (36-60 per run).
             {
-                const FVector Jetzt = Transform.GetLocation();
-                if (FVector::Dist2D(Jetzt, AIState.ResStallLocation) > 40.f)
+                const FVector NowSeconds = Transform.GetLocation();
+                if (FVector::Dist2D(NowSeconds, AIState.ResStallLocation) > 40.f)
                 {
-                    AIState.ResStallLocation = Jetzt;
+                    AIState.ResStallLocation = NowSeconds;
                     AIState.ResStallTimer = 0.f;
                     AIState.bResStallReported = false;
                 }
@@ -248,89 +249,86 @@ void UGoToResourceExtractionStateProcessor::ExecuteServer(FMassEntityManager& En
                     {
                         AIState.bResStallReported = true;
 
-                        // Die frueheren Spalten ZielBefehlAbw / RessPos / Center sind ERLEDIGT und
-                        // wurden entfernt: der Abstand zwischen MoveTarget.Center und der Ressource
-                        // ist KEIN Fehlerindikator. Der Server klemmt Center selbst auf das Ende des
-                        // begehbaren Pfades (UnitMovementProcessor.cpp:726) - ein Center abseits der
-                        // Ressource ist der Normalzustand. Die Endlosschleife, die aus dem Vergleich
-                        // dagegen entstand, ist behoben; die Stall-Zahl blieb dabei unveraendert
-                        // (19 bzw. 38 gegen Basislinie 19). Die Ursache liegt also NICHT beim Ziel.
+                        // The former columns TargetCmdDev / ResPos / Center are DONE and
+                        // were removed: the distance between MoveTarget.Center and the resource
+                        // is NO error indicator. The server itself clamps Center to the end of the
+                        // walkable path (UnitMovementProcessor.cpp:726) - a Center away from the
+                        // resource is the normal state. The endless loop that arose from comparing
+                        // against it is fixed; the stall count stayed unchanged
+                        // (19 and 38 against baseline 19). So the cause is NOT at the target.
                         //
-                        // Geprueft wird jetzt der Pfadzustand - dieselbe Signatur wie beim
-                        // Chase-Befund: ein entarteter Pfad (2 Punkte = Luftlinie) fuehrt die
-                        // Einheit gegen Geometrie, ohne dass eine neue Suche ausgeloest wird.
-                        //   SollTempo == 0     -> es liegt gar kein Bewegungsbefehl an
-                        //   Sucht == 1         -> haengt in der Pfadsuche (dabei wird das Tempo genullt)
-                        //   Pfadpunkte == 2    -> Luftlinie, keine echte Route
-                        //   Pfadpunkte == -1   -> die Entity hat das Fragment gar nicht
-                        //   NaechsterWP gross  -> Wegpunkt unerreichbar, Einheit blockiert davor
-                        int32 PfadPunkte = -1;
-                        int32 PfadIndex = -1;
-                        int32 SuchtGerade = -1;
-                        float NaechsterWP = -1.f;
+                        // Now the path state is checked - the same signature as in the
+                        // chase finding: a degenerate path (2 points = straight line) leads the
+                        // unit against geometry without a new search being triggered.
+                        //   TargetSpeed == 0     -> there is no move command at all
+                        //   Searching == 1       -> stuck in pathfinding (speed is zeroed there)
+                        //   PathPoints == 2      -> straight line, no real route
+                        //   PathPoints == -1     -> the entity does not have the fragment at all
+                        //   NextWP large         -> waypoint unreachable, unit blocked before it
+                        int32 PathPoints = -1;
+                        int32 PathIndex = -1;
+                        int32 SearchesStraight = -1;
+                        float NextWP = -1.f;
                         if (PathList.Num() > i)
                         {
                             const FUnitNavigationPathFragment& Nav = PathList[i];
-                            SuchtGerade = Nav.bIsPathfindingInProgress ? 1 : 0;
-                            PfadIndex = Nav.CurrentPathPointIndex;
+                            SearchesStraight = Nav.bIsPathfindingInProgress ? 1 : 0;
+                            PathIndex = Nav.CurrentPathPointIndex;
                             if (Nav.CurrentPath.IsValid())
                             {
-                                const TArray<FNavPathPoint>& Punkte = Nav.CurrentPath->GetPathPoints();
-                                PfadPunkte = Punkte.Num();
-                                if (Punkte.IsValidIndex(Nav.CurrentPathPointIndex))
+                                const TArray<FNavPathPoint>& PointList = Nav.CurrentPath->GetPathPoints();
+                                PathPoints = PointList.Num();
+                                if (PointList.IsValidIndex(Nav.CurrentPathPointIndex))
                                 {
-                                    NaechsterWP = FVector::Dist2D(Jetzt, Punkte[Nav.CurrentPathPointIndex].Location);
+                                    NextWP = FVector::Dist2D(NowSeconds, PointList[Nav.CurrentPathPointIndex].Location);
                                 }
                             }
                             else
                             {
-                                PfadPunkte = 0;
+                                PathPoints = 0;
                             }
                         }
 
-                        UE_LOG(LogTemp, Warning,
+                        UE_LOG(LogRTSMass, Warning,
                             TEXT("[ResourceStall] bei (%.0f, %.0f) DistRessource=%.0f Ankunftsradius=%.0f SollTempo=%.0f Schaltet=%d Pfadpunkte=%d Index=%d NaechsterWP=%.0f Sucht=%d"),
-                            Jetzt.X, Jetzt.Y, DistanceToTargetCenter,
+                            NowSeconds.X, NowSeconds.Y, DistanceToTargetCenter,
                             WorkerStatsFrag.ResourceArrivalDistance,
                             MoveTarget.DesiredSpeed.Get(),
                             AIState.SwitchingState ? 1 : 0,
-                            PfadPunkte, PfadIndex, NaechsterWP, SuchtGerade);
+                            PathPoints, PathIndex, NextWP, SearchesStraight);
 
-                        // --- Eingriff: die Ankunft kann geometrisch unmoeglich geworden sein ---
+                        // --- Intervention: arrival may have become geometrically impossible ---
                         //
-                        // Gemessen ueber 2 Laeufe, 106 Meldungen: von den 59 Faellen unter 1000
-                        // Einheiten Abstand standen 34 nachweislich am ENDE ihres Pfades und 36
-                        // direkt an ihrem naechsten Wegpunkt; der Bewegungsbefehl lag dabei IMMER
-                        // an (SollTempo nie 0) und keiner haing in der Pfadsuche. Medianabstand
-                        // 294 bei einem Ankunftsradius von 125.
+                        // Measured over 2 runs, 106 reports: of the 59 cases below 1000
+                        // units distance 34 provably stood at the END of their path and 36
+                        // directly at their next waypoint; the move command was ALWAYS
+                        // active (TargetSpeed never 0) and none was stuck in pathfinding. Median distance
+                        // 294 with an arrival radius of 125.
                         //
-                        // Das ist ein Deadlock zwischen zwei verschiedenen Ankunftskriterien:
-                        //   UnitMovementProcessor.cpp:488  haelt den Arbeiter fuer angekommen,
-                        //     sobald er MoveTarget.Center erreicht - und Center ist auf das Ende
-                        //     des BEGEHBAREN Pfades geklemmt (dort Zeile 726). Er setzt den Pfad
-                        //     zurueck und plant nicht neu (if/else-if).
-                        //   dieser Prozessor  wartet auf ResourcePosition +/- ResourceArrivalDistance,
-                        //     also auf den ECHTEN Knoten.
-                        // Reicht das Navmesh nicht bis auf 125 an den Knoten heran, widersprechen
-                        // sich beide dauerhaft: der Laeufer ist fertig, der Zustandsautomat wartet
-                        // ewig. Der Arbeiter steht bis zum Spielende.
+                        // This is a deadlock between two different arrival criteria:
+                        //   UnitMovementProcessor.cpp:488  considers the worker arrived
+                        //     as soon as he reaches MoveTarget.Center - and Center is clamped to the end
+                        //     of the WALKABLE path (line 726 there). It resets the path
+                        //     and does not replan (if/else-if).
+                        //   this processor  waits for ResourcePosition +/- ResourceArrivalDistance,
+                        //     i.e. for the REAL node.
+                        // If the navmesh does not reach within 125 of the node, the two contradict
+                        // each other permanently: the mover is done, the state machine waits
+                        // forever. The worker stands until the game ends.
                         //
-                        // Deshalb: steht er am Pfadende und ist der Rest nur noch eine bekannte
-                        // Restdistanz, gilt er als angekommen. Der Eingriff sitzt bewusst INNERHALB
-                        // des Stillstandszweigs - er kann also nur Arbeiter treffen, die bereits
-                        // 8 Sekunden ohne Fortschritt sind, und stoert den Normalbetrieb nicht.
-                        const bool bAmPfadende = (PfadPunkte <= 0) || (PfadIndex >= PfadPunkte - 1);
-                        const float Restschwelle = WorkerStatsFrag.ResourceArrivalDistance * StuckArrivalFactor;
+                        // Therefore: if he stands at the path end and the rest is only a known
+                        // remaining distance, he counts as arrived. The intervention deliberately sits INSIDE
+                        // the standstill branch - so it can only hit workers that already had
+                        // 8 seconds without progress, and does not disturb normal operation.
+                        const bool bAtPathEnd = (PathPoints <= 0) || (PathIndex >= PathPoints - 1);
+                        const float RemainderThreshold = WorkerStatsFrag.ResourceArrivalDistance * StuckArrivalFactor;
 
-                        if (bAmPfadende && !AIState.SwitchingState
-                            && DistanceToTargetCenter <= Restschwelle)
+                        if (bAtPathEnd && !AIState.SwitchingState
+                            && DistanceToTargetCenter <= RemainderThreshold)
                         {
                             AIState.SwitchingState = true;
                             StopMovement(MoveTarget, World);
 
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[ResourceReached] Ankunft am Pfadende anerkannt: Rest=%.0f Schwelle=%.0f Pfadpunkte=%d"),
-                                DistanceToTargetCenter, Restschwelle, PfadPunkte);
 
                             if (SignalSubsystem)
                             {
@@ -339,66 +337,55 @@ void UGoToResourceExtractionStateProcessor::ExecuteServer(FMassEntityManager& En
                             continue;
                         }
 
-                        // Die zweite Haelfte (47 von 106, Median 1436 Einheiten entfernt) bleibt
-                        // BEWUSST ohne Eingriff. Dort ist das Bild uneinheitlich - nur 13 am
-                        // Pfadende, 14 mit 4-Punkt- und 6 mit 9-Punkt-Pfaden - das sind ueberwiegend
-                        // Arbeiter, die wirklich unterwegs sind und blockiert werden, nicht solche
-                        // mit unmoeglicher Ankunft. Sie hier freizugeben hiesse, sie quer ueber die
-                        // Karte "ankommen" zu lassen. Erst messen, was sie blockiert.
-                        if (bAmPfadende && DistanceToTargetCenter > Restschwelle)
-                        {
-                            UE_LOG(LogTemp, Warning,
-                                TEXT("[ResourceUnreachable] am Pfadende, aber noch %.0f entfernt (Schwelle %.0f) - kein Eingriff"),
-                                DistanceToTargetCenter, Restschwelle);
-                        }
+                        // The second half (47 of 106, median 1436 units away) deliberately
+                        // stays WITHOUT intervention. The picture there is mixed - only 13 at the
+                        // path end, 14 with 4-point and 6 with 9-point paths - these are mostly
+                        // workers that really are on the way and get blocked, not ones
+                        // with impossible arrival. Releasing them here would mean letting them "arrive"
+                        // across the map. First measure what blocks them.
                     }
                 }
             }
 
-            // Bewegungsziel auffrischen - aber NUR bei wesentlicher Abweichung.
+            // Refresh the move target - but ONLY on substantial deviation.
             //
-            // Der Aufruf stand hier auskommentiert (und steht es im GoToBaseStateProcessor immer
-            // noch), weil `UpdateMoveTarget` intern `CreateNewAction` ausloest: jeden Takt
-            // aufgerufen startet er die Bewegung endlos neu und die Einheit kommt nie los - genau
-            // der Fehler, der bei Chase die Kampfeinheiten stillstehen liess.
-            // Ganz weglassen ist aber auch falsch: das Ziel wird dann nur EINMAL beim Betreten
-            // gesetzt, und wird der Arbeiter danach einer anderen Ressource zugewiesen, aendert
-            // sich ResourcePosition, MoveTarget.Center aber nicht. Gemessen am 2026-08-14:
-            // 8 von 19 Stall-Meldungen mit einem Bewegungsziel rund 1700 Einheiten NEBEN der
-            // Ressource - der Arbeiter lief zum alten Punkt und kam nie an.
-            // Die Toleranz loest beides: neu gesetzt wird nur, wenn das Ziel wirklich gewechselt hat.
-            // Geprueft wird gegen den zuletzt BEFOHLENEN Punkt, nicht gegen MoveTarget.Center.
+            // The call was commented out here (and still is in GoToBaseStateProcessor),
+            // because `UpdateMoveTarget` internally triggers `CreateNewAction`: called every tick
+            // it restarts the movement endlessly and the unit never gets going - exactly
+            // the bug that left the combat units standing still in chase.
+            // Omitting it entirely is also wrong: the target is then only set ONCE on entering,
+            // and if the worker is then assigned to another resource, ResourcePosition
+            // changes but MoveTarget.Center does not. Measured on 2026-08-14:
+            // 8 of 19 stall reports with a move target about 1700 units NEXT TO the
+            // resource - the worker walked to the old point and never arrived.
+            // The tolerance solves both: it is only re-set if the target really changed.
+            // It is checked against the last COMMANDED point, not against MoveTarget.Center.
             //
-            // Center taugt hier nicht als Gedaechtnis: der Server ueberschreibt es selbst mit dem
-            // Ende des gefundenen Pfades (UnitMovementProcessor.cpp:726), sobald der Pfad mehr als
-            // 10 Einheiten vor dem Ziel endet. Bei einem Ressourcenknoten ist das der Normalfall -
-            // er hat Kollision, der Pfad endet davor. Der Vergleich gegen Center misst deshalb den
-            // Abstand zum erreichbaren Punkt, findet ihn jeden Takt wieder zu gross und setzt das
-            // Ziel endlos neu. Das war die Ursache der Arbeiter, die auf der Stelle laufen:
-            // gemessen am 2026-08-14 feuerte [ResourceRetarget] fuer dieselben Ressourcenpositionen
-            // in JEDEM Frame, weil UpdateMoveTarget intern CreateNewAction ruft und die Bewegung
-            // damit endlos neu startet.
+            // Center is no good as memory here: the server overwrites it itself with the
+            // end of the found path (UnitMovementProcessor.cpp:726) as soon as the path ends
+            // more than 10 units before the target. For a resource node that is the normal case -
+            // it has collision, the path ends before it. Comparing against Center therefore measures the
+            // distance to the reachable point, finds it too large again every tick and re-sets the
+            // target endlessly. That was the cause of the workers running on the spot:
+            // measured on 2026-08-14 [ResourceRetarget] fired for the same resource positions
+            // in EVERY frame, because UpdateMoveTarget internally calls CreateNewAction and thus
+            // restarts the movement endlessly.
             //
-            // Gegen den befohlenen Punkt geprueft feuert die Korrektur genau dann, wofuer sie
-            // gedacht ist: wenn der Arbeiter einer ANDEREN Ressource zugewiesen wurde.
-            const bool bZielGewechselt =
+            // Checked against the commanded point, the correction fires exactly when it
+            // is meant to: when the worker was assigned to a DIFFERENT resource.
+            const bool bTargetChanged =
                 FVector::Dist2D(AIState.LastCommandedResourcePosition, WorkerStatsFrag.ResourcePosition) > WorkerRetargetTolerance;
 
-            if (!AIState.SwitchingState && bZielGewechselt)
+            if (!AIState.SwitchingState && bTargetChanged)
             {
-                const FVector Vorher = AIState.LastCommandedResourcePosition;
+                const FVector PreviousValue = AIState.LastCommandedResourcePosition;
 
                 UpdateMoveTarget(MoveTarget, WorkerStatsFrag.ResourcePosition, CombatStats.RunSpeed, World);
                 AIState.LastCommandedResourcePosition = WorkerStatsFrag.ResourcePosition;
 
-                // Zweite Zeile NACH dem Eingriff - die erste steht davor und konnte deshalb gar
-                // nicht zeigen, ob die Korrektur ueberhaupt ausgefuehrt wird. Genau daran ist die
-                // Bewertung in Runde 88 gescheitert.
-                UE_LOG(LogTemp, Warning,
-                    TEXT("[ResourceRetarget] Ziel neu gesetzt auf (%.0f, %.0f), vorher (%.0f, %.0f), Abweichung war %.0f"),
-                    WorkerStatsFrag.ResourcePosition.X, WorkerStatsFrag.ResourcePosition.Y,
-                    Vorher.X, Vorher.Y,
-                    FVector::Dist2D(Vorher, WorkerStatsFrag.ResourcePosition));
+                // Second line AFTER the intervention - the first one comes before it and therefore could
+                // not show at all whether the correction is even executed. That is exactly where
+                // the evaluation in round 88 failed.
             }
         }
     }); // End ForEachEntityChunk

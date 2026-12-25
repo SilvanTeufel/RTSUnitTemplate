@@ -1,6 +1,6 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-#include "Mass/Abilitys/MassDecalScalingProcessor.h"
+#include "Mass/Abilities/MassDecalScalingProcessor.h"
 #include "MassCommonFragments.h"
 #include "MassExecutionContext.h"
 #include "MassEntityView.h"
@@ -10,7 +10,7 @@
 #include "Characters/Unit/UnitBase.h"
 #include "Characters/Unit/BuildingBase.h"
 #include "Actors/EffectArea.h"
-#include "Mass/Abilitys/DecalScalingFragments.h"
+#include "Mass/Abilities/DecalScalingFragments.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 
 UMassDecalScalingProcessor::UMassDecalScalingProcessor()

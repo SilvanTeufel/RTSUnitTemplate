@@ -7,14 +7,14 @@
 #include "AbilityTemplateProcessor.generated.h"
 
 /**
- * Traegt die im AbilityChooser gewaehlten Faehigkeiten auf Einheiten nach, die erst spaeter
- * genug Punkte haben.
+ * Re-applies the abilities chosen in the AbilityChooser to units that only get enough points
+ * later.
  *
- * Laeuft bewusst langsam: die Vorlage aendert sich selten, und geprueft werden muss nur, ob
- * eine Einheit inzwischen Punkte hat. Alle paar Sekunden reicht dafuer voellig.
+ * Deliberately runs slowly: the template rarely changes, and it only needs checking whether
+ * a unit has points by now. Every few seconds is entirely enough for that.
  *
- * bRequiresGameThreadExecution ist an, weil hier GAS-Daten fremder Actor angefasst werden -
- * das ist derselbe Grund, aus dem der CurrentArchetype-Assert frueher zugeschlagen hat.
+ * bRequiresGameThreadExecution is on because GAS data of other actors is touched here -
+ * that is the same reason the CurrentArchetype assert used to hit.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UAbilityTemplateProcessor : public UMassProcessor
@@ -28,7 +28,7 @@ protected:
 	virtual void ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager) override;
 	virtual void Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) override;
 
-	/** Abstand zwischen zwei Durchlaeufen in Sekunden. */
+	/** Interval between two passes in seconds. */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate")
 	float ExecutionInterval = 5.f;
 

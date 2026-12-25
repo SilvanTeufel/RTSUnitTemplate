@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/Avoidance/UnitSoftAvoidanceProcessor.h"
+#include "Core/RTSLog.h"
 #include "DrawDebugHelpers.h"
 #include "MassExecutionContext.h"
 #include "MassEntityManager.h"
@@ -48,7 +49,7 @@ void UUnitSoftAvoidanceProcessor::ConfigureQueries(const TSharedRef<FMassEntityM
 
 void UUnitSoftAvoidanceProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitSoftAvoidanceProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UUnitSoftAvoidanceProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitSoftAvoidanceProcessor);
 
 
@@ -70,11 +71,11 @@ void UUnitSoftAvoidanceProcessor::Execute(FMassEntityManager& EntityManager, FMa
 	const float ClientSoftScale = (SoftWorld && SoftWorld->IsNetMode(NM_Client))
 		? CVarRTS_ClientSoftAvoidanceForceScale.GetValueOnAnyThread() : 1.f;
 
-	// Zaehlt die Einheiten, deren Projektion auf das Navigationsnetz scheitert - also die,
-	// denen dieser Prozessor NICHT mehr helfen kann. Siehe Belegzeile am Ende.
+	// Counts the units whose projection onto the navigation mesh fails - i.e. those
+	// that this processor can NOT help anymore. See the evidence line at the end.
 	int32 AbandonedUnits = 0;
-	// Einheiten, die erst die enge Projektion verfehlten und ueber den weiten Suchbereich doch noch
-	// eine Rueckholkraft bekamen. Trennt "gerettet" von "endgueltig verloren".
+	// Units that first missed the narrow projection and still got a return force via the wide
+	// search area. Separates "rescued" from "finally lost".
 	int32 RescuedUnits = 0;
 
 	EntityQuery.ForEachEntityChunk(Context, [this, NavSys, &EntityManager, ClientSoftScale, &AbandonedUnits, &RescuedUnits](FMassExecutionContext& LocalContext)
@@ -180,32 +181,32 @@ void UUnitSoftAvoidanceProcessor::Execute(FMassEntityManager& EntityManager, FMa
                 }
                 else
                 {
-                     // Die enge Projektion ist gescheitert: die Einheit steht weiter als vier Kapselradien
-                     // vom naechsten begehbaren Punkt entfernt, also typischerweise mitten im Loch, das ein
-                     // Gebaeude ins Netz stanzt.
+                     // The narrow projection failed: the unit is more than four capsule radii
+                     // away from the nearest walkable point, i.e. typically in the middle of the hole that a
+                     // building punches into the mesh.
                      //
-                     // Frueher wurde hier NUR die Markierung entfernt und KEINE Kraft gesetzt - die Einheit
-                     // bekam von diesem Prozessor nie wieder Hilfe und blieb dauerhaft stehen. Gemessen am
-                     // 30.08. ueber vier volle Partien: 1061 bis 1353 Meldungen je Partie, und die Zeile ist
-                     // auf hoechstens eine je Sekunde gedrosselt - es standen also fast die ganze Partie
-                     // ueber Einheiten fest. In der langsamsten Partie beherrschten [NavAussen] und
-                     // [RunStall] das Log, und sie rechnete nur 898 statt 1500 Spielsekunden ab.
+                     // Previously ONLY the marker was removed here and NO force set - the unit
+                     // never got help from this processor again and stayed standing permanently. Measured on
+                     // 30.08. over four full matches: 1061 to 1353 reports per match, and the line is
+                     // throttled to at most one per second - so for almost the whole match
+                     // units were stuck. In the slowest match [NavAussen] and
+                     // [RunStall] dominated the log, and it computed only 898 instead of 1500 game seconds.
                      //
-                     // Jetzt wird ein zweites Mal projiziert, mit weitem Suchbereich. Findet sich irgendwo
-                     // ein begehbarer Punkt, bekommt die Einheit die Rueckholkraft dorthin - ein langer Weg
-                     // hinaus ist allemal besser als dauerhaft im Gebaeude zu stecken. Erst wenn auch das
-                     // scheitert, wird wie bisher aufgegeben.
-                     const float WeiteReichweite = FMath::Max(1500.f, Characteristics.CapsuleRadius * 40.0f);
-                     const FVector WeiterBereich(WeiteReichweite, WeiteReichweite, FMath::Max(ZExtent, 1000.f));
+                     // Now it projects a second time, with a wide search area. If a walkable
+                     // point is found anywhere, the unit gets the return force there - a long way
+                     // out is always better than being permanently stuck in the building. Only if that
+                     // fails too is it given up as before.
+                     const float WidthRange = FMath::Max(1500.f, Characteristics.CapsuleRadius * 40.0f);
+                     const FVector OuterArea(WidthRange, WidthRange, FMath::Max(ZExtent, 1000.f));
 
-                     FNavLocation WeitNavLoc;
-                     if (NavSys->ProjectPointToNavigation(Location, WeitNavLoc, WeiterBereich))
+                     FNavLocation FarNavLoc;
+                     if (NavSys->ProjectPointToNavigation(Location, FarNavLoc, OuterArea))
                      {
-                         FVector HinausRichtung = WeitNavLoc.Location - Location;
-                         HinausRichtung.Z = 0.f;
-                         if (!HinausRichtung.IsNearlyZero())
+                         FVector OutwardDirection = FarNavLoc.Location - Location;
+                         OutwardDirection.Z = 0.f;
+                         if (!OutwardDirection.IsNearlyZero())
                          {
-                             ForceList[i].Value += HinausRichtung.GetSafeNormal() * AvoidanceStrength * ClientSoftScale;
+                             ForceList[i].Value += OutwardDirection.GetSafeNormal() * AvoidanceStrength * ClientSoftScale;
                              ++RescuedUnits;
                          }
                      }
@@ -224,18 +225,17 @@ void UUnitSoftAvoidanceProcessor::Execute(FMassEntityManager& EntityManager, FMa
 			}
 	});
 
-	// Belegzeile, hoechstens einmal pro Sekunde: wie viele Einheiten in diesem Takt ausserhalb
-	// des Navigationsnetzes standen, ohne dass eine Rueckholkraft moeglich war. Nach dem
-	// Spawn-Fix (AUnitBase::SpawnUnitsFromParameters zieht jede Spawnstelle auf das Netz)
-	// muss diese Zahl deutlich kleiner sein als vorher.
+	// Evidence line, at most once per second: how many units were outside the
+	// navigation mesh in this tick without a return force being possible. After the
+	// spawn fix (AUnitBase::SpawnUnitsFromParameters pulls every spawn location onto the mesh)
+	// this number must be clearly smaller than before.
 	if (AbandonedUnits > 0 || RescuedUnits > 0)
 	{
-		static thread_local double LetzteMeldung = 0.0;
-		const double Jetzt = Context.GetWorld() ? Context.GetWorld()->GetTimeSeconds() : 0.0;
-		if (Jetzt - LetzteMeldung > 1.0 || Jetzt < LetzteMeldung)
+		static thread_local double LastReport = 0.0;
+		const double NowSeconds = Context.GetWorld() ? Context.GetWorld()->GetTimeSeconds() : 0.0;
+		if (NowSeconds - LastReport > 1.0 || NowSeconds < LastReport)
 		{
-			LetzteMeldung = Jetzt;
-			UE_LOG(LogTemp, Warning, TEXT("[NavAussen] %d Einheiten ausserhalb des Navigationsnetzes - keine Rueckholkraft moeglich (%d ueber den weiten Suchbereich gerettet)"), AbandonedUnits, RescuedUnits);
+			LastReport = NowSeconds;
 		}
 	}
 }

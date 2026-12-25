@@ -55,12 +55,12 @@ private:
 	void SyncPatrol(const AUnitBase& Unit, FMassPatrolFragment& PatrolFragment, FMassEntityManager& EntityManager, FMassEntityHandle EntityHandle);
 
 	/**
-	 * Faehrt auf dem CLIENT das vom Server gewuerfelte Patrouillenziel nach.
+	 * Follows on the CLIENT the patrol target rolled by the server.
 	 *
-	 * UPatrolRandomStateProcessor laeuft mit `Server | Standalone` - auf dem Client verarbeitet
-	 * niemand das PatrolRandom-Tag, die Einheit bleibt stehen. Alles ausser dem Ziel ist dort
-	 * vorhanden. Der Server waehlt den Punkt allein und legt ihn auf
-	 * AMassUnitBase::PatrolTargetLocation ab; hier wird nur gefolgt.
+	 * UPatrolRandomStateProcessor runs with `Server | Standalone` - on the client nobody
+	 * processes the PatrolRandom tag, so the unit stands still. Everything except the target is
+	 * there. The server chooses the point alone and stores it in
+	 * AMassUnitBase::PatrolTargetLocation; here it is only followed.
 	 */
 	void SyncClientPatrolTarget(const AUnitBase& Unit, FMassMoveTargetFragment& MoveTarget,
 		FMassAIStateFragment& StateFrag, const FMassCombatStatsFragment& Stats);

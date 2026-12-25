@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass//LookAtProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassActorSubsystem.h"
 #include "MassExecutionContext.h"
@@ -12,11 +13,11 @@
 /*
 ULookAtProcessor::ULookAtProcessor(): EntityQuery()
 {
-	// Sollte laufen, nachdem Ziele gesetzt wurden, aber bevor/während Bewegung/Angriff relevant wird
-	ExecutionOrder.ExecuteInGroup = UE::Mass::ProcessorGroupNames::Movement; // Oder ::Behavior, je nach Präferenz
-	ProcessingPhase = EMassProcessingPhase::PrePhysics; // Rotation vor der Physik berechnen? Oder PostPhysics? Testen!
+	// Should run after targets have been set, but before/while movement/attack becomes relevant
+	ExecutionOrder.ExecuteInGroup = UE::Mass::ProcessorGroupNames::Movement; // Or ::Behavior, depending on preference
+	ProcessingPhase = EMassProcessingPhase::PrePhysics; // Compute rotation before physics? Or PostPhysics? Test!
 	bAutoRegisterWithProcessingPhases = true;
-	// Normalerweise nicht auf GameThread beschränkt, es sei denn, es gibt spezifische Gründe
+	// Normally not restricted to the GameThread unless there are specific reasons
 	// bRequiresGameThreadExecution = false;
     bRequiresGameThreadExecution = true;
 }
@@ -43,7 +44,7 @@ void ULookAtProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& En
     
 	EntityQuery.AddTagRequirement<FMassStateAttackTag>(EMassFragmentPresence::Any);
 	EntityQuery.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::Any);
-	// Schließe tote oder pausierte Einheiten aus (optional, je nach gewünschtem Verhalten)
+	// Exclude dead or paused units (optional, depending on the desired behaviour)
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	// EntityQuery.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::None);
 
@@ -54,7 +55,7 @@ void ULookAtProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& En
 void ULookAtProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/ULookAtProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/ULookAtProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(ULookAtProcessor);
 
  
@@ -86,7 +87,7 @@ void ULookAtProcessor::Execute(FMassEntityManager& EntityManager, FMassExecution
         TArrayView<FTransformFragment> TransformList = ChunkContext.GetMutableFragmentView<FTransformFragment>();
             const TConstArrayView<FMassAgentCharacteristicsFragment> CharList = ChunkContext.GetFragmentView<FMassAgentCharacteristicsFragment>();
 
-            //UE_LOG(LogTemp, Log, TEXT("ULookAtProcessor NumEntities: %d"), NumEntities);
+            //UE_LOG(LogRTSMass, Log, TEXT("ULookAtProcessor NumEntities: %d"), NumEntities);
         for (int32 i = 0; i < NumEntities; ++i)
         {
             const FMassAITargetFragment& TargetFrag = TargetList[i];
@@ -129,24 +130,24 @@ void ULookAtProcessor::Execute(FMassEntityManager& EntityManager, FMassExecution
             FVector ActorLocation = MassTransform.GetLocation(); // Actor->GetActorLocation();
 
 
-            // HOEHENVERSATZ IMMER AUS DER KAPSEL, AUCH FUER ISM-EINHEITEN.
+            // HEIGHT OFFSET ALWAYS FROM THE CAPSULE, FOR ISM UNITS TOO.
             //
-            // Hier stand fuer den ISM-Zweig `InstanceScale.Z / 2` - das ist die halbe SKALIERUNG,
-            // nicht die halbe Hoehe. Weiter unten wird damit ActorLocation.Z = Boden + Versatz
-            // gerechnet und in Zeile ~202 ins FTransformFragment geschrieben.
+            // The ISM branch used to have `InstanceScale.Z / 2` here - that is half the SCALE,
+            // not half the height. Further below ActorLocation.Z = ground + offset is computed
+            // with it and written into the FTransformFragment at line ~202.
             //
-            // GEMESSEN am 22.09.2026 auf Level_6_Survive (rts.massz.dump): Singularian_Base steht
-            // auf Boden 512.1 mit Kapselhalbhoehe 200.0, der Aktor also auf 712.1. PositionedTransform
-            // hielt korrekt 712.1, das FTransformFragment dagegen 521.3 = 512.1 + 9.2 - und 9.2 ist
-            // genau die halbe ISM-Skalierung. Bei Skalierung 1 landet der Wert praktisch auf dem
-            // blanken Boden; das sind die gemessenen Abweichungen von -199 (eine volle Kapselhalbhoehe).
+            // MEASURED on 22.09.2026 on Level_6_Survive (rts.massz.dump): Singularian_Base stands
+            // on ground 512.1 with capsule half height 200.0, so the actor at 712.1. PositionedTransform
+            // correctly held 712.1, the FTransformFragment however 521.3 = 512.1 + 9.2 - and 9.2 is
+            // exactly half the ISM scale. At scale 1 the value lands practically on the
+            // bare ground; these are the measured deviations of -199 (one full capsule half height).
             //
-            // GetMassActorLocation liest das FTransformFragment ZUERST. Dadurch schlug der Fehler auf
-            // alles durch, was die Mass-Position liest: Vorschauflaeche der Extension, Hoverpunkt,
-            // EnergyWall-Sockel, BuildArea auf Highground.
+            // GetMassActorLocation reads the FTransformFragment FIRST. So the error showed up in
+            // everything that reads the Mass position: extension preview area, hover point,
+            // EnergyWall base, BuildArea on highground.
             //
-            // Dieselbe Formel steht in ActorTransformSyncProcessor::HandleGroundAndHeight bereits
-            // AUSKOMMENTIERT und ist dort durch die Kapselhalbhoehe ersetzt - hier war sie stehengeblieben.
+            // The same formula is already COMMENTED OUT in ActorTransformSyncProcessor::HandleGroundAndHeight
+            // and replaced by the capsule half height there - here it had been left in place.
             float HeightOffset;
 
             if (UnitBase->bUseSkeletalMovement)

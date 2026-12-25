@@ -1,5 +1,6 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/States/CastingStateProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassExecutionContext.h"
 #include "MassSignalSubsystem.h"
@@ -11,7 +12,7 @@
 #include "MassEntitySubsystem.h"
 #include "MassEntityManager.h"
 #include "MassCommonFragments.h"
-#include "MassActorSubsystem.h"   // FMassActorFragment - nur fuer die Casting-Haenger-Diagnose
+#include "MassActorSubsystem.h"   // FMassActorFragment - only for the casting-stuck diagnostic
 #include "ProfilingDebugging/CsvProfiler.h"
 
 
@@ -28,14 +29,14 @@ UCastingStateProcessor::UCastingStateProcessor(): EntityQuery()
 void UCastingStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
 	EntityQuery.Initialize(EntityManager);
-	EntityQuery.AddTagRequirement<FMassStateCastingTag>(EMassFragmentPresence::All); // Nur für Entities in diesem Zustand
+	EntityQuery.AddTagRequirement<FMassStateCastingTag>(EMassFragmentPresence::All); // Only for entities in this state
 
-	// Benötigte Fragmente:
-	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite);     // Timer lesen/schreiben
-	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);   // CastTime lesen
-	EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadWrite);     // Rotate flag setzen/zurücksetzen
-	// Nur fuer die Casting-Haenger-Diagnose (Name und Team der Einheit). Optional, damit die
-	// Query weiterhin jede Entity trifft.
+	// Required fragments:
+	EntityQuery.AddRequirement<FMassAIStateFragment>(EMassFragmentAccess::ReadWrite);     // Read/write timer
+	EntityQuery.AddRequirement<FMassCombatStatsFragment>(EMassFragmentAccess::ReadOnly);   // Read CastTime
+	EntityQuery.AddRequirement<FMassAITargetFragment>(EMassFragmentAccess::ReadWrite);     // Set/reset rotate flag
+	// Only for the casting-stuck diagnostic (name and team of the unit). Optional so the
+	// query still matches every entity.
 	EntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 
     EntityQuery.AddTagRequirement<FMassStateGoToBuildTag>(EMassFragmentPresence::None);
@@ -45,7 +46,7 @@ void UCastingStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
     EntityQuery.AddTagRequirement<FMassStateGoToBaseTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassStateGoToResourceExtractionTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassStateResourceExtractionTag>(EMassFragmentPresence::None);
-	// Schließe tote Entities aus
+	// Exclude dead entities
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassStateAttackTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassStatePauseTag>(EMassFragmentPresence::None);
@@ -81,7 +82,7 @@ void UCastingStateProcessor::BeginDestroy()
 void UCastingStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UCastingStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UCastingStateProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UCastingStateProcessor);
 
     // QUICK_SCOPE_CYCLE_COUNTER(STAT_UCastingStateProcessor_Execute);
@@ -267,7 +268,7 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
         auto StateList = ChunkContext.GetMutableFragmentView<FMassAIStateFragment>();
         const auto StatsList = ChunkContext.GetFragmentView<FMassCombatStatsFragment>();
         auto TargetList = ChunkContext.GetMutableFragmentView<FMassAITargetFragment>();
-        const auto ActorList = ChunkContext.GetFragmentView<FMassActorFragment>();   // optional, kann leer sein
+        const auto ActorList = ChunkContext.GetFragmentView<FMassActorFragment>();   // optional, can be empty
 
         for (int32 i = 0; i < NumEntities; ++i)
         {
@@ -305,16 +306,16 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             // 3. Increment cast timer. This modification stays here.
             StateFrag.StateTimer += ExecutionInterval;
 
-            // REINE DIAGNOSE, kein Eingriff - Nutzerpunkt 8 (BroodHive haengt im Casting).
+            // PURE DIAGNOSTIC, no intervention - user point 8 (BroodHive stuck in casting).
             //
-            // Der Ausstieg unten haengt an `StateTimer >= CastTime`. Drei Dinge koennen das
-            // verhindern, und sie brauchen verschiedene Korrekturen:
-            //   (1) jemand setzt StateTimer zurueck   -> StateTimer bleibt klein, CastDiagTimer waechst
-            //   (2) EndCast feuert, wirkt aber nicht  -> BEIDE wachsen ueber CastTime hinaus
-            //   (3) CastTime ist schlicht zu gross    -> sieht man direkt am geloggten Wert
-            // `CastDiagTimer` ist deshalb bewusst ein EIGENER Zaehler - StateTimer ist ja der
-            // Verdaechtige und taugt nicht als Referenz fuer sich selbst.
-            // Ein Rueckgang von StateTimer gilt als neuer Cast und setzt die Diagnose zurueck.
+            // The exit below depends on `StateTimer >= CastTime`. Three things can
+            // prevent that, and they need different fixes:
+            //   (1) someone resets StateTimer          -> StateTimer stays small, CastDiagTimer grows
+            //   (2) EndCast fires but has no effect    -> BOTH grow beyond CastTime
+            //   (3) CastTime is simply too large       -> visible directly in the logged value
+            // `CastDiagTimer` is therefore deliberately its OWN counter - StateTimer is the
+            // suspect after all and does not work as a reference for itself.
+            // A decrease of StateTimer counts as a new cast and resets the diagnostic.
             if (StateFrag.CastDiagLastStateTimer >= 0.f
                 && StateFrag.StateTimer < StateFrag.CastDiagLastStateTimer)
             {
@@ -324,12 +325,12 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             StateFrag.CastDiagLastStateTimer = StateFrag.StateTimer;
             StateFrag.CastDiagTimer += ExecutionInterval;
 
-            // Schwelle RELATIV zur eigenen Cast-Zeit, nicht absolut.
+            // Threshold RELATIVE to the own cast time, not absolute.
             //
-            // Zuerst stand hier fest 15 s - und genau 15 s ist die regulaere CastTime vieler
-            // Gebaeude. Die Zeile meldete daraufhin 111 "Haenger", die in Wahrheit normale,
-            // gerade fertig gewordene Casts waren (StateTimer=15.0 CastTime=15.0). Eine
-            // absolute Schwelle kann einen Haenger nicht von einem langen Cast unterscheiden.
+            // At first a fixed 15 s was here - and exactly 15 s is the regular CastTime of many
+            // buildings. The line then reported 111 "stuck" cases which in truth were normal
+            // casts that had just finished (StateTimer=15.0 CastTime=15.0). An
+            // absolute threshold cannot tell a stuck cast from a long one.
             if (StateFrag.CastDiagTimer >= StatsFrag.CastTime + 10.f && !StateFrag.bCastDiagReported)
             {
                 StateFrag.bCastDiagReported = true;
@@ -343,9 +344,6 @@ void UCastingStateProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
                         if (const AUnitBase* U = Cast<AUnitBase>(A)) Team = U->TeamId;
                     }
                 }
-                UE_LOG(LogTemp, Warning,
-                    TEXT("[CastHaenger] %s Team=%d StateTimer=%.1f CastTime=%.1f ImCastSeit=%.1f"),
-                    *Name, Team, StateFrag.StateTimer, StatsFrag.CastTime, StateFrag.CastDiagTimer);
             }
 
             if (SignalSubsystem)

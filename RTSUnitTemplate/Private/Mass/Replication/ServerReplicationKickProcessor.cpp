@@ -2,6 +2,7 @@
 
 
 #include "Mass/Replication/ServerReplicationKickProcessor.h"
+#include "Core/RTSLog.h"
 
 #include "MassCommonFragments.h"
 #include "MassEntityManager.h"
@@ -73,9 +74,9 @@ static TAutoConsoleVariable<int32> CVarRTS_ServerKick_ProcessCleanChunks(
 	TEXT("Process chunks even when signature unchanged (0=skip clean chunks, 1=process anyway). Default 1 to ensure tag-only changes replicate."),
 	ECVF_Default);
 
-// Sicherheitsnetz: auch Einheiten ohne erkannte Aenderung gehen spaetestens nach RefreshSeconds einmal durch den
-// Replikator. Der vergleicht selbst mit dem zuletzt gesendeten Stand und sendet nur echte Unterschiede - kostet
-// also nur CPU, keine Bandbreite, und faengt alles ab, was die Signatur unten nicht kennt.
+// Safety net: units without a detected change also go through the replicator once after RefreshSeconds at the latest.
+// The replicator itself compares with the last sent state and only sends real differences - so it costs
+// only CPU, no bandwidth, and catches everything the signature below does not know about.
 static TAutoConsoleVariable<float> CVarRTS_ServerKick_RefreshSeconds(
 	TEXT("net.RTS.ServerReplicationKick.RefreshSeconds"),
 	2.0f,
@@ -101,13 +102,13 @@ static TAutoConsoleVariable<int32> CVarRTS_ServerKick_ReRegisterMissing(
 				FVector Loc; uint16 P=0,Y=0,R=0; FVector Scale; uint32 TagBits = 0u;
 				float Health = 0.f; float Shield = 0.f;
 				uint8 FireCounter = 0; uint32 TargetNetID = 0;
-				// Bewegungsauftrag: neuer Befehl oder neues Tempo (Formationsregler) muss raus, auch bevor
-				// sich die Position merklich aendert.
+				// Movement order: a new command or new speed (formation controller) has to go out, even before
+				// the position changes noticeably.
 				FVector MoveCenter = FVector::ZeroVector; float MoveSpeed = 0.f; uint16 MoveActionID = 0;
-				// Was der Replikator sonst noch sendet und sich auch im Stand aendern kann: Unsichtbarkeit,
-				// HoldPosition, CanAttack/CanMove, Zielerfassung, Animation, Effekte, Faehigkeitsziel.
+				// What else the replicator sends and can change while standing: invisibility,
+				// HoldPosition, CanAttack/CanMove, target acquisition, animation, effects, ability target.
 				uint32 StateBits = 0u; FVector AbilityLoc = FVector::ZeroVector; uint32 RunAnimData = 0u;
-				// Zeitpunkt des letzten Durchgangs durch den Replikator (fuer das Sicherheitsnetz)
+				// Time of the last pass through the replicator (for the safety net)
 				double SentTime = 0.0;
 				
 				// Optional: track uncritical data hash to detect changes without full replication? 
@@ -248,7 +249,7 @@ void UServerReplicationKickProcessor::ConfigureQueries(const TSharedRef<FMassEnt
 void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
 
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UServerReplicationKickProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UServerReplicationKickProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UServerReplicationKickProcessor);
 
 	if (bSkipReplication) return;
@@ -332,8 +333,6 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 					});
 
 					GS->bStartupFreezeReleased = true;
-					UE_LOG(LogTemp, Log, TEXT("ServerKick: Startup freeze released for all units (MatchStartTime reached or skipped. Mode=%d, PC=%d, MatchStartTime=%.2f)."), 
-						(int32)World->GetNetMode(), World->GetNumPlayerControllers(), GS->MatchStartTime);
 				}
 			}
 		}
@@ -434,10 +433,6 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 	RTSReplicationBootstrap::RegisterForWorld(*World);
 	if (!LODSub || !RepSub)
 	{
-		if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 2)
-		{
-			UE_LOG(LogTemp, Log, TEXT("ServerKick: Waiting for subsystems (LOD=%p Rep=%p)"), LODSub, RepSub);
-		}
 		return;
 	}
 
@@ -447,7 +442,7 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 	{
 		if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 1)
 		{
-			//UE_LOG(LogTemp, Log, TEXT("ServerKick: Init in world %s. LODSub=%p RepSub=%p"), *World->GetName(), LODSub, RepSub);
+			//UE_LOG(LogRTSMass, Log, TEXT("ServerKick: Init in world %s. LODSub=%p RepSub=%p"), *World->GetName(), LODSub, RepSub);
 		}
 		GLoggedInit.Add(World);
 	}
@@ -462,17 +457,13 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 		const float GraceSeconds = CVarRTSUnitStartupRepGraceSeconds.GetValueOnGameThread();
 		GGraceEndByWorld.Add(World, Now + GraceSeconds);
 		GraceEndPtr = GGraceEndByWorld.Find(World);
-		if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 1)
-		{
-			UE_LOG(LogTemp, Log, TEXT("ServerKick: Startup replication grace enabled for %.2fs (world=%s)"), GraceSeconds, *World->GetName());
-		}
 	}
 	const bool bInGrace = (GraceEndPtr && Now < *GraceEndPtr);
 	if (!bInGrace && !GLoggedGraceEnd.Contains(World))
 	{
 		if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 1)
 		{
-			//UE_LOG(LogTemp, Log, TEXT("ServerKick: Startup replication grace ended (world=%s)"), *World->GetName());
+			//UE_LOG(LogRTSMass, Log, TEXT("ServerKick: Startup replication grace ended (world=%s)"), *World->GetName());
 		}
 		GLoggedGraceEnd.Add(World);
 	}
@@ -487,10 +478,6 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 			++ChunkCount;
 		});
 		// Verbose diagnostic: total eligible entities across all chunks for this tick
-		if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 2)
-		{
-			UE_LOG(LogTemp, Log, TEXT("ServerKick: Query eligible entities this tick: Total=%d across %d chunks"), QueryCount, ChunkCount);
-		}
 
 		// Only attempt legacy re-registration when explicitly enabled
 		if (CVarRTS_ServerKick_ReRegisterMissing.GetValueOnGameThread() != 0)
@@ -525,10 +512,6 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 
 				if (LiveCount > QueryCount)
 				{
-					if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 1)
-					{
-						UE_LOG(LogTemp, Warning, TEXT("ServerKick: Live Units (%d) exceed ReplicationQuery count (%d). Attempting re-register of missing units."), LiveCount, QueryCount);
-					}
 					UMassEntitySubsystem* EntitySubsystem = World->GetSubsystem<UMassEntitySubsystem>();
 					FMassEntityManager* EM = EntitySubsystem ? &EntitySubsystem->GetMutableEntityManager() : nullptr;
 					int32 Inserted = 0;
@@ -577,10 +560,6 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 											NewFragPtr->NetID = NetIDValue;
 											bHaveNetID = true;
 										}
-										if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 1)
-										{
-											UE_LOG(LogTemp, Warning, TEXT("ServerKick: Added FMassNetworkIDFragment for %s with NetID=%u"), *Unit->GetName(), NetIDValue.GetValue());
-										}
 									}
 								}
 							}
@@ -600,27 +579,22 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 					{
 						Reg->Registry.MarkArrayDirty();
 						Reg->ForceNetUpdate();
-						if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 1)
-						{
-							UE_LOG(LogTemp, Warning, TEXT("ServerKick: Inserted %d missing units into UnitRegistry (world=%s)"), Inserted, *World->GetName());
-						}
 					}
 				}
 			}
 		}
 		else if (CVarRTS_ServerKick_LogLevel.GetValueOnGameThread() >= 2)
 		{
-			UE_LOG(LogTemp, Log, TEXT("ServerKick: Re-register missing is disabled (net.RTS.ServerReplicationKick.ReRegisterMissing=0)"));
 		}
 	}
 
-	// Budget je Durchlauf (10 Hz): zaehlt nur Einheiten, die sich seit dem letzten Senden geaendert haben.
-	// Gemessen 07.10.2026: vorher verbrauchten stehende Einheiten das Budget mit (ganze 64er-Scheiben,
-	// geaendert oder nicht) - fahrende kamen beim Client nur alle 0,3-0,7 s an, einzelne erst nach 5 s.
+	// Budget per pass (10 Hz): only counts units that have changed since the last send.
+	// Measured 07.10.2026: before, standing units used up the budget too (whole 64-slices,
+	// changed or not) - driving ones only arrived at the client every 0.3-0.7 s, some only after 5 s.
 	const int32 MaxPerTick = FMath::Max(1, CVarRTS_ServerKick_MaxPerTick.GetValueOnGameThread());
 	int32 ProcessedThisTick = 0;
 
-	// Faire Reihenfolge: ging das Budget mitten in einem Chunk aus, beginnt der naechste Durchlauf dort.
+	// Fair order: if the budget ran out in the middle of a chunk, the next pass starts there.
 	int32 TotalChunksThisTick = 0;
 	EntityQuery.ForEachEntityChunk(Context, [&TotalChunksThisTick](FMassExecutionContext&){ ++TotalChunksThisTick; });
 	static TMap<const UWorld*, int32> GChunkStartIndexByWorld;
@@ -631,7 +605,7 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 	}
 	int32 ChunkWhereBudgetRanOut = INDEX_NONE;
 
-	// Schwellen wie im MassUnitReplicatorBase
+	// Thresholds as in MassUnitReplicatorBase
 	float LocThresh = 10.0f;
 	float AngleThresh = 5.0f;
 	float ScaleThresh = 0.02f;
@@ -639,7 +613,7 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 	if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("net.RTS.ServerRep.AngleThresholdDeg"))) AngleThresh = Var->GetFloat();
 	if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("net.RTS.ServerRep.ScaleThreshold"))) ScaleThresh = Var->GetFloat();
 
-	// Ohne Aenderungspruefung alles senden (Startphase oder per CVar erzwungen); das Budget gilt trotzdem.
+	// Send everything without change check (startup phase or forced via CVar); the budget still applies.
 	const bool bSendAll = (CVarRTS_ServerKick_ProcessCleanChunks.GetValueOnGameThread() != 0) || bInGrace;
 	const int32 KickLogLevel = CVarRTS_ServerKick_LogLevel.GetValueOnGameThread();
 	const float RefreshSeconds = CVarRTS_ServerKick_RefreshSeconds.GetValueOnGameThread();
@@ -689,10 +663,10 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 		const TConstArrayView<FMassVisualEffectFragment> VisualEffects = ChunkContext.GetFragmentView<FMassVisualEffectFragment>();
 		const TConstArrayView<FEffectAreaImpactFragment> Impacts = ChunkContext.GetFragmentView<FEffectAreaImpactFragment>();
 
-		// Tags gelten je Archetyp, also fuer den ganzen Chunk gleich: einmal statt je Einheit.
+		// Tags apply per archetype, so the same for the whole chunk: once instead of per unit.
 		const uint32 ChunkTagBits = BuildReplicatedTagBits(EntityManager, ChunkContext.GetEntity(0));
 
-		// Stabiler Schluessel je Chunk aus einigen NetIDs, fuer den Lesezeiger ueber Durchlaeufe hinweg.
+		// Stable key per chunk from a few NetIDs, for the read cursor across passes.
 		uint64 ChunkKey = 0x51ED27u;
 		auto AccHash = [&ChunkKey](uint32 V)
 		{
@@ -748,7 +722,7 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 				S.MoveActionID = MoveTargets[i].GetCurrentActionID();
 			}
 
-			// Dieselben Quellen wie UpdateReplicationBits/PackedBits im Replikator, nur als Vergleichswert.
+			// Same sources as UpdateReplicationBits/PackedBits in the replicator, only as comparison value.
 			uint32 Bits = 0u;
 			int32 Bit = 0;
 			auto Push = [&Bits, &Bit](bool bValue) { if (bValue) { Bits |= (1u << Bit); } ++Bit; };
@@ -793,7 +767,7 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 			}
 			if (RunAnims.Num() > 0)
 			{
-				// Dauer quantisiert wie im Replikator, Animationszustand darueber
+				// Duration quantized as in the replicator, animation state above it
 				S.RunAnimData = static_cast<uint32>(FMath::Clamp(RunAnims[i].Duration * 100.f, 0.f, 65535.f))
 					| (static_cast<uint32>(RunAnims[i].AnimationState.GetValue()) << 16);
 			}
@@ -801,7 +775,7 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 
 			const FSig* Prev = GLastSigByID.Find(NetIDs[i].NetID.GetValue());
 			bool bDirty = bSendAll || !Prev || !S.IsNearlyEqual(*Prev, LocThresh, AngleThresh, ScaleThresh);
-			// Sicherheitsnetz: lange nicht gepruefte Einheit einmal durch den Replikator schicken.
+			// Safety net: send a unit not checked for a long time through the replicator once.
 			if (!bDirty && RefreshSeconds > 0.f && RefreshedThisTick < RefreshMaxPerTick && (Now - Prev->SentTime) >= RefreshSeconds)
 			{
 				bDirty = true;
@@ -815,8 +789,8 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 			}
 		}
 
-		// Naechster Durchlauf beginnt hinter der zuletzt geprueften Einheit: was diesmal nicht mehr ins
-		// Budget passte, kommt dann zuerst dran.
+		// The next pass starts after the last checked unit: whatever did not fit into the budget
+		// this time comes first then.
 		Cursor = (Cursor + Scanned) % Num;
 		if (Scanned < Num)
 		{
@@ -838,24 +812,21 @@ void UServerReplicationKickProcessor::Execute(FMassEntityManager& EntityManager,
 				if (k > 0) { IdList += TEXT(", "); }
 				IdList += FString::Printf(TEXT("%u"), NetIDs[DirtyIndices[k]].NetID.GetValue());
 			}
-			UE_LOG(LogTemp, Log, TEXT("ServerReplicationKick: chunk %d entities, scanned %d, changed %d (budget used %d/%d). NetIDs: %s%s"),
-				Num, Scanned, DirtyIndices.Num(), ProcessedThisTick, MaxPerTick, *IdList, (DirtyIndices.Num() > MaxLog ? TEXT(" ...") : TEXT("")));
-			UE_LOG(LogTemp, Log, TEXT("ServerReplicationKick: chunk TagBits=0x%08x Tags=[%s]"), ChunkTagBits, *StringifyUnitTagBits(ChunkTagBits));
 		}
 
-		// Nur die geaenderten Einheiten an den Replikator geben.
+		// Only hand the changed units to the replicator.
 		ReplicationSliceControl::SetIndices(&DirtyIndices);
 		Replicator->ProcessClientReplication(ChunkContext, RepCtx);
 		ReplicationSliceControl::ClearSlice();
 
-		// Gesendeten Stand merken
+		// Remember the sent state
 		for (int32 k = 0; k < DirtyIndices.Num(); ++k)
 		{
 			GLastSigByID.FindOrAdd(NetIDs[DirtyIndices[k]].NetID.GetValue()) = DirtySigs[k];
 		}
 	};
 
-	// Ab ChunkStartIndex bis zum Ende, dann von vorn bis ChunkStartIndex.
+	// From ChunkStartIndex to the end, then from the start up to ChunkStartIndex.
 	int32 ChunkOrdinal = 0;
 	EntityQuery.ForEachEntityChunk(Context, [&](FMassExecutionContext& ChunkContext)
 	{

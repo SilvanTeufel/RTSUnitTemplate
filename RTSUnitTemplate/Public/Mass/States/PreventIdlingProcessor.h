@@ -16,27 +16,27 @@ struct FMassStateIdleTag;
 struct FMassStatePatrolIdleTag;
 
 /**
- * Holt herumstehende Einheiten zurueck auf Patrouille.
- *
- * Laeuft ausschliesslich ueber FMassPreventIdlingTag. Das Tag setzt
- * UMassActorBindingComponent beim Erzeugen der Entity, wenn die Spawn-Zeile
- * bPreventIdling gesetzt hat - ab Werk ist das aus, ein Projekt ohne diesen
- * Haken merkt von diesem Prozessor nichts.
- *
- * Es gibt zwei Wege in den Stillstand, und beide loesen sich nicht von allein:
- *  - PatrolIdle: die vorgeschriebene Standpause am Wegpunkt. Sie endet erst,
- *    wenn RandomPatrolMin/MaxIdleTime abgelaufen sind UND der Wuerfel gegen
- *    IdleChance faellt.
- *  - Idle: der Auffangzustand nach dem Kampf. Stirbt das Ziel waehrend einer
- *    Verfolgung, bleibt PlaceholderSignal auf Idle stehen und die Einheit
- *    wartet, bis zufaellig ein neuer Gegner in Sicht laeuft. Fuer diesen Fall
- *    existiert in IdleStateProcessor bereits bSetUnitsBackToPatrol - der Wert
- *    wird beim Binden aber fest auf false gesetzt und ist damit wirkungslos.
- *
- * Umgangen wird nichts: der Prozessor schickt dasselbe Signal PISwitcher, das
- * die Einheit im Normalfall selbst ausgeloest haette. Er kuerzt nur die
- * Wartezeit auf MaxIdleSeconds ab.
- */
+  * Brings units standing around back onto patrol.
+  *
+  * Runs exclusively via FMassPreventIdlingTag. The tag is set by
+  * UMassActorBindingComponent when creating the entity if the spawn row has
+  * bPreventIdling set - off by default, a project without this
+  * checkbox notices nothing of this processor.
+  *
+  * There are two ways into standstill, and neither resolves by itself:
+  *  - PatrolIdle: the prescribed standing pause at the waypoint. It only ends
+  *    once RandomPatrolMin/MaxIdleTime have elapsed AND the roll against
+  *    IdleChance falls.
+  *  - Idle: the fallback state after combat. If the target dies during a
+  *    chase, PlaceholderSignal stays on Idle and the unit
+  *    waits until a new enemy happens to walk into sight. For this case
+  *    IdleStateProcessor already has bSetUnitsBackToPatrol - but the value
+  *    is hard set to false on binding and is therefore without effect.
+  *
+  * Nothing is bypassed: the processor sends the same signal PISwitcher that
+  * the unit would have triggered itself in the normal case. It only shortens the
+  * waiting time to MaxIdleSeconds.
+  */
 UCLASS()
 class RTSUNITTEMPLATE_API UPreventIdlingProcessor : public UMassProcessor
 {
@@ -50,49 +50,49 @@ protected:
 	virtual void InitializeInternal(UObject& Owner, const TSharedRef<FMassEntityManager>& EntityManager) override;
 	virtual void Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context) override;
 
-	/** Taktung des Prozessors. */
+	/** Tick rate of the processor. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
 	float ExecutionInterval = 0.5f;
 
 	/**
-	 * Mindeststandzeit vor dem Eingriff, gemessen an FMassAIStateFragment::StateTimer.
-	 *
-	 * Steht bewusst auf 0. Der Timer wird bei jedem Eintritt in den Zustand
-	 * zurueckgesetzt, und die Einheiten wechseln im Gefecht so oft zwischen den
-	 * Zustaenden, dass er praktisch nie ueber Bruchteile einer Sekunde kommt.
-	 * Gemessen mit einem Wert von 1.5: jede einzelne gesehene Einheit fiel durch
-	 * diese Pruefung, das Feature war damit komplett wirkungslos. Wer hier etwas
-	 * groesser als 0 eintraegt, schaltet es also faktisch wieder ab.
-	 */
+	  * Minimum standing time before intervening, measured by FMassAIStateFragment::StateTimer.
+	  *
+	  * Deliberately set to 0. The timer is reset on every entry into the state,
+	  * and units in combat switch between states so often that it practically
+	  * never gets beyond fractions of a second.
+	  * Measured with a value of 1.5: every single seen unit fell through
+	  * this check, making the feature completely ineffective. Anyone entering
+	  * something greater than 0 here effectively switches it off again.
+	  */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate, meta = (ClampMin = "0.0"))
 	float MaxIdleSeconds = 0.f;
 
 	/**
-	 * Setzt PlaceholderSignal auf PatrolRandom.
-	 *
-	 * Ohne das behandelt der Prozessor nur das Symptom: die Einheit laeuft los,
-	 * faellt nach dem naechsten Kampf aber wieder in denselben Idle, weil der
-	 * Platzhalter dort stehengeblieben ist.
-	 */
+	  * Sets PlaceholderSignal to PatrolRandom.
+	  *
+	  * Without it the processor only treats the symptom: the unit starts walking,
+	  * but after the next fight falls back into the same Idle, because the
+	  * placeholder stayed there.
+	  */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
 	bool bRepairPlaceholderSignal = true;
 
-	/** Temporaer: schreibt alle 3 s eine Zeile "PREVIDLE ..." mit den Abbruchgruenden. */
+	/** Temporary: writes a line "PREVIDLE ..." with the abort reasons every 3 s. */
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = RTSUnitTemplate)
 	bool bDebugLog = false;
 
 private:
-	/** Standpause am Wegpunkt. */
+	/** Standing pause at the waypoint. */
 	FMassEntityQuery PatrolIdleQuery;
 
-	/** Auffangzustand nach dem Kampf. */
+	/** Fallback state after combat. */
 	FMassEntityQuery IdleQuery;
 
 	float TimeSinceLastRun = 0.0f;
 
 	void RunQuery(FMassEntityQuery& Query, FMassExecutionContext& Context);
 
-	// Diagnose: zaehlt pro Durchlauf, warum eine Einheit nicht angestossen wurde.
+	// Diagnostics: counts per pass why a unit was not nudged.
 	FString DbgReport() const;
 	float DbgLogAccu = 0.f;
 	int32 DbgSeen = 0;

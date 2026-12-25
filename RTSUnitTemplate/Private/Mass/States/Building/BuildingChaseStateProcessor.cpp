@@ -17,13 +17,13 @@ UBuildingChaseStateProcessor::UBuildingChaseStateProcessor(): EntityQuery()
 void UBuildingChaseStateProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
 	EntityQuery.Initialize(EntityManager);
-	EntityQuery.AddTagRequirement<FMassStateRunTag>(EMassFragmentPresence::All); // Nur Entities im Run-Zustand
+	EntityQuery.AddTagRequirement<FMassStateRunTag>(EMassFragmentPresence::All); // Only entities in the Run state
 
-	// Benötigte Fragmente:
-	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);       // Aktuelle Position lesen
-	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Ziel-Daten lesen, Stoppen erfordert Schreiben
+	// Required fragments:
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);       // Read the current position
+	EntityQuery.AddRequirement<FMassMoveTargetFragment>(EMassFragmentAccess::ReadWrite); // Read target data, stopping requires writing
 	
-	// Schließe tote Entities aus
+	// Exclude dead entities
 	EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
 	EntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
 
@@ -38,7 +38,7 @@ void UBuildingChaseStateProcessor::InitializeInternal(UObject& Owner, const TSha
 
 void UBuildingChaseStateProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UBuildingChaseStateProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible in the CSV as column Exclusive/UBuildingChaseStateProcessor.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UBuildingChaseStateProcessor);
 
 

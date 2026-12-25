@@ -26,20 +26,20 @@ struct FUnitNavigationPathFragment : public FMassFragment
 	bool bIsPathfindingInProgress = false;
 
 	/**
-	 * Weltzeit, ab der fuer diese Entitaet wieder eine Pfadsuche gestartet werden darf.
+	 * World time from which a path search may be started again for this entity.
 	 *
-	 * Hintergrund (19.08.): laesst sich das ZIEL nicht auf das Navigationsnetz projizieren, scheitert
-	 * FindPathSync mit einem gueltigen Pfadobjekt und NULL Punkten. Der Rueckruf uebernimmt nichts,
-	 * die Einheit bleibt ohne Pfad - und im naechsten Takt geht dieselbe Anfrage wieder raus. Zwei
-	 * unerreichbare Expansionsmarker im Testlevel kosteten so ~28500 Anfragen je Partie, waehrend die
-	 * betroffenen Arbeiter mit vollem Wunschtempo stillstanden.
+	 * Background (19.08.): if the TARGET cannot be projected onto the navigation mesh, FindPathSync
+	 * fails with a valid path object and ZERO points. The callback takes nothing over,
+	 * the unit stays without a path - and on the next tick the same request goes out again. Two
+	 * unreachable expansion markers in the test level cost ~28500 requests per match this way, while the
+	 * affected workers stood still at full desired speed.
 	 *
-	 * Bewusst eine ZEITLICHE Sperre und keine dauerhafte: das Netz aendert sich, wenn Gebaeude fallen
-	 * oder eine Energiewand verschwindet - ein einmal unerreichbares Ziel kann spaeter erreichbar sein.
-	 * Weltzeit und nicht `static`, damit die Sperre pro Welt gilt und einen PIE-Wechsel nicht ueberlebt.
+	 * Deliberately a TEMPORAL lock and not a permanent one: the mesh changes when buildings fall
+	 * or an energy wall disappears - a once unreachable target can become reachable later.
+	 * World time and not `static`, so the lock applies per world and does not survive a PIE switch.
 	 */
 	UPROPERTY()
-	float NaechsteSucheFruehestens = 0.f;
+	float EarliestNextSearch = 0.f;
 
 	/** Seconds the movement step has been clamped at a navmesh edge in a row (UUnitApplyMassMovementProcessor). */
 	float NavClampSeconds = 0.f;

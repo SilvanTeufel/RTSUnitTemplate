@@ -139,11 +139,11 @@ private:
 	FMassEntityQuery AirQuery;
 
 	/**
-	 * Wie weit in Schubrichtung geprueft wird, ob dort noch Navigationsnetz liegt (uu).
+	 * How far in push direction it is checked whether there is still navigation mesh (uu).
 	 *
-	 * Groesser = die Einheit wird frueher gestoppt, bleibt also weiter von Kanten entfernt.
-	 * Kleiner  = sie darf dichter an die Kante, wird aber spaeter gestoppt.
-	 * 0 schaltet die Pruefung ab und stellt das alte Verhalten her.
+	 * Larger  = the unit is stopped earlier, so it stays further away from edges.
+	 * Smaller = it may get closer to the edge, but is stopped later.
+	 * 0 disables the check and restores the old behaviour.
 	 */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Separation")
 	float SeparationNavLookahead = 120.f;

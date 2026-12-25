@@ -28,29 +28,29 @@ public:
 	float SoftAvoidanceZExtent = 5000.f;
 
 	// --------------------------------------------------------------------------------------------
-	// Patt-Aufloesung an Hindernissen.
+	// Deadlock resolution at obstacles.
 	//
-	// Gemessen am 29.08.2026 ueber 1130 Beobachtungen: 98 % der Einheiten, die trotz gesetzter
-	// Sollgeschwindigkeit nicht vom Fleck kommen, haben eine Ausweichkraft, die fast exakt gegen
-	// ihre Laufrichtung zeigt (mittlerer Kosinus -0,96) und mit Staerke 275 gegen Solltempo 450
-	// ausreicht, um die Bewegung zu neutralisieren. Beide gehen in dieselbe Summe
-	// (AccelInput + Ausweichkraft), also bleibt netto null - die Einheit tritt auf der Stelle,
-	// typischerweise vor einem Gebaeude auf dem Weg zur Basis oder zum Abbauplatz.
+	// Measured on 29.08.2026 over 1130 observations: 98 % of the units that do not move from the spot
+	// despite a set desired speed have an avoidance force pointing almost exactly against
+	// their running direction (mean cosine -0.96), and with strength 275 against desired speed 450
+	// it is enough to neutralise the movement. Both go into the same sum
+	// (AccelInput + avoidance force), so the net is zero - the unit treads water,
+	// typically in front of a building on the way to the base or to the extraction site.
 	//
-	// Die Korrektur laesst die STAERKE der Ausweichkraft unangetastet - Einheiten sollen weiterhin
-	// nicht in Hindernisse laufen - und dreht nur ihre RICHTUNG: der bremsende Anteil wird auf
-	// Bremsanteil gestutzt und seitlich umgelenkt, sodass die Einheit um das Hindernis herumlaeuft
-	// statt dagegen zu druecken.
+	// The correction leaves the STRENGTH of the avoidance force untouched - units should still
+	// not run into obstacles - and only rotates its DIRECTION: the braking share is trimmed to
+	// Bremsanteil and redirected sideways, so the unit walks around the obstacle
+	// instead of pushing against it.
 	// --------------------------------------------------------------------------------------------
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Ausweichen")
 	bool bTangentialAvoidance = true;
 
-	/** Anteil der frontal bremsenden Ausweichkraft, der erhalten bleibt. 0 = gar nicht bremsen. */
+	/** Share of the frontally braking avoidance force that is kept. 0 = do not brake at all. */
 	UPROPERTY(EditAnywhere, Category = "RTSUnitTemplate|Ausweichen", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float AvoidanceBrakeFactor = 0.25f;
 
-	/** Dreht eine bremsende Ausweichkraft seitlich um. Siehe Kommentar oben. */
-	FVector RedirectedAvoidanceForce(const FVector& Ausweichkraft, const FVector& Sollgeschwindigkeit, const FVector& Istgeschwindigkeit) const;
+	/** Rotates a braking avoidance force sideways. See comment above. */
+	FVector RedirectedAvoidanceForce(const FVector& EvadeForce, const FVector& TargetVelocity, const FVector& ActualVelocity) const;
 	
 protected:
 	virtual void ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager) override;
@@ -66,21 +66,21 @@ private:
 	void ExecuteServer(FMassEntityManager& EntityManager, FMassExecutionContext& Context);
 
 	// --------------------------------------------------------------------------------------------
-	// Standwache (Diagnose): letzte bekannte Position je Einheit mit Zeitstempel.
+	// Stand watch (diagnostics): last known position per unit with timestamp.
 	//
-	// Damit laesst sich zaehlen, wie viele Einheiten laenger stillstehen - auch solche ohne
-	// Bewegungswillen, die der Blockiert-Zaehler nicht sieht. Nur der Serverzweig schreibt hier,
-	// und der laeuft auf dem GameThread (bRequiresGameThreadExecution), also ohne Sperre.
+	// This lets you count how many units stand still longer - including those without
+	// intent to move, which the blocked counter does not see. Only the server branch writes here,
+	// and it runs on the GameThread (bRequiresGameThreadExecution), so without a lock.
 	// --------------------------------------------------------------------------------------------
 	struct FStationaryWatch
 	{
-		FVector Ort = FVector::ZeroVector;
-		double Zeitpunkt = 0.0;
+		FVector BuildingLocation = FVector::ZeroVector;
+		double Time = 0.0;
 	};
 	TMap<FMassEntityHandle, FStationaryWatch> StationaryWatches;
 
-	// Gebaeudeorte fuer die Abstandsmessung der Haenger. Einmal je Sekunde eingesammelt -
-	// ein TActorIterator je Takt waere zu teuer, und die Gebaeude bewegen sich nicht.
+	// Building locations for the distance measurement of the stuck units. Gathered once a second -
+	// a TActorIterator per tick would be too expensive, and the buildings do not move.
 	TArray<FVector> BuildingLocations;
 	double BuildingLocationsStamp = -1.0;
 };
