@@ -31,6 +31,10 @@ enum class EAirGroundAttackMode : uint8
 	GroundProjectileAirMelee UMETA(DisplayName = "Ground Projectile / Air Melee"),
 	/** Always melee. A flying unit descends to GroundAttackFlyHeight while it engages a ground target. */
 	MeleeDescendOnGround UMETA(DisplayName = "Melee / Descend On Ground Target"),
+	/** Flying and tall targets (TallTargetHeight): AirProjectileClass at the normal Range, fired from
+	 *  AirProjectileSpawnOffset. Every other ground target: ProjectileBaseClass at GroundAttackRange - the
+	 *  unit flies right over it and drops the shot (bomb run). */
+	AirProjectileGroundBomb UMETA(DisplayName = "Air/Tall Projectile / Ground Bomb Run"),
 };
 
 UCLASS()
@@ -44,7 +48,7 @@ public:
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	AUnitBase* FollowUnit = nullptr;
 
-	// Folgt mit Angriffsbefehl: greift Gegner nahe dem Anfuehrer an (FMassAITargetFragment::bFollowEngagesEnemies).
+	// Follows with attack command: attacks enemies near the leader (FMassAITargetFragment::bFollowEngagesEnemies).
 	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = RTSUnitTemplate)
 	bool bFollowAttacks = false;
 
@@ -182,11 +186,11 @@ protected:
 	virtual void BeginPlay() override;
 
 	/**
-	 * Nur fuer die Messung: Gegenstueck zu [EinheitAuf] in BeginPlay.
-	 * Destroyed() feuert garantiert genau EINMAL je Actor - anders als der
-	 * Signalweg ueber UUnitStateProcessor::HandleStartDead, der in Runde 120
-	 * fuer EIN totes Gebaeude ueber tausendmal ausgeloest hat und damit
-	 * Signalaufrufe statt Tode zaehlte. Vorbild ist ABuildingBase::Destroyed.
+	 * Only for measurement: counterpart to [EinheitAuf] in BeginPlay.
+	 * Destroyed() is guaranteed to fire exactly ONCE per actor - unlike the
+	 * signal path via UUnitStateProcessor::HandleStartDead, which in round 120
+	 * triggered over a thousand times for ONE dead building and thus
+	 * counted signal calls instead of deaths. The model is ABuildingBase::Destroyed.
 	 */
 	virtual void Destroyed() override;
 
@@ -241,6 +245,34 @@ public:
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	float GroundAttackFlyHeight = 150.f;
 
+	/** AirProjectileGroundBomb only: projectile against flying and tall targets (ProjectileBaseClass is the ground shot). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	TSubclassOf<AProjectile> AirProjectileClass;
+
+	/** AirProjectileGroundBomb only: extra spawn offset of AirProjectileClass (actor space, on top of the normal spawn
+	 *  point) - e.g. the mouth instead of the belly. Replicated to clients with the shot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
+	FVector AirProjectileSpawnOffset = FVector::ZeroVector;
+
+	/** AirProjectileGroundBomb only: a ground target at least this tall (cm: capsule / mesh bounds) is treated like a flying one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0"))
+	float TallTargetHeight = 800.f;
+
+	/** AirProjectileGroundBomb only: attack range against the other ground targets (bomb run - right over them). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate, meta = (ClampMin = "0"))
+	float GroundAttackRange = 0.f;
+
+	/** True for flying targets and for ground targets at least TallTargetHeight tall (actor data only, no Mass access). */
+	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
+	bool IsAirOrTallTarget(const AActor* Target) const;
+
+	/** Range attribute, or GroundAttackRange while AirProjectileGroundBomb chases a low ground target. */
+	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
+	float GetEffectiveAttackRange() const;
+
+	/** Projectile class for the current target (AirGroundAttackMode aware) and the extra spawn offset that goes with it. */
+	TSubclassOf<AProjectile> GetProjectileClassForCurrentTarget(FVector& OutSpawnOffset) const;
+
 	/** True while UnitToChase is a living, non-flying unit and this unit is in its attack cycle. */
 	UFUNCTION(BlueprintPure, Category = RTSUnitTemplate)
 	bool IsEngagingGroundTarget() const;
@@ -263,15 +295,15 @@ public:
 		bool bCanBeInvisible = false;
 
 	/**
-	 * Nimmt keinen Schaden.
+	 * Takes no damage.
 	 *
-	 * Vorgabe AUS, und zwar fuer jede Einheit - das ist ein Werkzeug fuer Faehigkeiten, kein
-	 * Dauerzustand. Der Wert wird repliziert und ausserdem ins Mass-Fragment gespiegelt
+	 * Default OFF, and for every unit - this is a tool for abilities, not a
+	 * permanent state. The value is replicated and also mirrored into the Mass fragment
 	 * (FMassAgentCharacteristicsFragment::bIsInvulnerable).
 	 *
-	 * Der Waechter sitzt in UAttributeSetBase::PostGameplayEffectExecute, NICHT in
-	 * AUnitBase::SetHealth. Gemessen am 30.08.: der gesamte Kampfschaden laeuft ueber
-	 * SetAttributeHealth und ruft SetHealth nie auf - ein Waechter dort wird schlicht umgangen.
+	 * The guard sits in UAttributeSetBase::PostGameplayEffectExecute, NOT in
+	 * AUnitBase::SetHealth. Measured on 30.08.: all combat damage runs through
+	 * SetAttributeHealth and never calls SetHealth - a guard there is simply bypassed.
 	 */
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 		bool bIsInvulnerable = false;
@@ -350,21 +382,21 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "RTSUnitTemplate|Flight")
 	bool IsUnitFlying() const { return IsFlying; }
 
-	// Setzt X/Y der Einheit HART auf WorldLocation (Hoehe bleibt). Fuer das Landen eines Gebaeudes
-	// auf dem AbilityIndicator: der Mover kommt nur bis auf den Ankunftsradius heran, das reicht
-	// nicht, wenn der Bauplatz exakt getroffen werden muss.
+	// Sets the unit's X/Y HARD to WorldLocation (height stays). For landing a building
+	// on the AbilityIndicator: the mover only gets within the arrival radius, which is not
+	// enough when the building site has to be hit exactly.
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Flight")
 	void SnapUnitToLocation2D(FVector WorldLocation);
 
-	/** Setzt denselben Snap auf ALLEN Maschinen. Ohne das rechnet der Client seine Mass-Simulation
-	 *  weiter gegen die replizierte Position - das Gebaeude zittert dort waehrend der Landung,
-	 *  waehrend es auf dem Server ruhig steht. */
+	/** Sets the same snap on ALL machines. Without it the client keeps computing its Mass simulation
+	 *  against the replicated position - the building jitters there during the landing
+	 *  while it stands still on the server. */
 	UFUNCTION(NetMulticast, Reliable)
 	void Multicast_SnapUnitToLocation2D(FVector WorldLocation);
 
 private:
-	/** Die eigentliche Arbeit von SnapUnitToLocation2D - laeuft auf Server UND Client. */
-	void SnapAusfuehren(FVector WorldLocation);
+	/** The actual work of SnapUnitToLocation2D - runs on server AND client. */
+	void SnapExecute(FVector WorldLocation);
 
 	// Internal auto-land lifecycle state for FlyUnitToLocationAndLand.
 	FVector FlyLandTarget = FVector::ZeroVector;
@@ -414,13 +446,13 @@ public:
 	void SetWaypoint(class AWaypoint* NewNextWaypoint);
 
 	/**
-	 * Diese Einheit soll nicht herumstehen; gesetzt aus FUnitSpawnParameter::bPreventIdling.
+	 * This unit should not stand around; set from FUnitSpawnParameter::bPreventIdling.
 	 *
-	 * Fuer sich genommen wirkungslos - erst ein AIdlePatrolEnforcer im Level liest das
-	 * Flag und schickt die Einheit aus PatrolIdle/Idle zurueck auf Patrouille. Das Flag
-	 * sitzt an der Einheit statt am Actor, damit pro Spawn-Zeile entschieden werden kann.
+	 * By itself without effect - only an AIdlePatrolEnforcer in the level reads the
+	 * flag and sends the unit from PatrolIdle/Idle back on patrol. The flag
+	 * sits on the unit instead of the actor so it can be decided per spawn row.
 	 *
-	 * Bewusst nicht repliziert: der Enforcer laeuft nur auf dem Server.
+	 * Deliberately not replicated: the enforcer only runs on the server.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bPreventIdling = false;
@@ -711,12 +743,6 @@ public:
 	void PlayRoar();
 
 private:
-	FTimerHandle RoarTimer;
-	double NextRoarTime = 0.0;
-	double LastPerceivedTime = -1000.0;
-	bool bFirstRoarPlayed = false;
-	static constexpr float RoarPollInterval = 0.5f;
-	void UpdateRoar();
 
 	float AttackSpeedBuffBaseAttack = -1.f;
 	float AttackSpeedBuffBasePause = -1.f;
@@ -724,13 +750,10 @@ private:
 	FTimerHandle AttackSpeedBuffTimer;
 
 	UPROPERTY(Transient)
-	class UAudioComponent* MovementAudio = nullptr;
-	FTimerHandle MovementSoundTimer;
-	FVector MovementSoundLastLocation = FVector::ZeroVector;
-	bool bMovementSoundOn = false;
-	static constexpr float MovementSoundInterval = 0.2f;
-	void UpdateMovementSound();
-	void SetMovementSoundOn(bool bOn);
+	class UUnitAudioComponent* UnitAudio = nullptr;
+
+	/** Local movement-loop/roar audio state (22.12.2026: moved out of AUnitBase); created on demand, never on a dedicated server. */
+	class UUnitAudioComponent* EnsureUnitAudio();
 
 public:
 
@@ -805,27 +828,27 @@ public:
 		float AttackDuration = 0.6f;
 
 	/**
-	 * Nur fuer ISM/Vertex-Einheiten. Ist der Schalter an (Vorgabe), rechnet der
-	 * UnitAnimationProcessor die Abspielgeschwindigkeit des ANGRIFFSCLIPS zur Laufzeit so aus,
-	 * dass er genau AttackDuration ausfuellt - der Clip laeuft dann weder vorher leer (PlayOnce
-	 * haelt sonst die letzte Frame und die Einheit wirkt eingefroren) noch wird er abgeschnitten.
-	 * Aus: es gilt die PlayRate aus der ISMAnimationData-Tabelle.
-	 * Skelettanimationen sind davon nicht betroffen.
+	 * Only for ISM/vertex units. If the switch is on (default), the
+	 * UnitAnimationProcessor computes the playback speed of the ATTACK CLIP at runtime
+	 * so that it fills exactly AttackDuration - the clip then neither runs out early (PlayOnce
+	 * otherwise holds the last frame and the unit looks frozen) nor gets cut off.
+	 * Off: the PlayRate from the ISMAnimationData table applies.
+	 * Skeletal animations are not affected.
 	 */
 	UPROPERTY(EditAnywhere, Replicated, BlueprintReadWrite, Category = RTSUnitTemplate)
 		bool PlayRateRunTimeCalculation = true;
 
 	/**
-	 * Nur fuer Fernkampfeinheiten (UseProjectile). Wann im Angriffszyklus der Schuss faellt.
+	 * Only for ranged units (UseProjectile). When in the attack cycle the shot happens.
 	 *
-	 *   0.0 (Vorgabe) - am ENDE DER PAUSE, also im selben Moment, in dem die Einheit in den
-	 *                   Angriff wechselt. Das Projektil ist vor der Ausholbewegung da.
-	 *   0.5           - nach der halben Angriffsdauer.
-	 *   1.0           - am ENDE des Angriffs, nach der Angriffsanimation.
+	 *   0.0 (default) - at the END OF THE PAUSE, i.e. at the same moment the unit switches into
+	 *                   the attack. The projectile is there before the wind-up motion.
+	 *   0.5           - after half the attack duration.
+	 *   1.0           - at the END of the attack, after the attack animation.
 	 *
-	 * Zu beachten: das Signal RangedAttack ist nicht bloss ein Projektilspawn. Es fuehrt den
-	 * kompletten Angriff aus - Schaden, Faehigkeiten und Projektil. Der Wert verschiebt damit
-	 * auch den Zeitpunkt des Schadens. Die Schlagzahl bleibt gleich, der Zyklus ist weiterhin
+	 * Note: the signal RangedAttack is not merely a projectile spawn. It performs the
+	 * complete attack - damage, abilities and projectile. The value thus also shifts
+	 * the time of damage. The attack rate stays the same, the cycle is still
 	 * AttackDuration + PauseDuration.
 	 */
 	UPROPERTY(EditAnywhere, Replicated, BlueprintReadWrite, Category = RTSUnitTemplate,
@@ -876,7 +899,7 @@ public:
 
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
-	bool IsOnPlattform = false;
+	bool IsOnPlatform = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool IsDragged = false;
