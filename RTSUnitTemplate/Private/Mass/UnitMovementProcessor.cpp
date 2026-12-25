@@ -1,41 +1,42 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "Mass/UnitMovementProcessor.h"
+#include "Core/RTSLog.h"
 #include "Mass/Traits/UnitReplicationFragments.h"   // FUnitReplicatedTransformFragment
-#include "Animations/UnitAnimationProcessor.h"        // RTSDiagIstAusgewaehlt
+#include "Animations/UnitAnimationProcessor.h"        // RTSDiagIsSelected
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CsvProfiler.h"
 
 /**
- * Wie weit der Client vor der autoritativen Position herlaufen darf, bevor er anhaelt (uu, 2D).
+ * How far the client may run ahead of the authoritative position before it stops (uu, 2D).
  *
- * WARUM: gemessen am 16.09.2026 an einer ausgewaehlten Einheit auf dem Client stand
+ * WHY: measured on 16.09.2026 on a selected unit, the client showed
  *   [WackelDiag] istBewegung=0.00 sollBewegung=48.34 (0%) Abstand=179.8 Korrektur=29.9
- * ueber die ganze Messreihe. Der Abstand zur echten Serverposition betrug DAUERHAFT rund
- * 180 uu und pendelte nicht etwa um 0. Die Einheit wurde also die ganze Zeit an einer Stelle
- * gezeichnet, an der sie gar nicht steht.
+ * throughout the whole measurement series. The distance to the real server position was PERMANENTLY
+ * around 180 uu and did not oscillate around 0. So the unit was drawn the whole time at a
+ * place where it was not.
  *
- * Es ist ein Kraeftegleichgewicht: der Mover schiebt je 10-Hz-Takt rund 30 uu vom Server weg,
- * der Reconciler zieht je Takt dieselben 30 uu zurueck. Beide arbeiten dauerhaft gegeneinander,
- * und genau dieses Ziehen ist das sichtbare Wackeln.
+ * It is an equilibrium of forces: per 10 Hz tick the mover pushes about 30 uu away from the server,
+ * and the reconciler pulls the same 30 uu back per tick. Both work against each other permanently,
+ * and exactly this tugging is the visible jitter.
  *
- * Die vorhandene Daempfung im ClientReplicationProcessor greift dagegen NICHT, und zwar aus zwei
- * Gruenden gleichzeitig (beide im selben Log belegt):
- *   - sie verlangt frische Replikationsdaten (ActualAuthMove > 1 cm). Eine Einheit, die auf dem
- *     Server blockiert ist, bewegt sich aber exakt 0,00 - genau der Fall, fuer den die Daempfung
- *     gedacht ist, sperrt sie sich selbst aus.
- *   - sie verlangt zusaetzlich Abstand < 75 uu ("blockiert und schon nah dran"). Bei 180 uu
- *     Abstand ist das nie erfuellt - dabei ist ein GROSSER Abstand der staerkere Grund zu bremsen,
- *     nicht der schwaechere.
+ * The existing damping in ClientReplicationProcessor does NOT help against it, for two
+ * reasons at once (both proven in the same log):
+ *   - it requires fresh replication data (ActualAuthMove > 1 cm). A unit that is blocked on the
+ *     server, however, moves exactly 0.00 - precisely the case the damping is meant for,
+ *     it locks itself out of.
+ *   - it additionally requires a distance < 75 uu ("blocked and already close"). At 180 uu
+ *     distance that is never true - although a LARGE distance is the stronger reason to brake,
+ *     not the weaker one.
  *
- * Die Bremse hier ist bewusst NICHT an die Blockiert-Erkennung gebunden. Bei grossem Abstand ist
- * die Mehrdeutigkeit ("keine Daten" gegen "Server steht") naemlich egal: 180 uu vor einer
- * Position herzulaufen, die man nicht kennt, ist in BEIDEN Lesarten falsch. Deshalb kann diese
- * Bremse den Einfrier-Rueckfall nicht ausloesen, gegen den der Frischedaten-Schutz eingebaut wurde.
+ * The brake here is deliberately NOT tied to blocked detection. With a large distance the
+ * ambiguity ("no data" vs. "server is standing") does not matter: running 180 uu ahead of a
+ * position one does not know is wrong in BOTH readings. So this brake cannot trigger the
+ * freeze fallback the fresh-data guard was built against.
  *
- * 120 uu entsprechen rund vier Reconcile-Takten Rueckstand bei voller Laufgeschwindigkeit - weit
- * ueber normalem Netzversatz, weit unter den gemessenen 180.
+ * 120 uu correspond to about four reconcile ticks of lag at full running speed - well
+ * above normal network offset, well below the measured 180.
  */
-// Pfad-Abgleich Client -> Server (siehe Verwendung im Clientzweig).
+// Path sync client -> server (see its use in the client branch).
 static TAutoConsoleVariable<float> CVarRTS_ClientRouteMismatchDistance(
 	TEXT("RTS.ClientRouteMismatchDistance"),
 	300.f,
@@ -48,61 +49,61 @@ static TAutoConsoleVariable<float> CVarRTS_ClientRouteMismatchSeconds(
 	TEXT("See RTS.ClientRouteMismatchDistance."),
 	ECVF_Default);
 
-static TAutoConsoleVariable<float> CVarRTS_ClientMaxVoraus(
+static TAutoConsoleVariable<float> CVarRTS_ClientMaxAhead(
     TEXT("RTS.ClientMaxVoraus"),
     120.f,
     TEXT("Client: bei diesem Abstand (uu, 2D) zur autoritativen Position ist das lokale Tempo auf 0 heruntergefahren. 0 = aus."),
     ECVF_Default);
 
 /**
- * Ab diesem Abstand beginnt das lokale Tempo zu sinken (uu, 2D).
+ * Distance from which the local speed starts to drop (uu, 2D).
  *
- * NACHTRAG 16.09.2026: die erste Fassung war eine harte Schaltschwelle bei 120 uu - und sie hat
- * das Wackeln nicht beseitigt, sondern nur verschoben. Gemessen danach:
+ * ADDENDUM 16.09.2026: the first version was a hard switching threshold at 120 uu - and it did
+ * not eliminate the jitter, only shifted it. Measured afterwards:
  *   Abstandsbremse haelt an: Abstand=120.3 > 120.0
  *   Abstandsbremse haelt an: Abstand=127.0 > 120.0
  *   [WackelDiag] Abstand=123.7 ... 132.0
- * Der Abstand fiel von 180 auf 130 und PENDELTE dort um die Schwelle. Der Grund ist ein
- * Entwurfsfehler von mir: die Bremse loeste auf DERSELBEN Groesse aus, die sie regelt. Ueber der
- * Schwelle haelt sie an, der Reconciler zieht unter die Schwelle, sie gibt frei, der Mover
- * schiebt wieder darueber - ein Zweipunktregler, der um seinen eigenen Schaltpunkt schwingt.
+ * The distance fell from 180 to 130 and OSCILLATED around the threshold there. The reason is a
+ * design mistake of mine: the brake triggered on the SAME quantity it regulates. Above the
+ * threshold it stops, the reconciler pulls below the threshold, it releases, the mover
+ * pushes above it again - a two-point controller oscillating around its own switching point.
  *
- * Deshalb jetzt eine KENNLINIE statt einer Schwelle: zwischen Weich und MaxVoraus faellt das
- * Tempo linear auf 0. Es gibt keinen Schaltpunkt mehr, um den etwas pendeln koennte.
+ * Hence now a CURVE instead of a threshold: between Soft and MaxAhead the speed falls
+ * linearly to 0. There is no switching point left that anything could oscillate around.
  */
-static TAutoConsoleVariable<float> CVarRTS_ClientVorausWeich(
+static TAutoConsoleVariable<float> CVarRTS_ClientAheadSoft(
     TEXT("RTS.ClientVorausWeich"),
     45.f,
     TEXT("Client: ab diesem Abstand (uu, 2D) faellt das lokale Tempo linear ab, bis es bei RTS.ClientMaxVoraus 0 erreicht."),
     ECVF_Default);
 
 /**
- * Soviele Reconcile-Takte muss die autoritative Position stillstehen, bevor der Mover ganz haelt.
+ * How many reconcile ticks the authoritative position has to stand still before the mover stops completely.
  *
- * Die Kennlinie allein beseitigt das Wackeln NICHT vollstaendig: der Reconciler korrigiert in
- * 10-Hz-Spruengen, und solange ueberhaupt ein Restabstand bleibt, bleibt auch ein Saegezahn.
- * Nullen laesst sich der Restabstand nur, wenn der Mover aufhoert zu druecken.
+ * The curve alone does NOT eliminate the jitter completely: the reconciler corrects in
+ * 10 Hz jumps, and as long as any residual distance remains, a sawtooth remains too.
+ * The residual distance can only be zeroed if the mover stops pushing.
  *
- * Genau dafuer dieser Halt - und er loest bewusst auf einer ANDEREN Groesse aus als der, die er
- * beeinflusst: er haengt daran, ob der SERVER sich bewegt, nicht daran, wie weit der Client weg
- * ist. Freigegeben wird erst, wenn die autoritative Position sich wieder ruehrt. Damit kann er
- * nicht um seinen eigenen Schaltpunkt pendeln - das war der Fehler der ersten Fassung.
+ * That is exactly what this hold is for - and it deliberately triggers on a DIFFERENT quantity than the one
+ * it influences: it depends on whether the SERVER is moving, not on how far away the client
+ * is. It is only released once the authoritative position moves again. So it cannot
+ * oscillate around its own switching point - that was the mistake of the first version.
  */
-static TAutoConsoleVariable<int32> CVarRTS_ClientAuthStillTakte(
+static TAutoConsoleVariable<int32> CVarRTS_ClientAuthStillTicks(
     TEXT("RTS.ClientAuthStillTakte"),
     5,
     TEXT("Client: soviele Reconcile-Takte ohne jede Serverbewegung, bevor der lokale Mover ganz haelt (0 = aus)."),
     ECVF_Default);
 
 /**
- * Abstandsbremse nur, wenn der Client VOR der autoritativen Position liegt (in Laufrichtung).
+ * Distance brake only when the client is AHEAD of the authoritative position (in running direction).
  *
- * Gemessen 07.10.2026 (Formationstest, Listen Server + Client): die Bremse nahm den ungerichteten
- * Abstand. Lag der Client HINTER dem Server, wurde er trotzdem auf 0 gebremst, fiel weiter zurueck
- * und kam nur noch ueber die 10-Hz-Spruenge des Reconcilers voran: Client-Tempo 3-15 cm/s gegen
- * 800-870 auf dem Server, in ueber 60 % der Bilder DesiredVelocity = 0, Abstand bis 1037 uu.
- * Der Name der Bremse ("Voraus") meinte schon immer nur den Vorsprung.
- * Der Halt bei stehendem Server (bAuthStillHalt) bleibt ungerichtet.
+ * Measured 07.10.2026 (formation test, listen server + client): the brake used the undirected
+ * distance. When the client was BEHIND the server, it was still braked to 0, fell further back
+ * and only advanced via the reconciler's 10 Hz jumps: client speed 3-15 cm/s versus
+ * 800-870 on the server, DesiredVelocity = 0 in over 60 % of frames, distance up to 1037 uu.
+ * The name of the brake ("Ahead") always meant only the lead.
+ * The hold while the server is standing (bAuthStillHalt) stays undirected.
  */
 static TAutoConsoleVariable<int32> CVarRTS_ClientLeadDirectional(
     TEXT("RTS.ClientLeadDirectional"),
@@ -111,13 +112,13 @@ static TAutoConsoleVariable<int32> CVarRTS_ClientLeadDirectional(
     ECVF_Default);
 
 /**
- * Erlaubter Vorsprung durch die REPLIKATION, als Zeit: die Bremse beginnt erst bei
- * RTS.ClientVorausWeich + Tempo * LeadTime und haelt erst bei RTS.ClientMaxVoraus + Tempo * LeadTime.
+ * Lead permitted due to REPLICATION, as time: the brake only starts at
+ * RTS.ClientVorausWeich + Speed * LeadTime and only stops at RTS.ClientMaxVoraus + Speed * LeadTime.
  *
- * Gemessen 07.10.2026: die Serverlage kommt mit net.RTS.Bubble.NetUpdateHz = 5 an, ist also bis zu
- * 200 ms plus Latenz alt. Bei 800-850 cm/s liegt der Client deshalb NORMAL 150-250 uu "vorn" - die
- * feste Kennlinie 45..120 uu bremste ihn praktisch dauernd auf 0 (Ahead=2403, Zeroed=1809 in 2 s):
- * Stop-and-go, das sichtbare Ruckeln. 0,35 s = ein 5-Hz-Takt plus Reserve fuer Latenz.
+ * Measured 07.10.2026: the server state arrives at net.RTS.Bubble.NetUpdateHz = 5, so it is up to
+ * 200 ms plus latency old. At 800-850 cm/s the client is therefore NORMALLY 150-250 uu "ahead" - the
+ * fixed 45..120 uu curve braked it to 0 practically all the time (Ahead=2403, Zeroed=1809 in 2 s):
+ * stop-and-go, the visible stutter. 0.35 s = one 5 Hz tick plus reserve for latency.
  */
 static TAutoConsoleVariable<float> CVarRTS_ClientLeadTime(
     TEXT("RTS.ClientLeadTime"),
@@ -127,28 +128,28 @@ static TAutoConsoleVariable<float> CVarRTS_ClientLeadTime(
     ECVF_Default);
 
 /**
- * Hochrechnung der replizierten Serverlage auf JETZT (Nutzerwunsch 07.10.2026: mit den auf dem Client
- * vorhandenen Daten arbeiten statt Schwellen zu vergroessern). Das Servertempo schaetzt der Reconciler
- * aus den letzten zwei frischen Updates (FUnitReplicatedTransformFragment::EstimatedVelocity).
- * Der Wert ist das hoechste Alter (s), ueber das hochgerechnet wird - danach gilt der Server als stehend.
+ * Extrapolation of the replicated server state to NOW (user request 07.10.2026: work with the data
+ * available on the client instead of enlarging thresholds). The reconciler estimates the server speed
+ * from the last two fresh updates (FUnitReplicatedTransformFragment::EstimatedVelocity).
+ * The value is the maximum age (s) to extrapolate over - beyond that the server counts as standing.
  */
 static TAutoConsoleVariable<float> CVarRTS_ClientExtrapolateMax(
     TEXT("RTS.ClientExtrapolateMax"),
-    // 1,0 statt 0,4: auf dem Dedicated Server kamen frische Lagen im Schnitt nur alle 0,3-0,6 s. Hochgerechnet
-    // wird ohnehin nur, solange der Server ein Tempo meldet (MoveTarget.DesiredSpeed > 10).
+    // 1.0 instead of 0.4: on the dedicated server fresh states arrived on average only every 0.3-0.6 s. Extrapolation
+    // only happens anyway as long as the server reports a speed (MoveTarget.DesiredSpeed > 10).
     1.0f,
     TEXT("Client: Serverlage bis zu so vielen Sekunden mit dem geschaetzten Servertempo hochrechnen (0 = aus, rohe Lage)."),
     ECVF_Default);
 
-/** Freilauf nach einem eigenen Befehl: so lange bremst die Abstandsbremse den Client gar nicht. */
+/** Free run after an own command: for this long the distance brake does not brake the client at all. */
 static TAutoConsoleVariable<float> CVarRTS_ClientFreshCommandWindow(
     TEXT("RTS.ClientFreshCommandWindow"),
     1.0f,
     TEXT("Client: Sekunden nach einem vorhergesagten Bewegungsbefehl, in denen die Abstandsbremse nicht greift (war fest 0,6)."),
     ECVF_Default);
 
-/** Restabstand, ab dem der Halt bei stehendem Server ueberhaupt greift (uu, 2D). */
-static TAutoConsoleVariable<float> CVarRTS_ClientAuthStillToleranz(
+/** Residual distance from which the hold while the server is standing applies at all (uu, 2D). */
+static TAutoConsoleVariable<float> CVarRTS_ClientAuthStillTolerance(
     TEXT("RTS.ClientAuthStillToleranz"),
     25.f,
     TEXT("Client: unter diesem Abstand haelt der Mover auch bei stehendem Server nicht an - so nah ist die Abweichung unsichtbar."),
@@ -165,6 +166,9 @@ static TAutoConsoleVariable<float> CVarRTS_ClientAuthStillToleranz(
 #include "MassSignalSubsystem.h"
 #include "MassEntitySubsystem.h"
 #include "NavFilters/NavigationQueryFilter.h"
+#include "System/RTSBuildingGapSubsystem.h"
+
+static int32 RTS_GapPassClass(const FMassAgentCharacteristicsFragment& Char);
 #include "NavAreas/NavArea_Obstacle.h"
 #include "NavAreas/NavArea_EnergyWall.h"
 #include "NavMesh/RecastNavMesh.h"
@@ -189,9 +193,9 @@ static void RTS_AdvancePathIndexByProjection(FUnitNavigationPathFragment& PathFr
 	if (NumPts < 2) return;
 	const int32 Cur = FMath::Clamp(PathFrag.CurrentPathPointIndex, 0, NumPts - 1);
 
-	// Pfad aus einer Kanten-Neusuche: nur weiterschalten, wenn der aktuelle Wegpunkt erreicht oder entlang
-	// seines eigenen Abschnitts passiert ist. Das Vorspringen auf einen naeheren spaeteren Abschnitt hatte die
-	// Einheit erst gegen die Kante gefuehrt (Rampenfuss, 08.10.) - es wuerde sie sofort wieder dorthin lenken.
+	// Path from an edge re-search: only advance when the current waypoint is reached or passed along
+	// its own segment. Jumping ahead to a closer later segment had first led the
+	// unit against the edge (ramp foot, 08.10.) - it would immediately steer it there again.
 	if (PathFrag.bStrictAdvance)
 	{
 		int32 Idx = FMath::Max(Cur, 1);
@@ -204,15 +208,15 @@ static void RTS_AdvancePathIndexByProjection(FUnitNavigationPathFragment& PathFr
 			FVector AP = CurrentLocation - A; AP.Z = 0.f;
 			const bool bReached = FVector::DistSquared2D(CurrentLocation, B) <= FMath::Square(75.f);
 			bool bPassed = !bReached && ABLenSq > KINDA_SMALL_NUMBER && FVector::DotProduct(AP, AB) / ABLenSq >= 0.99f;
-			// Auch "schon weiter als der Wegpunkt": naeher am naechsten Punkt als der Wegpunkt selbst. Sonst lief
-			// eine seitlich vorbeigedrueckte Einheit zum Wegpunkt ZURUECK (08.10., auf dem Client sichtbar).
+			// Also "already further than the waypoint": closer to the next point than the waypoint itself. Otherwise a
+			// unit pushed past sideways ran BACK to the waypoint (08.10., visible on the client).
 			if (!bReached && !bPassed)
 			{
 				bPassed = FVector::DistSquared2D(CurrentLocation, PathPoints[Idx + 1].Location)
 					< FVector::DistSquared2D(B, PathPoints[Idx + 1].Location);
 			}
-			// "Passiert" allein reicht nicht: seitlich weit neben dem Wegpunkt (Rampenfuss, 08.10.) liegt der
-			// naechste oft hinter der Kante. Nur weiterschalten, wenn er von hier auf dem Netz sichtbar ist.
+			// "Passed" alone is not enough: far to the side of the waypoint (ramp foot, 08.10.) the next
+			// one is often behind the edge. Only advance if it is visible on the navmesh from here.
 			if (bPassed && NavSys)
 			{
 				FNavLocation Here;
@@ -308,9 +312,9 @@ void UUnitMovementProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
     EntityQuery.AddTagRequirement<FMassStateIsAttackedTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
-    // LUX-ANPASSUNG (16.08.2026): sperrt auf FMassStopWhileAimingTag statt auf
-    // FMassRotateToMouseTag, damit die direkt gesteuerte CameraUnit beim Zielen laufen
-    // darf. Alle anderen Einheiten tragen beide Tags -> Verhalten unveraendert.
+    // LUX-ANPASSUNG (16.08.2026): gates on FMassStopWhileAimingTag instead of
+    // FMassRotateToMouseTag, so the directly controlled CameraUnit may run while
+    // aiming. All other units carry both tags -> behavior unchanged.
     // Original: AddTagRequirement<FMassRotateToMouseTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FMassStopWhileAimingTag>(EMassFragmentPresence::None);
     EntityQuery.AddTagRequirement<FRunAnimationTag>(EMassFragmentPresence::None);
@@ -326,8 +330,8 @@ void UUnitMovementProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
 	ClientEntityQuery.AddRequirement<FMassActorFragment>(EMassFragmentAccess::ReadOnly);
 	ClientEntityQuery.AddRequirement<FMassAgentCharacteristicsFragment>(EMassFragmentAccess::ReadOnly);
 	ClientEntityQuery.AddRequirement<FMassClientPredictionFragment>(EMassFragmentAccess::ReadWrite);
-	// Optional: fehlt das Fragment, entfaellt nur die Bremse - die Einheit darf deswegen nicht
-	// aus der Bewegung herausgefiltert werden.
+	// Optional: if the fragment is missing, only the brake is omitted - the unit must not be
+	// filtered out of movement because of it.
 	ClientEntityQuery.AddRequirement<FUnitReplicatedTransformFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 
     ClientEntityQuery.AddTagRequirement<FUnitMassTag>(EMassFragmentPresence::All);
@@ -357,9 +361,9 @@ void UUnitMovementProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
     ClientEntityQuery.AddTagRequirement<FMassStateIsAttackedTag>(EMassFragmentPresence::None);
     ClientEntityQuery.AddTagRequirement<FMassStateDeadTag>(EMassFragmentPresence::None);
     ClientEntityQuery.AddTagRequirement<FMassIsEffectAreaTag>(EMassFragmentPresence::None);
-    // LUX-ANPASSUNG (16.08.2026): sperrt auf FMassStopWhileAimingTag statt auf
-    // FMassRotateToMouseTag, damit die direkt gesteuerte CameraUnit beim Zielen laufen
-    // darf. Alle anderen Einheiten tragen beide Tags -> Verhalten unveraendert.
+    // LUX-ANPASSUNG (16.08.2026): gates on FMassStopWhileAimingTag instead of
+    // FMassRotateToMouseTag, so the directly controlled CameraUnit may run while
+    // aiming. All other units carry both tags -> behavior unchanged.
     // Original: AddTagRequirement<FMassRotateToMouseTag>(EMassFragmentPresence::None);
     ClientEntityQuery.AddTagRequirement<FMassStopWhileAimingTag>(EMassFragmentPresence::None);
     ClientEntityQuery.AddTagRequirement<FRunAnimationTag>(EMassFragmentPresence::None);
@@ -371,7 +375,7 @@ void UUnitMovementProcessor::ConfigureQueries(const TSharedRef<FMassEntityManage
 
 void UUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
 {
-	// Siehe mass_scopes: macht diesen Prozessor als Spalte Exclusive/UUnitMovementProcessor im CSV sichtbar.
+	// See mass_scopes: makes this processor visible as column Exclusive/UUnitMovementProcessor in the CSV.
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(UUnitMovementProcessor);
 
 
@@ -404,15 +408,15 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
     UWorld* World = GetWorld();
     if (!World) return;
 
-    // Gemessener Ping (Hin + Rueck) des lokalen Spielers. Um Ping x Tempo liegt eine vorhergesagte
-    // Einheit NORMAL vor der Serverlage: der Client faehrt sofort los, der Server erst nach dem Hinweg
-    // des Befehls, und seine Lage kommt mit dem Rueckweg an. Das darf die Abstandsbremse nicht bremsen.
+    // Measured ping (round trip) of the local player. A predicted unit is NORMALLY ahead of the server state by
+    // ping x speed: the client sets off immediately, the server only after the command's one-way trip,
+    // and its state arrives with the return trip. The distance brake must not brake that.
     float RoundTripSeconds = 0.f;
     if (const APlayerController* LocalPC = World->GetFirstPlayerController())
     {
         if (const APlayerState* LocalPS = LocalPC->PlayerState)
         {
-            // Bis 1 s: im Internet sind 100-300 ms normal, die Rechnung soll dort genauso gelten.
+            // Up to 1 s: 100-300 ms is normal on the internet, the calculation should apply there just the same.
             RoundTripSeconds = FMath::Clamp(LocalPS->GetPingInMilliseconds() / 1000.f, 0.f, 1.f);
         }
     }
@@ -497,20 +501,20 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
                 }
                 else if (DesiredSpeedUsed <= KINDA_SMALL_NUMBER)
                 {
-                    // Nur anheben, wenn es ueberhaupt etwas zu fahren gibt.
+                    // Only raise if there is anything to drive at all.
                     //
-                    // AttackStateProcessor, ChaseStateProcessor und IdleStateProcessor legen
-                    // bewusst eine Vorhersage auf die EIGENE Position mit PredDesiredSpeed=0 an -
-                    // das heisst "hier stehen bleiben". Wurde das pauschal auf 100 angehoben,
-                    // fuhr die Einheit staendig ueber ihren eigenen Punkt hinaus und wieder
-                    // zurueck: das auf dem Client sichtbare Zittern (gemessen am 14.09.2026,
-                    // Vorhersage AN auf der eigenen Position mit Tempo=0).
+                    // AttackStateProcessor, ChaseStateProcessor and IdleStateProcessor deliberately
+                    // place a prediction on their OWN position with PredDesiredSpeed=0 -
+                    // meaning "stay here". When that was raised to 100 across the board,
+                    // the unit constantly drove past its own point and back
+                    // again: the jitter visible on the client (measured on 14.09.2026,
+                    // prediction ON at own position with speed=0).
                     //
-                    // Steht sie schon auf dem vorhergesagten Punkt, bleibt 0 also 0. Nur wenn sie
-                    // wirklich weg davon ist, greift der Notbehelf wie bisher.
-                    const float HalteRadius = (Pred.PredAcceptanceRadius > KINDA_SMALL_NUMBER)
+                    // So if it is already at the predicted point, 0 stays 0. Only when it is
+                    // really away from it, the stopgap applies as before.
+                    const float HoldRadius = (Pred.PredAcceptanceRadius > KINDA_SMALL_NUMBER)
                         ? Pred.PredAcceptanceRadius : 100.f;
-                    if (FVector::DistSquared2D(CurrentLocation, Pred.Location) > FMath::Square(HalteRadius))
+                    if (FVector::DistSquared2D(CurrentLocation, Pred.Location) > FMath::Square(HoldRadius))
                     {
                         DesiredSpeedUsed = 100.f;
                     }
@@ -538,83 +542,83 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
                     Pred.bHasData = false;
                 }
 
-                // HINWEIS zu einem Rueckbau vom 14.09.2026:
+                // NOTE on a rollback from 14.09.2026:
                 //
-                // Hier stand kurzzeitig ein zweiter Ausgang, der die Vorhersage geloescht hat,
-                // sobald der Server ihr erst zugestimmt und danach wieder abgewichen ist. Er hat
-                // die gemessene Rueckwaertsdrift in PatrolIdle zwar beendet, aber etwas
-                // Schlimmeres freigelegt: ohne Vorhersage faellt der Client auf
-                // MoveTarget.Center zurueck - und danach liefen ALLE Einheiten zum Wegpunkt
-                // zurueck, auch nach einem Bewegungsbefehl aus dem CustomController.
+                // There was briefly a second exit here that deleted the prediction
+                // as soon as the server had first agreed with it and then deviated again. It did end
+                // the measured backward drift in PatrolIdle, but exposed something
+                // worse: without prediction the client falls back to
+                // MoveTarget.Center - and after that ALL units ran back to the waypoint,
+                // even after a move command from the CustomController.
                 //
-                // Das heisst: die alte Vorhersage hat die Einheit nur FESTGEHALTEN. Der
-                // eigentliche Defekt ist, dass MoveTarget.Center auf dem Client auf den Wegpunkt
-                // zeigt. Wer die Vorhersage entfernt, ohne das zu beheben, macht es schlimmer.
-                // Nicht erneut versuchen, bevor die Herkunft von MoveTarget.Center auf dem
-                // Client geklaert ist.
+                // That means: the old prediction only HELD the unit in place. The
+                // actual defect is that MoveTarget.Center on the client points to the
+                // waypoint. Removing the prediction without fixing that makes it worse.
+                // Do not try again before the origin of MoveTarget.Center on the
+                // client has been clarified.
             }
 
             
-            // ---- Abstandsbremse ------------------------------------------------------
-            // Nie weit vor der autoritativen Position herlaufen. Die Begruendung steht oben am
-            // Schalter RTS.ClientMaxVoraus; kurz: gemessen liefen Einheiten dauerhaft 180 uu
-            // neben ihrer echten Position her, weil Mover und Reconciler sich die Waage hielten.
+            // ---- Distance brake ------------------------------------------------------
+            // Never run far ahead of the authoritative position. The reasoning is at the top at
+            // the switch RTS.ClientMaxVoraus; in short: units were measured permanently running 180 uu
+            // beside their real position because mover and reconciler balanced each other.
             if (ReplXfList)
             {
-                // Serverlage auf JETZT hochgerechnet (Tempo aus den letzten zwei Updates, Alter max.
-                // RTS.ClientExtrapolateMax). Ohne das lag der Client bei 5-Hz-Bubble und vollem Tempo
-                // staendig 150-250 uu "vorn" und wurde dauernd gebremst (Stop-and-go).
+                // Server state extrapolated to NOW (speed from the last two updates, age max.
+                // RTS.ClientExtrapolateMax). Without it, at a 5 Hz bubble and full speed the client was
+                // constantly 150-250 uu "ahead" and braked all the time (stop-and-go).
                 //
-                // Ob der Server faehrt, sagt sein REPLIZIERTES Tempo (MoveTarget.DesiredSpeed wird auf dem
-                // Client aus der Bubble gesetzt) eindeutig - anders als "wie lange kam keine neue Lage".
-                // Gemessen 07.10.2026 auf dem Dedicated Server: frische Lagen im Schnitt alle 0,3-0,6 s,
-                // einzeln bis 4,7 s - die Zeit allein hielt fahrende Server fuer stehend.
+                // Whether the server is driving is told unambiguously by its REPLICATED speed (MoveTarget.DesiredSpeed
+                // is set from the bubble on the client) - unlike "how long has no new state arrived".
+                // Measured 07.10.2026 on the dedicated server: fresh states on average every 0.3-0.6 s,
+                // single ones up to 4.7 s - time alone considered driving servers to be standing.
                 const bool bServerSaysMoving = MoveTarget.DesiredSpeed.Get() > 10.f;
                 //
-                // Alter der Serverlage = Zeit seit ANKUNFT + halber Ping (Weg Server -> Client). Deshalb wird
-                // mit "jetzt + halber Ping" hochgerechnet; die Obergrenze waechst um denselben Betrag mit.
+                // Age of the server state = time since ARRIVAL + half ping (server -> client trip). Hence
+                // extrapolation uses "now + half ping"; the upper limit grows by the same amount.
                 const float OneWaySeconds = RoundTripSeconds * 0.5f;
-                FVector AutoritativOrt = ReplXfList[i].Transform.GetLocation();
+                FVector AuthoritativeLocation = ReplXfList[i].Transform.GetLocation();
                 if (bServerSaysMoving && CVarRTS_ClientExtrapolateMax.GetValueOnAnyThread() > 0.f)
                 {
                     const FVector Extrapolated = ReplXfList[i].GetExtrapolatedLocation(World->GetTimeSeconds() + OneWaySeconds,
                         CVarRTS_ClientExtrapolateMax.GetValueOnAnyThread() + OneWaySeconds);
-                    // Nie ueber das Ziel hinaus hochrechnen: die Server-Einheit haelt dort an. Ohne diese Grenze lief
-                    // die hochgerechnete Lage beim Ankommen mit dem letzten Tempo am Ziel vorbei, der Client galt als
-                    // "vorgelaufen" und wurde kurz vor dem Ziel genullt - danach zog ihn der Reconciler ruckartig nach
-                    // (gemessen 07.10.2026: ZeroedLead 1900-3650 je 2 s genau am Ende jedes Befehls).
-                    const FVector RawLocation = AutoritativOrt;
+                    // Never extrapolate past the goal: the server unit stops there. Without this limit the
+                    // extrapolated state ran past the goal at the last speed on arrival, the client counted as
+                    // "run ahead" and was zeroed shortly before the goal - then the reconciler dragged it along jerkily
+                    // (measured 07.10.2026: ZeroedLead 1900-3650 per 2 s exactly at the end of every command).
+                    const FVector RawLocation = AuthoritativeLocation;
                     const float RawToTarget = FVector::Dist2D(RawLocation, FinalDestination);
                     const FVector Step = Extrapolated - RawLocation;
                     const float StepLength = Step.Size2D();
-                    AutoritativOrt = (StepLength > RawToTarget && StepLength > KINDA_SMALL_NUMBER)
+                    AuthoritativeLocation = (StepLength > RawToTarget && StepLength > KINDA_SMALL_NUMBER)
                         ? RawLocation + Step * (RawToTarget / StepLength)
                         : Extrapolated;
                 }
-                const float MaxVoraus = CVarRTS_ClientMaxVoraus.GetValueOnAnyThread();
+                const float MaxAhead = CVarRTS_ClientMaxAhead.GetValueOnAnyThread();
 
-                // Faehrt der Server laut Tempo, ist seine letzte Lage aber aelter als die Hochrechnung reicht,
-                // kennt der Client die Serverlage schlicht NICHT. Dann nicht bremsen - die Vorhersage faehrt
-                // weiter, bis wieder frische Daten kommen. Gemessen 07.10.2026 auf dem Dedicated Server:
-                // Luecken bis 3,3 s, die gesehene Serverlage lag 11-19 m zurueck, obwohl die Gruppenmitten
-                // von Client und Server gleich waren -> Client gestoppt, danach vom Reconciler versetzt.
+                // If the server is driving according to its speed, but its last state is older than the extrapolation
+                // reaches, the client simply does NOT know the server state. Then do not brake - the prediction keeps
+                // driving until fresh data arrives again. Measured 07.10.2026 on the dedicated server:
+                // gaps up to 3.3 s, the seen server state lay 11-19 m behind although the group centers
+                // of client and server were equal -> client stopped, then relocated by the reconciler.
                 const float ExtrapolateMax = CVarRTS_ClientExtrapolateMax.GetValueOnAnyThread();
                 const bool bServerDataStale = bServerSaysMoving && ReplXfList[i].LastFreshTime >= 0.0
                     && (World->GetTimeSeconds() - ReplXfList[i].LastFreshTime) > FMath::Max(ExtrapolateMax, 0.2f);
 
-                // ---- Pfad-Abgleich -----------------------------------------------------------
-                // Client und Server suchen ihren Pfad jeder fuer sich. Beobachtet 08.10.: an einer Gabelung
-                // nahm eine von 100 Einheiten auf dem Client wiederholt einen ganz anderen Weg als der
-                // Server - der Reconciler zog sie zurueck, teils mit Snap. Laeuft die Einheit eine Weile weit
-                // neben der hochgerechneten Serverlage her, plant der Client deshalb ab der SERVERLAGE neu:
-                // derselbe Start wie beim Server liefert dieselbe Route.
+                // ---- Path sync -----------------------------------------------------------
+                // Client and server each search their own path. Observed 08.10.: at a fork
+                // one of 100 units repeatedly took a completely different route on the client than on the
+                // server - the reconciler pulled it back, partly with a snap. So if the unit runs far
+                // beside the extrapolated server state for a while, the client replans from the SERVER STATE:
+                // the same start as on the server yields the same route.
                 {
                     const float MismatchDistance = CVarRTS_ClientRouteMismatchDistance.GetValueOnAnyThread();
                     const bool bFreshCommand = Pred.CommandPredictTime >= 0.f
                         && (World->GetTimeSeconds() - Pred.CommandPredictTime) < CVarRTS_ClientFreshCommandWindow.GetValueOnAnyThread();
                     const bool bMismatch = MismatchDistance > 0.f && bServerSaysMoving && !bServerDataStale && !bFreshCommand
-                        && bHasNavSystem && !AutoritativOrt.IsNearlyZero() && PathFrag.HasValidPath()
-                        && FVector::Dist2D(CurrentLocation, AutoritativOrt) > MismatchDistance;
+                        && bHasNavSystem && !AuthoritativeLocation.IsNearlyZero() && PathFrag.HasValidPath()
+                        && FVector::Dist2D(CurrentLocation, AuthoritativeLocation) > MismatchDistance;
                     PathFrag.RouteMismatchSeconds = bMismatch ? PathFrag.RouteMismatchSeconds + Context.GetDeltaTimeSeconds() : 0.f;
 
                     if (bMismatch && PathFrag.RouteMismatchSeconds >= CVarRTS_ClientRouteMismatchSeconds.GetValueOnAnyThread()
@@ -622,97 +626,97 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
                     {
                         PathFrag.RouteMismatchSeconds = 0.f;
                         FNavLocation ServerStart;
-                        if (NavSystem->ProjectPointToNavigation(AutoritativOrt, ServerStart, NavMeshProjectionExtent))
+                        if (NavSystem->ProjectPointToNavigation(AuthoritativeLocation, ServerStart, NavMeshProjectionExtent))
                         {
                             PathFrag.ResetPath();
                             PathFrag.bIsPathfindingInProgress = true;
                             PathFrag.PathTargetLocation = FinalDestination;
-                            RequestPathfindingAsync(Entity, ServerStart.Location, FinalDestination);
+                            RequestPathfindingAsync(Entity, ServerStart.Location, FinalDestination, false, RTS_GapPassClass(CharFrag));
                         }
                     }
                 }
 
-                if (MaxVoraus > 0.f && !AutoritativOrt.IsNearlyZero() && !bServerDataStale)
+                if (MaxAhead > 0.f && !AuthoritativeLocation.IsNearlyZero() && !bServerDataStale)
                 {
-                    const float UndirectedDistance = FVector::Dist2D(CurrentLocation, AutoritativOrt);
-                    // Gerichtet ueber den FORTSCHRITT: Vorsprung = um wie viel der Client naeher am Ziel ist
-                    // als der Server. Die erste Fassung nahm die Richtung "Server -> Ziel" - steht der Server
-                    // schon am Ziel, zeigt dieser Vektor irgendwohin, und Nachzuegler galten als vorgelaufen
-                    // (gemessen 07.10.2026: 14 Einheiten 8-12 m hinter dem Server, 1806 Bremsungen in 2 s).
-                    float VorausAbstand = UndirectedDistance;
+                    const float UndirectedDistance = FVector::Dist2D(CurrentLocation, AuthoritativeLocation);
+                    // Directed via PROGRESS: lead = by how much the client is closer to the goal
+                    // than the server. The first version used the direction "server -> goal" - if the server is
+                    // already at the goal, this vector points anywhere, and stragglers counted as run ahead
+                    // (measured 07.10.2026: 14 units 8-12 m behind the server, 1806 brakings in 2 s).
+                    float AheadDistance = UndirectedDistance;
                     if (CVarRTS_ClientLeadDirectional.GetValueOnAnyThread() != 0)
                     {
-                        VorausAbstand = FMath::Max(0.f,
-                            FVector::Dist2D(AutoritativOrt, FinalDestination) - FVector::Dist2D(CurrentLocation, FinalDestination));
+                        AheadDistance = FMath::Max(0.f,
+                            FVector::Dist2D(AuthoritativeLocation, FinalDestination) - FVector::Dist2D(CurrentLocation, FinalDestination));
                     }
-                    // Normaler Vorsprung einer Vorhersage: der Client faehrt um den HINWEG des Befehls frueher los
-                    // -> Tempo x halber Ping (+ optional RTS.ClientLeadTime). Den Rueckweg deckt die Hochrechnung ab.
+                    // Normal lead of a prediction: the client sets off earlier by the OUTBOUND trip of the command
+                    // -> speed x half ping (+ optional RTS.ClientLeadTime). The return trip is covered by the extrapolation.
                     const float ReplicationLead = DesiredSpeedUsed
                         * (OneWaySeconds + FMath::Max(0.f, CVarRTS_ClientLeadTime.GetValueOnAnyThread()));
 
 
-                    // Ein frisch client-kommandierter Zug DARF vorauslaufen - das ist die
-                    // Sofortreaktion auf den eigenen Klick, bevor der Server ihn bestaetigt.
-                    const bool bFrischBefohlen = Pred.CommandPredictTime >= 0.f
+                    // A freshly client-commanded move MAY run ahead - that is the
+                    // immediate reaction to one's own click before the server confirms it.
+                    const bool bFreshOrdered = Pred.CommandPredictTime >= 0.f
                         && (World->GetTimeSeconds() - Pred.CommandPredictTime) < CVarRTS_ClientFreshCommandWindow.GetValueOnAnyThread();
 
-                    // (1) Der SERVER steht - dann hat der Client nichts vorzurechnen.
-                    //     Loest auf einer anderen Groesse aus als der, die es beeinflusst, und
-                    //     kann deshalb nicht um seinen eigenen Schaltpunkt pendeln.
-                    const int32 StillTakte = CVarRTS_ClientAuthStillTakte.GetValueOnAnyThread();
+                    // (1) The SERVER is standing - then the client has nothing to predict.
+                    //     Triggers on a different quantity than the one it influences, and
+                    //     therefore cannot oscillate around its own switching point.
+                    const int32 StillTicks = CVarRTS_ClientAuthStillTicks.GetValueOnAnyThread();
 
-                    // EINRASTEN. Anschalten darf den Abstand pruefen - das passiert einmal.
-                    // Ausschalten haengt NUR daran, ob der Server sich wieder ruehrt. Siehe die
-                    // Begruendung an FMassClientPredictionFragment::bAuthStillHalt: v2 hat genau
-                    // hier noch den Abstand geprueft und deshalb um die Toleranz gependelt.
+                    // LATCH. Switching on may check the distance - that happens once.
+                    // Switching off depends ONLY on whether the server moves again. See the
+                    // reasoning at FMassClientPredictionFragment::bAuthStillHalt: v2 also checked
+                    // the distance right here and therefore oscillated around the tolerance.
                     const float StillTime = FUnitReplicatedTransformFragment::GetServerStillTime();
-                    bool bServerRuehrtSichNicht = false;
+                    bool bServerNotMoving = false;
                     if (StillTime > 0.f)
                     {
-                        // Zeitbasiert (siehe RTS.ClientServerStillTime) und GERICHTET: nur halten, wenn der
-                        // Client naeher am Ziel ist als der stehende Server - also vorgelaufen. Liegt er
-                        // dahinter, faehrt er weiter zum Ziel. Vorher hielt der Halt auch Nachzuegler an,
-                        // die dann vor dem Ziel stehen blieben (gemessen 07.10.2026, 6,6 m davor).
+                        // Time-based (see RTS.ClientServerStillTime) and DIRECTED: only hold when the
+                        // client is closer to the goal than the standing server - i.e. has run ahead. If it is
+                        // behind, it keeps driving to the goal. Before, the hold also stopped stragglers,
+                        // which then stayed short of the goal (measured 07.10.2026, 6.6 m short).
                         const FVector RawServerLocation = ReplXfList[i].Transform.GetLocation();
-                        bServerRuehrtSichNicht = !bServerSaysMoving
+                        bServerNotMoving = !bServerSaysMoving
                             && ReplXfList[i].IsServerStill(World->GetTimeSeconds(), StillTime)
-                            && UndirectedDistance > CVarRTS_ClientAuthStillToleranz.GetValueOnAnyThread()
-                            && FVector::Dist2D(CurrentLocation, FinalDestination) + CVarRTS_ClientAuthStillToleranz.GetValueOnAnyThread()
+                            && UndirectedDistance > CVarRTS_ClientAuthStillTolerance.GetValueOnAnyThread()
+                            && FVector::Dist2D(CurrentLocation, FinalDestination) + CVarRTS_ClientAuthStillTolerance.GetValueOnAnyThread()
                                < FVector::Dist2D(RawServerLocation, FinalDestination);
-                        Pred.bAuthStillHalt = bServerRuehrtSichNicht;
+                        Pred.bAuthStillHalt = bServerNotMoving;
                     }
                     else
                     {
-                        // Alte Taktzaehlung (RTS.ClientServerStillTime 0).
+                        // Old tick counting (RTS.ClientServerStillTime 0).
                         if (Pred.AuthStillStreak == 0)
                         {
                             Pred.bAuthStillHalt = false;
                         }
-                        else if (StillTakte > 0
-                            && Pred.AuthStillStreak >= StillTakte
-                            && UndirectedDistance > CVarRTS_ClientAuthStillToleranz.GetValueOnAnyThread())
+                        else if (StillTicks > 0
+                            && Pred.AuthStillStreak >= StillTicks
+                            && UndirectedDistance > CVarRTS_ClientAuthStillTolerance.GetValueOnAnyThread())
                         {
                             Pred.bAuthStillHalt = true;
                         }
-                        bServerRuehrtSichNicht = Pred.bAuthStillHalt;
+                        bServerNotMoving = Pred.bAuthStillHalt;
                     }
 
-                    // (2) Weiche Kennlinie statt Schaltschwelle. Zwischen Weich und MaxVoraus
-                    //     faellt das Tempo linear auf 0 - es gibt keinen Punkt mehr, um den
-                    //     etwas schwingen koennte.
-                    // Beide Grenzen um den Replikationsrueckstand verschoben (RTS.ClientLeadTime).
-                    const float Weich = FMath::Min(CVarRTS_ClientVorausWeich.GetValueOnAnyThread(),
-                                                   MaxVoraus - 1.f) + ReplicationLead;
-                    const float MaxLead = MaxVoraus + ReplicationLead;
-                    const float Anteil = FMath::Clamp(
-                        1.f - (VorausAbstand - Weich) / FMath::Max(MaxLead - Weich, 1.f), 0.f, 1.f);
+                    // (2) Soft curve instead of switching threshold. Between Soft and MaxAhead
+                    //     the speed falls linearly to 0 - there is no point left that
+                    //     anything could oscillate around.
+                    // Both limits shifted by the replication lag (RTS.ClientLeadTime).
+                    const float Soft = FMath::Min(CVarRTS_ClientAheadSoft.GetValueOnAnyThread(),
+                                                   MaxAhead - 1.f) + ReplicationLead;
+                    const float MaxLead = MaxAhead + ReplicationLead;
+                    const float Share = FMath::Clamp(
+                        1.f - (AheadDistance - Soft) / FMath::Max(MaxLead - Soft, 1.f), 0.f, 1.f);
 
-                    if (!bFrischBefohlen && (bServerRuehrtSichNicht || Anteil < 1.f))
+                    if (!bFreshOrdered && (bServerNotMoving || Share < 1.f))
                     {
-                        const float VorherTempo = DesiredSpeedUsed;
-                        DesiredSpeedUsed = bServerRuehrtSichNicht ? 0.f : DesiredSpeedUsed * Anteil;
+                        const float PreviousSpeed = DesiredSpeedUsed;
+                        DesiredSpeedUsed = bServerNotMoving ? 0.f : DesiredSpeedUsed * Share;
 
-                        if (RTSDiagIstAusgewaehlt(ActorList[i].Get()))
+                        if (RTSDiagIsSelected(ActorList[i].Get()))
                         {
                         }
 
@@ -728,10 +732,10 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
 
             if (CharFrag.bIsFlying)
             {
-            // Flieger lenken in der EBENE (10.11.2026). Die Zielhoehe ist oft die Bodenhoehe des Ziels (Chase
-            // setzt LastGroundLocation), die Einheit fliegt aber FlyHeight darueber. Mit 3D-Richtung schrumpfte
-            // der waagrechte Anteil (nur der wird angewendet) nahe am Ziel und vor Plateaus fast auf null, und die
-            // 3D-Ankunft wurde nie erreicht - der Flieger "hing" vor Klippen. Die Hoehe regelt der Hover-Prozessor.
+            // Fliers steer in the PLANE (10.11.2026). The goal height is often the goal's ground height (Chase
+            // sets LastGroundLocation), but the unit flies FlyHeight above it. With a 3D direction the
+            // horizontal share (only it is applied) shrank to almost zero near the goal and before plateaus, and the
+            // 3D arrival was never reached - the flier "hung" before cliffs. Height is regulated by the hover processor.
                 if (FVector::DistSquared2D(CurrentLocation, FinalDestination) > FMath::Square(AcceptanceRadiusUsed))
                 {
                     FVector MoveDir = (FinalDestination - CurrentLocation).GetSafeNormal2D();
@@ -741,24 +745,24 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
             }
 
             // ============================================================================
-            // Direktsteuerung (WASD): ohne Pfadsuche direkt lenken.
+            // Direct control (WASD): steer directly without pathfinding.
             //
-            // Bei Direktsteuerung liegt das Ziel eine feste Strecke VOR der Einheit und wandert
-            // jeden Frame mit. Der Pfad galt dadurch staendig als ueberholt: gemessen startete
-            // alle ~40 ms eine neue Suche, und waehrend einer Suche setzt der Code unten
-            // DesiredVelocity auf null - im Protokoll als Wechsel "Steer=797 / Steer=0" sichtbar.
-            // Genau das war das zaehe Losllaufen. Der Spieler steuert hier ohnehin auf Sicht,
-            // also ist Direktlenkung das richtige Verhalten und nicht bloss eine Abkuerzung.
+            // With direct control the goal lies a fixed distance AHEAD of the unit and moves
+            // along every frame. The path therefore constantly counted as outdated: measured, a new search
+            // started about every 40 ms, and during a search the code below sets
+            // DesiredVelocity to zero - visible in the log as alternating "Steer=797 / Steer=0".
+            // Exactly that was the sluggish start. The player steers by sight here anyway,
+            // so direct steering is the right behavior and not just a shortcut.
             // ============================================================================
             if (DoesEntityHaveTag(EntityManager, Entity, FMassDirectControlTag::StaticStruct()))
             {
-                // Am Ziel NICHT weiterlenken: sonst schiesst die Einheit darueber hinaus, dreht um
-                // und pendelt um den Punkt - sichtbar als Wackeln im Stillstand.
-                const FVector ZumZiel = FinalDestination - CurrentLocation;
+                // Do NOT keep steering at the goal: otherwise the unit overshoots, turns back
+                // and oscillates around the point - visible as wobbling while standing.
+                const FVector ToTarget = FinalDestination - CurrentLocation;
                 Steering.DesiredVelocity =
-                    (ZumZiel.SizeSquared2D() <= FMath::Square(AcceptanceRadiusUsed))
+                    (ToTarget.SizeSquared2D() <= FMath::Square(AcceptanceRadiusUsed))
                         ? FVector::ZeroVector
-                        : ZumZiel.GetSafeNormal2D() * DesiredSpeedUsed;
+                        : ToTarget.GetSafeNormal2D() * DesiredSpeedUsed;
                 PathFrag.ResetPath();
                 PathFrag.bIsPathfindingInProgress = false;
                 continue;
@@ -773,60 +777,60 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
             }
             
             // ----------------------------------------------------------------------------------
-            // Ankunft: Radius mindestens so gross wie EIN Bewegungsschritt, und am Ziel nicht
-            // weiterlenken. Begruendung am Feld bArrivalGuardInPathMode im Header.
+            // Arrival: radius at least as large as ONE movement step, and do not keep steering
+            // at the goal. Reasoning at the field bArrivalGuardInPathMode in the header.
             //
-            // Ohne den Aufschlag springt die Einheit bei niedriger Bildrate ueber den Zielbereich
-            // hinweg (bei 10 FPS rund 45 Einheiten je Takt), erreicht ihn also nie - und ohne das
-            // Nullen der Sollgeschwindigkeit laeuft sie weiter, kehrt um und pendelt.
+            // Without the margin the unit at low frame rate jumps over the goal area
+            // (at 10 FPS about 45 units per tick), so it never reaches it - and without
+            // zeroing the target speed it keeps running, turns around and oscillates.
             // ----------------------------------------------------------------------------------
-            // Der Aufschlag gilt NUR fuer 'Punkt gilt als erreicht, Pfad zuruecksetzen' - NICHT
-            // fuer das Anhalten. Erste Fassung nutzte denselben vergroesserten Radius fuer beides,
-            // damit galten Einheiten hunderte Einheiten vor dem Ziel als angekommen und blieben
-            // stehen: die Haengerquote stieg von 6 auf 50 %. GetDeltaTimeSeconds liefert hier das
-            // Prozessorintervall (0,1 s), bei Zeitdehnung entsprechend mehr - der Aufschlag wird
-            // deshalb zusaetzlich gedeckelt.
-            float AcceptanceRadiusUsedFuerPfad = AcceptanceRadiusUsed;
+            // The margin applies ONLY to 'point counts as reached, reset path' - NOT
+            // to stopping. The first version used the same enlarged radius for both,
+            // so units counted as arrived hundreds of units before the goal and stayed
+            // there: the stuck rate rose from 6 to 50 %. GetDeltaTimeSeconds here returns the
+            // processor interval (0.1 s), correspondingly more with time dilation - the margin
+            // is therefore additionally capped.
+            float AcceptanceRadiusUsedForPath = AcceptanceRadiusUsed;
             if (bArrivalGuardInPathMode)
             {
-                const float SchrittWeite = DesiredSpeedUsed * Context.GetDeltaTimeSeconds();
-                const float Aufschlag = FMath::Min(SchrittWeite * ArrivalRadiusStepFactor, AcceptanceRadiusUsed * 2.f);
-                AcceptanceRadiusUsedFuerPfad = FMath::Max(AcceptanceRadiusUsed, Aufschlag);
+                const float StepWidth = DesiredSpeedUsed * Context.GetDeltaTimeSeconds();
+                const float Impact = FMath::Min(StepWidth * ArrivalRadiusStepFactor, AcceptanceRadiusUsed * 2.f);
+                AcceptanceRadiusUsedForPath = FMath::Max(AcceptanceRadiusUsed, Impact);
             }
 
-            if (FVector::DistSquared2D(CurrentLocation, FinalDestination) <= FMath::Square(AcceptanceRadiusUsedFuerPfad))
+            if (FVector::DistSquared2D(CurrentLocation, FinalDestination) <= FMath::Square(AcceptanceRadiusUsedForPath))
             {
                 PathFrag.ResetPath();
                 PathFrag.bIsPathfindingInProgress = false;
             }
 
-            // Anhalten erst am ECHTEN Ankunftsradius - sonst bleibt die Einheit vor dem Ziel stehen.
+            // Stop only at the REAL arrival radius - otherwise the unit stops short of the goal.
             if (bArrivalGuardInPathMode
                 && FVector::DistSquared2D(CurrentLocation, FinalDestination) <= FMath::Square(AcceptanceRadiusUsed))
             {
-                // Am Ziel nicht weiterlenken - dieselbe Regel wie bei der Direktsteuerung oben.
+                // Do not keep steering at the goal - same rule as for direct control above.
                 Steering.DesiredVelocity = FVector::ZeroVector;
             }
-            // Neu planen nur bei einem WESENTLICH anderen Ziel, nicht bei jedem Float-Unterschied.
+            // Replan only for a SUBSTANTIALLY different goal, not for every float difference.
             //
-            // Vorher stand hier `PathTargetLocation != FinalDestination` - ein exakter Vergleich.
-            // Beim Verfolgen eines Gegners bewegt sich das Ziel jeden Takt, der Vergleich ist also
-            // praktisch immer wahr: jede Runde wurde eine neue Pfadsuche gestartet, und solange die
-            // laeuft, setzt der Zweig weiter unten `Steering.DesiredVelocity = ZeroVector`. Die
-            // Einheit stand damit dauerhaft still, obwohl ihr MoveTarget volles Tempo trug, und der
-            // Pfad kam nie ueber zwei Punkte hinaus, weil er sofort wieder verworfen wurde.
-            // Genau das Bild aus der Messung: SollTempo 900, Versatz 0, Pfadpunkte 2.
+            // Before, this was `PathTargetLocation != FinalDestination` - an exact comparison.
+            // When chasing an enemy the goal moves every tick, so the comparison is
+            // practically always true: every round a new path search was started, and while it
+            // runs, the branch further below sets `Steering.DesiredVelocity = ZeroVector`. The
+            // unit therefore stood permanently still although its MoveTarget carried full speed, and the
+            // path never got beyond two points because it was discarded again right away.
+            // Exactly the picture from the measurement: TargetSpeed 900, offset 0, path points 2.
             else if ((!PathFrag.HasValidPath()
                       || FVector::Dist2D(PathFrag.PathTargetLocation, FinalDestination) > PathRetargetTolerance)
                      && !PathFrag.bIsPathfindingInProgress
-                     && World->GetTimeSeconds() >= PathFrag.NaechsteSucheFruehestens)
+                     && World->GetTimeSeconds() >= PathFrag.EarliestNextSearch)
             {
                 // Begin a new path request if we have navigation; otherwise, steer directly.
                 if (bHasNavSystem)
                 {
                     PathFrag.bIsPathfindingInProgress = true;
                     
-                    // WICHTIG: Wir speichern exakt das ab, was wir anfragen (UNPROJIZIERT)
+                    // IMPORTANT: We store exactly what we request (UNPROJECTED)
                     PathFrag.PathTargetLocation = FinalDestination;
                     
                     if (Pred.bHasData)
@@ -837,16 +841,16 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
                     FNavLocation ProjectedStartLocation;
                     if (NavSystem->ProjectPointToNavigation(CurrentLocation, ProjectedStartLocation, NavMeshProjectionExtent))
                     {
-                        // FIX A: Absolute Bremse sofort aktivieren, damit Momentum uns nicht in die Wand drückt!
+                        // FIX A: Activate the absolute brake immediately so momentum does not push us into the wall!
                         Steering.DesiredVelocity = FVector::ZeroVector; 
                         
-                        // Wir übergeben FinalDestination direkt an den Pathfinder!
-                        RequestPathfindingAsync(Entity, ProjectedStartLocation.Location, FinalDestination, PathFrag.bAutoRepath);
+                        // We pass FinalDestination directly to the pathfinder!
+                        RequestPathfindingAsync(Entity, ProjectedStartLocation.Location, FinalDestination, PathFrag.bAutoRepath, RTS_GapPassClass(CharFrag));
                         PathFrag.bAutoRepath = false;
                     }
                     else
                     {
-                        // GEÄNDERT: Kein Blindflug!
+                        // CHANGED: No blind flight!
                         Steering.DesiredVelocity = FVector::ZeroVector;
                         PathFrag.bIsPathfindingInProgress = false;
                         PathFrag.ResetPath();
@@ -854,22 +858,22 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
                 }
                 else
                 {
-                    // GEÄNDERT: DirectSteer für Bodentruppen OHNE Pfad ist gefährlich.
-                    // Wenn sie keinen Pfad haben, sollen sie stehen bleiben, nicht fliegen!
+                    // CHANGED: DirectSteer for ground troops WITHOUT a path is dangerous.
+                    // If they have no path, they should stand still, not fly!
                     Steering.DesiredVelocity = FVector::ZeroVector; 
                     PathFrag.bIsPathfindingInProgress = false;
                 }
             }
             else if (PathFrag.bIsPathfindingInProgress)
             {
-                // GEÄNDERT: Kein blindes Vorwärtslaufen mehr! 
-                // Wenn wir den Pfad berechnen, bleiben wir stehen, um nicht durch Wände zu glitchen.
+                // CHANGED: No more blind running forward!
+                // While computing the path we stand still, so as not to glitch through walls.
                 Steering.DesiredVelocity = FVector::ZeroVector; 
             }
             else if (PathFrag.HasValidPath())
             {
-                // NEU: Wenn das Navmesh unter uns neu generiert wurde (EnergyWall gebaut),
-                // verwerfen wir den alten Pfad sofort, damit wir im nächsten Frame neu planen!
+                // NEW: If the navmesh under us was regenerated (EnergyWall built),
+                // we discard the old path immediately so we replan in the next frame!
                 if (!PathFrag.CurrentPath->IsValid())
                 {
                     PathFrag.ResetPath();
@@ -895,8 +899,8 @@ void UUnitMovementProcessor::ExecuteClient(FMassEntityManager& EntityManager, FM
             }
             else
             {
-                 // GEÄNDERT: DirectSteer für Bodentruppen OHNE Pfad ist gefährlich.
-                 // Wenn sie keinen Pfad haben, sollen sie stehen bleiben, nicht fliegen!
+                 // CHANGED: DirectSteer for ground troops WITHOUT a path is dangerous.
+                 // If they have no path, they should stand still, not fly!
                  Steering.DesiredVelocity = FVector::ZeroVector;
             }
         }
@@ -939,8 +943,6 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             {
                 if (Actor->GetName().Contains(TEXT("ConstructionSite")) || Actor->GetName().Contains(TEXT("ConstructionUnit")))
                 {
-                    UE_LOG(LogTemp, Warning, TEXT("[DEBUG_LOG] UnitMovementProcessor Server: %s - AIState.CanMove: %s, IsInitialized: %s, Target: %s, Speed: %f"), 
-                        *Actor->GetName(), AIState.CanMove ? TEXT("True") : TEXT("False"), AIState.IsInitialized ? TEXT("True") : TEXT("False"), *MoveTarget.Center.ToString(), MoveTarget.DesiredSpeed.Get());
                 }
             }
 
@@ -960,7 +962,7 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
 
             if (CharFrag.bIsFlying)
             {
-                // Ebene statt 3D - siehe Client-Zweig oben.
+                // Plane instead of 3D - see client branch above.
                 if (FVector::DistSquared2D(CurrentLocation, FinalDestination) > FMath::Square(AcceptanceRadius))
                 {
                     FVector MoveDir = (FinalDestination - CurrentLocation).GetSafeNormal2D();
@@ -969,18 +971,18 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
                 continue; 
             }
 
-            // Direktsteuerung (WASD) - dieselbe Begruendung wie im Client-Zweig oben: das Ziel
-            // wandert mit der Einheit mit, jede Pfadsuche nullt zwischendurch die Lenkung. Auch auf
-            // dem Server gesetzt, damit Server und Client dasselbe Bewegungsprofil fahren; sonst
-            // korrigiert die Reconciliation staendig gegen einen anders laufenden Server.
+            // Direct control (WASD) - same reasoning as in the client branch above: the goal
+            // moves along with the unit, every path search zeroes the steering in between. Also set on
+            // the server, so server and client drive the same movement profile; otherwise the
+            // reconciliation constantly corrects against a differently running server.
             if (DoesEntityHaveTag(EntityManager, Entity, FMassDirectControlTag::StaticStruct()))
             {
-                // Ankunft beachten - siehe Client-Zweig oben (Wackeln im Stillstand).
-                const FVector ZumZiel = FinalDestination - CurrentLocation;
+                // Observe arrival - see client branch above (wobbling while standing).
+                const FVector ToTarget = FinalDestination - CurrentLocation;
                 Steering.DesiredVelocity =
-                    (ZumZiel.SizeSquared2D() <= FMath::Square(AcceptanceRadius))
+                    (ToTarget.SizeSquared2D() <= FMath::Square(AcceptanceRadius))
                         ? FVector::ZeroVector
-                        : ZumZiel.GetSafeNormal2D() * DesiredSpeed;
+                        : ToTarget.GetSafeNormal2D() * DesiredSpeed;
                 PathFrag.ResetPath();
                 PathFrag.bIsPathfindingInProgress = false;
                 continue;
@@ -995,72 +997,72 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             }
      
             // ----------------------------------------------------------------------------------
-            // Ankunft: Radius mindestens so gross wie EIN Bewegungsschritt, und am Ziel nicht
-            // weiterlenken. Begruendung am Feld bArrivalGuardInPathMode im Header.
+            // Arrival: radius at least as large as ONE movement step, and do not keep steering
+            // at the goal. Reasoning at the field bArrivalGuardInPathMode in the header.
             //
-            // Ohne den Aufschlag springt die Einheit bei niedriger Bildrate ueber den Zielbereich
-            // hinweg (bei 10 FPS rund 45 Einheiten je Takt), erreicht ihn also nie - und ohne das
-            // Nullen der Sollgeschwindigkeit laeuft sie weiter, kehrt um und pendelt.
+            // Without the margin the unit at low frame rate jumps over the goal area
+            // (at 10 FPS about 45 units per tick), so it never reaches it - and without
+            // zeroing the target speed it keeps running, turns around and oscillates.
             // ----------------------------------------------------------------------------------
-            // Der Aufschlag gilt NUR fuer 'Punkt gilt als erreicht, Pfad zuruecksetzen' - NICHT
-            // fuer das Anhalten. Erste Fassung nutzte denselben vergroesserten Radius fuer beides,
-            // damit galten Einheiten hunderte Einheiten vor dem Ziel als angekommen und blieben
-            // stehen: die Haengerquote stieg von 6 auf 50 %. GetDeltaTimeSeconds liefert hier das
-            // Prozessorintervall (0,1 s), bei Zeitdehnung entsprechend mehr - der Aufschlag wird
-            // deshalb zusaetzlich gedeckelt.
-            float AcceptanceRadiusFuerPfad = AcceptanceRadius;
+            // The margin applies ONLY to 'point counts as reached, reset path' - NOT
+            // to stopping. The first version used the same enlarged radius for both,
+            // so units counted as arrived hundreds of units before the goal and stayed
+            // there: the stuck rate rose from 6 to 50 %. GetDeltaTimeSeconds here returns the
+            // processor interval (0.1 s), correspondingly more with time dilation - the margin
+            // is therefore additionally capped.
+            float AcceptanceRadiusForPath = AcceptanceRadius;
             if (bArrivalGuardInPathMode)
             {
-                const float SchrittWeite = DesiredSpeed * Context.GetDeltaTimeSeconds();
-                const float Aufschlag = FMath::Min(SchrittWeite * ArrivalRadiusStepFactor, AcceptanceRadius * 2.f);
-                AcceptanceRadiusFuerPfad = FMath::Max(AcceptanceRadius, Aufschlag);
+                const float StepWidth = DesiredSpeed * Context.GetDeltaTimeSeconds();
+                const float Impact = FMath::Min(StepWidth * ArrivalRadiusStepFactor, AcceptanceRadius * 2.f);
+                AcceptanceRadiusForPath = FMath::Max(AcceptanceRadius, Impact);
             }
 
-            if (FVector::DistSquared2D(CurrentLocation, FinalDestination) <= FMath::Square(AcceptanceRadiusFuerPfad))
+            if (FVector::DistSquared2D(CurrentLocation, FinalDestination) <= FMath::Square(AcceptanceRadiusForPath))
             {
                 PathFrag.ResetPath();
                 PathFrag.bIsPathfindingInProgress = false;
             }
 
-            // Anhalten erst am ECHTEN Ankunftsradius - sonst bleibt die Einheit vor dem Ziel stehen.
+            // Stop only at the REAL arrival radius - otherwise the unit stops short of the goal.
             if (bArrivalGuardInPathMode
                 && FVector::DistSquared2D(CurrentLocation, FinalDestination) <= FMath::Square(AcceptanceRadius))
             {
-                // Am Ziel nicht weiterlenken - dieselbe Regel wie bei der Direktsteuerung oben.
+                // Do not keep steering at the goal - same rule as for direct control above.
                 Steering.DesiredVelocity = FVector::ZeroVector;
             }
-            // Neu planen nur bei einem WESENTLICH anderen Ziel, nicht bei jedem Float-Unterschied.
+            // Replan only for a SUBSTANTIALLY different goal, not for every float difference.
             //
-            // Vorher stand hier `PathTargetLocation != FinalDestination` - ein exakter Vergleich.
-            // Beim Verfolgen eines Gegners bewegt sich das Ziel jeden Takt, der Vergleich ist also
-            // praktisch immer wahr: jede Runde wurde eine neue Pfadsuche gestartet, und solange die
-            // laeuft, setzt der Zweig weiter unten `Steering.DesiredVelocity = ZeroVector`. Die
-            // Einheit stand damit dauerhaft still, obwohl ihr MoveTarget volles Tempo trug, und der
-            // Pfad kam nie ueber zwei Punkte hinaus, weil er sofort wieder verworfen wurde.
-            // Genau das Bild aus der Messung: SollTempo 900, Versatz 0, Pfadpunkte 2.
+            // Before, this was `PathTargetLocation != FinalDestination` - an exact comparison.
+            // When chasing an enemy the goal moves every tick, so the comparison is
+            // practically always true: every round a new path search was started, and while it
+            // runs, the branch further below sets `Steering.DesiredVelocity = ZeroVector`. The
+            // unit therefore stood permanently still although its MoveTarget carried full speed, and the
+            // path never got beyond two points because it was discarded again right away.
+            // Exactly the picture from the measurement: TargetSpeed 900, offset 0, path points 2.
             else if ((!PathFrag.HasValidPath()
                       || FVector::Dist2D(PathFrag.PathTargetLocation, FinalDestination) > PathRetargetTolerance)
                      && !PathFrag.bIsPathfindingInProgress
-                     && World->GetTimeSeconds() >= PathFrag.NaechsteSucheFruehestens)
+                     && World->GetTimeSeconds() >= PathFrag.EarliestNextSearch)
             {
                 PathFrag.bIsPathfindingInProgress = true;
                 
-                // WICHTIG: Wir speichern exakt das ab, was wir anfragen (UNPROJIZIERT)
+                // IMPORTANT: We store exactly what we request (UNPROJECTED)
                 PathFrag.PathTargetLocation = FinalDestination;
 
                 FNavLocation ProjectedStartLocation;
                 if (NavSystem->ProjectPointToNavigation(CurrentLocation, ProjectedStartLocation, NavMeshProjectionExtent))
                 {
-                    // FIX A: Absolute Bremse sofort aktivieren, damit Momentum uns nicht in die Wand drückt!
+                    // FIX A: Activate the absolute brake immediately so momentum does not push us into the wall!
                     Steering.DesiredVelocity = FVector::ZeroVector; 
                     
-                    // Wir übergeben FinalDestination direkt an den Pathfinder!
-                    RequestPathfindingAsync(Entity, ProjectedStartLocation.Location, FinalDestination, PathFrag.bAutoRepath);
+                    // We pass FinalDestination directly to the pathfinder!
+                    RequestPathfindingAsync(Entity, ProjectedStartLocation.Location, FinalDestination, PathFrag.bAutoRepath, RTS_GapPassClass(CharFrag));
                     PathFrag.bAutoRepath = false;
                 }
                 else
                 {
-                    // GEÄNDERT: Kein Blindflug mehr! Wenn wir nicht auf dem Navmesh sind, bleiben wir stehen.
+                    // CHANGED: No more blind flight! If we are not on the navmesh, we stand still.
                     Steering.DesiredVelocity = FVector::ZeroVector;
                     PathFrag.bIsPathfindingInProgress = false; 
                     PathFrag.ResetPath();
@@ -1071,8 +1073,8 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             }
             else if (PathFrag.HasValidPath())
             {
-                // NEU: Wenn das Navmesh unter uns neu generiert wurde (EnergyWall gebaut),
-                // verwerfen wir den alten Pfad sofort, damit wir im nächsten Frame neu planen!
+                // NEW: If the navmesh under us was regenerated (EnergyWall built),
+                // we discard the old path immediately so we replan in the next frame!
                 if (!PathFrag.CurrentPath->IsValid())
                 {
                     PathFrag.ResetPath();
@@ -1099,7 +1101,7 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
             }
             else
             {
-                 // GEÄNDERT: Auch auf dem Server darf eine Bodentruppe ohne Pfad nicht einfach stur geradeaus laufen.
+                 // CHANGED: On the server too, a ground troop without a path must not just run straight ahead.
                  Steering.DesiredVelocity = FVector::ZeroVector; 
             }
         }
@@ -1108,20 +1110,20 @@ void UUnitMovementProcessor::ExecuteServer(FMassEntityManager& EntityManager, FM
 
 
 /**
- * Zugangspunkt fuer ein Ziel, das von hier aus nur als Teilpfad erreichbar ist.
+ * Access point for a goal that is only reachable as a partial path from here.
  *
- * WARUM (08.11.): Schliessen Wandtuerme und Energiewaende eine Basis zu einer Netzinsel ab, ist der
- * Turm-Mittelpunkt von draussen nicht mehr erreichbar. Detour liefert dann einen Teilpfad zu dem
- * Polygon, das dem Ziel LUFTLINIE am naechsten liegt - bei einer Basis auf einem Plateau ist das der
- * Fuss der Klippe unter dem Turm. Die Xenos liefen dort gegen die Klippe, statt den Hang hinauf auf
- * die Aussenseite der Wand zu gehen; angegriffen wurde nur, wer zufaellig auf der richtigen Seite
- * erschien.
+ * WHY (08.11.): If wall towers and energy walls close a base off into a nav island, the
+ * tower center is no longer reachable from outside. Detour then returns a partial path to the
+ * polygon closest to the goal AS THE CROW FLIES - for a base on a plateau that is the
+ * foot of the cliff below the tower. The Xenos ran against the cliff there instead of going up the slope to
+ * the outer side of the wall; only those that happened to appear on the right side
+ * attacked.
  *
- * Abhilfe: Ringe um das Ziel abtasten und den naechstgelegenen Ring nehmen, auf dem ein Punkt
- * VOLL erreichbar ist (kein Teilpfad); auf diesem Ring gewinnt der kuerzeste Weg. Das Ergebnis wird
- * je Ziel- und Startzelle einige Sekunden gemerkt - ein Angriffstrupp fragt sonst fuer jede
- * Einheit dieselben bis zu 48 Pfade ab. Gefunden wird auch "nichts" gemerkt (kurz), damit ein
- * wirklich unerreichbares Ziel nicht bei jeder Neuplanung die volle Suche kostet.
+ * Remedy: sample rings around the goal and take the nearest ring on which a point is
+ * FULLY reachable (no partial path); on that ring the shortest path wins. The result is
+ * remembered for a few seconds per goal and start cell - otherwise an attack squad queries
+ * the same up to 48 paths for every unit. "Nothing" found is remembered too (briefly), so a
+ * truly unreachable goal does not cost the full search on every replan.
  */
 static TAutoConsoleVariable<int32> CVarRTS_PathApproachSearch(
     TEXT("RTS.Path.ApproachSearch"),
@@ -1131,16 +1133,16 @@ static TAutoConsoleVariable<int32> CVarRTS_PathApproachSearch(
     ECVF_Default);
 
 /**
- * Ziel hinter einer EnergyWall (10.11.2026): Halbinsel, deren Hals ein Spieler mit Waenden geschlossen hat.
+ * Goal behind an EnergyWall (10.11.2026): a peninsula whose neck a player closed with walls.
  *
- * Der strenge Filter schliesst die Wandflaeche aus, das Ziel liegt dann auf einer Netzinsel. Der Teilpfad
- * endete am luftliniennaechsten Ufer - oft auf der anderen Seite des Wassers, weit weg von der Wand - und
- * RTS_FindApproachPath sucht nur bis 1000 uu um das Ziel. Die Xenos standen am falschen Ufer, statt die
- * Wand und ihre Tuerme anzugreifen.
+ * The strict filter excludes the wall area, so the goal lies on a nav island. The partial path
+ * ended at the shore closest as the crow flies - often on the other side of the water, far from the wall - and
+ * RTS_FindApproachPath only searches up to 1000 uu around the goal. The Xenos stood on the wrong shore instead
+ * of attacking the wall and its towers.
  *
- * Abhilfe: Erreicht der Pfad MIT Wanddurchgang (Standardfilter) das Ziel voll, liegt die Sperre an einer
- * Wand. Dieser Pfad wird am ersten Wandeintritt gekappt (Raycast je Abschnitt mit dem strengen Filter,
- * Treffer per Flaechenklasse bestaetigt) - die Einheit laeuft bis vor die Wand, wo sie Wand-Tuerme sieht.
+ * Remedy: If the path WITH wall passage (default filter) reaches the goal fully, the blockade is at a
+ * wall. This path is cut at the first wall entry (raycast per segment with the strict filter,
+ * hit confirmed by area class) - the unit walks up to the wall, where it sees the wall towers.
  */
 static TAutoConsoleVariable<int32> CVarRTS_PathWallApproach(
     TEXT("RTS.Path.WallApproach"),
@@ -1149,7 +1151,19 @@ static TAutoConsoleVariable<int32> CVarRTS_PathWallApproach(
     TEXT("cut in front of it) instead of the nearest shore. 0 = off."),
     ECVF_Default);
 
-/** Liegt um P (Ring bis Radius) Wandflaeche? Fuer die Frage, ob ein Teilpfad ohnehin schon an einer Wand endet. */
+/** Building gap pass class of a unit (URTSBuildingGapSubsystem): box = narrower half extent, else capsule radius. Flyers 0. */
+static int32 RTS_GapPassClass(const FMassAgentCharacteristicsFragment& Char)
+{
+    if (Char.bIsFlying)
+    {
+        return 0;
+    }
+    const bool bBox = Char.bUseBoxComponent && Char.BoxExtent.X > 0.f && Char.BoxExtent.Y > 0.f;
+    const float HalfWidth = bBox ? FMath::Min(Char.BoxExtent.X, Char.BoxExtent.Y) : Char.CapsuleRadius;
+    return URTSBuildingGapSubsystem::GetPassClass(HalfWidth, bBox);
+}
+
+/** Is there wall area around P (ring up to Radius)? For the question whether a partial path already ends at a wall anyway. */
 static bool RTS_IsNearEnergyWall(const ANavigationData* NavData, const FVector& P, float Radius)
 {
     const ARecastNavMesh* Recast = Cast<const ARecastNavMesh>(NavData);
@@ -1217,12 +1231,12 @@ static FNavPathSharedPtr RTS_FindWallApproachPath(UNavigationSystemV1* NavSystem
             continue;
         }
         const FVector Dir = (B - A).GetSafeNormal2D();
-        // Treffer bestaetigen: knapp dahinter muss Wandflaeche liegen, sonst war es eine Kante.
+        // Confirm the hit: just behind it there must be wall area, otherwise it was an edge.
         if (!IsWallAt(Hit + Dir * 40.f) && !IsWallAt(Hit + Dir * 90.f))
         {
             continue;
         }
-        // Etwas vor der Wand enden - nicht auf ihrer Flaeche, die der strenge Filter ausschliesst.
+        // End slightly before the wall - not on its area, which the strict filter excludes.
         FVector End = Hit - Dir * 60.f;
         if (FVector::DistSquared2D(End, A) > FVector::DistSquared2D(Hit, A))
         {
@@ -1236,7 +1250,7 @@ static FNavPathSharedPtr RTS_FindWallApproachPath(UNavigationSystemV1* NavSystem
         }
         if (Points.Num() < 2)
         {
-            // Schon an der Wand: ein Zweipunktpfad auf der Stelle, damit die Einheit nicht neu plant.
+            // Already at the wall: a two-point path on the spot so the unit does not replan.
             const FNavPathPoint Stand = Points[0];
             Points.SetNum(1);
             Points.Add(Stand);
@@ -1340,7 +1354,7 @@ static FNavPathSharedPtr RTS_FindApproachPath(UNavigationSystemV1* NavSystem, co
     return Best;
 }
 
-void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, FVector StartLocation, FVector EndLocation, bool bAutoRepath)
+void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, FVector StartLocation, FVector EndLocation, bool bAutoRepath, int32 GapPassClass)
 {
     UWorld* World = GetWorld();
     if (!World) return;
@@ -1364,111 +1378,115 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
     if (!CachedStrictFilter.IsValid())
     {
         FSharedNavQueryFilter NewFilter = NavData->GetDefaultQueryFilter()->GetCopy();
-        // GEÄNDERT: Exkludiere NUR die EnergyWall! Basis bleibt erreichbar.
+        // CHANGED: Exclude ONLY the EnergyWall! Base stays reachable.
         NewFilter->SetExcludedArea(NavData->GetAreaID(UNavArea_EnergyWall::StaticClass()));
         CachedStrictFilter = NewFilter;
     }
     
-    if (!AusweichVerwurfZaehler.IsValid())
+    if (!EvadeDiscardCounter.IsValid())
     {
-        AusweichVerwurfZaehler = MakeShared<FThreadSafeCounter, ESPMode::ThreadSafe>();
+        EvadeDiscardCounter = MakeShared<FThreadSafeCounter, ESPMode::ThreadSafe>();
+    }
+
+    // Units too wide for narrow building gaps also exclude those gap tiers (URTSBuildingGapSubsystem, 21.12.2026).
+    FSharedConstNavQueryFilter PathFilter = CachedStrictFilter;
+    if (GapPassClass > 0)
+    {
+        if (URTSBuildingGapSubsystem* Gaps = World->GetSubsystem<URTSBuildingGapSubsystem>())
+        {
+            PathFilter = Gaps->GetPathFilter(NavData, CachedStrictFilter, GapPassClass);
+        }
     }
 
     AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask,
-        [NavSystem, NavData, Entity, StartLocation, EndLocation, World, bClientWorld, bAutoRepath, StrictFilter = CachedStrictFilter, Zaehler = AusweichVerwurfZaehler] () mutable
+        [NavSystem, NavData, Entity, StartLocation, EndLocation, World, bClientWorld, bAutoRepath, StrictFilter = PathFilter, Counter = EvadeDiscardCounter] () mutable
     {
-        // --- 1. STRICT MODE: Exklusion hartcodieren ---
-        // Wir nutzen den gecachten Filter
+        // --- 1. STRICT MODE: hardcode exclusion ---
+        // We use the cached filter
         
-        // ZIEL PROJIZIEREN - der eigentliche Fix (19.08.).
+        // PROJECT THE GOAL - the actual fix (19.08.).
         //
-        // Der Start wurde an der Aufrufstelle laengst projiziert uebergeben, das Ziel nicht
-        // ("Wir uebergeben FinalDestination direkt an den Pathfinder!"). Gemessen: von den
-        // gescheiterten Anfragen lagen 85 % der Ziele ueberhaupt nicht auf dem Netz, die restlichen
-        // 15 % im Mittel 498 Einheiten daneben. Ein nicht projizierbares Ziel laesst die GANZE
-        // Abfrage scheitern - auch mit SetAllowPartialPaths(true) - und liefert ein gueltiges
-        // Pfadobjekt mit null Punkten. Der Bewegungsprozessor fordert daraufhin im naechsten Takt
-        // erneut an: ~48500 Fehlanfragen je Partie, und Arbeiter, die vor einer Baustelle stehen
-        // bleiben, obwohl ihr MoveTarget volles Tempo trug.
+        // The start had long been passed projected at the call site, the goal not
+        // ("We pass FinalDestination directly to the pathfinder!"). Measured: of the
+        // failed requests 85 % of goals were not on the navmesh at all, the remaining
+        // 15 % on average 498 units off it. A goal that cannot be projected makes the WHOLE
+        // query fail - even with SetAllowPartialPaths(true) - and returns a valid
+        // path object with zero points. The movement processor then requests again in the next tick:
+        // ~48500 failed requests per match, and workers standing before a construction site
+        // although their MoveTarget carried full speed.
         //
-        // Scheitert auch die Projektion, wird das Rohziel uebergeben wie bisher - dann ist nichts
-        // gewonnen, aber auch nichts verloren.
-        int32 ZielProjOk = -1;
-        float ZielVersatz = -1.f;
-        FVector ZielFuerSuche = EndLocation;
+        // If projection fails too, the raw goal is passed as before - then nothing is
+        // gained, but nothing lost either.
+        int32 TargetProjOk = -1;
+        float TargetOffset = -1.f;
+        FVector TargetForSearch = EndLocation;
         {
-            FNavLocation ZielProj;
-            if (NavSystem->ProjectPointToNavigation(EndLocation, ZielProj, FVector(200.f, 200.f, 500.f)))
+            FNavLocation TargetProj;
+            if (NavSystem->ProjectPointToNavigation(EndLocation, TargetProj, FVector(200.f, 200.f, 500.f)))
             {
-                ZielProjOk = 1;
-                ZielVersatz = FVector::Dist(EndLocation, ZielProj.Location);
-                ZielFuerSuche = ZielProj.Location;
+                TargetProjOk = 1;
+                TargetOffset = FVector::Dist(EndLocation, TargetProj.Location);
+                TargetForSearch = TargetProj.Location;
             }
             else
             {
-                ZielProjOk = 0;
+                TargetProjOk = 0;
             }
         }
 
-        FPathFindingQuery Query(nullptr, *NavData, StartLocation, ZielFuerSuche, StrictFilter);
+        FPathFindingQuery Query(nullptr, *NavData, StartLocation, TargetForSearch, StrictFilter);
 
-        // Erlaubt Partial Paths: Er plant bis zum Ufer, weil die Insel jetzt mathematisch "unendlich" weit weg ist.
+        // Allows partial paths: it plans up to the shore because the island is now mathematically "infinitely" far away.
         Query.SetAllowPartialPaths(true); 
 
         FPathFindingResult PathResult = NavSystem->FindPathSync(Query, EPathFindingMode::Regular);
-        bool bZugang = false;
+        bool bHasAccess = false;
 
-        // Teilpfad, der weit vor dem Ziel endet (Ziel auf einer Netzinsel hinter Klippe oder Wand):
-        // statt am luftliniennaechsten Ufer zu enden, den naechsten voll erreichbaren Punkt um das Ziel
-        // ansteuern - siehe RTS_FindApproachPath.
+        // Partial path ending far before the goal (goal on a nav island behind cliff or wall):
+        // instead of ending at the shore closest as the crow flies, head for the nearest fully reachable point around
+        // the goal - see RTS_FindApproachPath.
         if (PathResult.IsSuccessful() && PathResult.Path.IsValid() && PathResult.Path->IsPartial()
-            && FVector::Dist2D(PathResult.Path->GetEndLocation(), ZielFuerSuche) > 200.f
+            && FVector::Dist2D(PathResult.Path->GetEndLocation(), TargetForSearch) > 200.f
             && CVarRTS_PathApproachSearch.GetValueOnAnyThread() > 0)
         {
-            const FVector TeilEnde = PathResult.Path->GetEndLocation();
-            // Endet der Teilpfad schon an einer Wand (Ziel direkt dahinter, z.B. Verfolgung ueber die
-            // Wand), bleibt er: das ist der wandnaechste Punkt zum Ziel, gut fuer Fernkaempfer. Nur ein
-            // Ende fern jeder Wand - das Ufer gegenueber der Halbinsel - wird durch den Wandweg ersetzt.
-            FNavPathSharedPtr WandZugang = (CVarRTS_PathWallApproach.GetValueOnAnyThread() > 0
-                    && !RTS_IsNearEnergyWall(NavData, TeilEnde, 350.f))
-                ? RTS_FindWallApproachPath(NavSystem, NavData, StrictFilter, StartLocation, ZielFuerSuche)
+            const FVector PartEnd = PathResult.Path->GetEndLocation();
+            // If the partial path already ends at a wall (goal directly behind it, e.g. chase across the
+            // wall), it stays: that is the point closest to the wall toward the goal, good for ranged units. Only an
+            // end far from any wall - the shore opposite the peninsula - is replaced by the wall path.
+            FNavPathSharedPtr WallAccess = (CVarRTS_PathWallApproach.GetValueOnAnyThread() > 0
+                    && !RTS_IsNearEnergyWall(NavData, PartEnd, 350.f))
+                ? RTS_FindWallApproachPath(NavSystem, NavData, StrictFilter, StartLocation, TargetForSearch)
                 : nullptr;
-            if (WandZugang.IsValid())
+            if (WallAccess.IsValid())
             {
-                static FThreadSafeCounter WandMeldungen;
-                if (WandMeldungen.Increment() % 50 == 1)
+                static FThreadSafeCounter WallReports;
+                if (WallReports.Increment() % 50 == 1)
                 {
-                    UE_LOG(LogTemp, Log, TEXT("[WandZugang] Ziel (%.0f, %.0f) nur hinter EnergyWall erreichbar - Pfad endet vor der Wand bei (%.0f, %.0f) statt am Ufer (%.0f, %.0f)"),
-                        ZielFuerSuche.X, ZielFuerSuche.Y, WandZugang->GetEndLocation().X, WandZugang->GetEndLocation().Y, TeilEnde.X, TeilEnde.Y);
                 }
-                PathResult.Path = WandZugang;
+                PathResult.Path = WallAccess;
                 PathResult.Result = ENavigationQueryResult::Success;
-                bZugang = true;
+                bHasAccess = true;
             }
-            else if (FNavPathSharedPtr Zugang = RTS_FindApproachPath(NavSystem, NavData, StrictFilter, StartLocation, ZielFuerSuche))
+            else if (FNavPathSharedPtr Access = RTS_FindApproachPath(NavSystem, NavData, StrictFilter, StartLocation, TargetForSearch))
             {
-                // Selten melden: Teilpfad-Ende gegen Zugangspunkt, beide als Abstand zum Ziel.
-                static FThreadSafeCounter ZugangMeldungen;
-                if (ZugangMeldungen.Increment() % 50 == 1)
+                // Report rarely: partial path end versus access point, both as distance to the goal.
+                static FThreadSafeCounter AccessReports;
+                if (AccessReports.Increment() % 50 == 1)
                 {
-                    UE_LOG(LogTemp, Log, TEXT("[Zugang] Teilpfad endete %.0f vom Ziel bei (%.0f, %.0f), Zugangspunkt %.0f vom Ziel bei (%.0f, %.0f), Ziel (%.0f, %.0f)"),
-                        FVector::Dist2D(TeilEnde, ZielFuerSuche), TeilEnde.X, TeilEnde.Y,
-                        FVector::Dist2D(Zugang->GetEndLocation(), ZielFuerSuche), Zugang->GetEndLocation().X, Zugang->GetEndLocation().Y,
-                        ZielFuerSuche.X, ZielFuerSuche.Y);
                 }
-                PathResult.Path = Zugang;
+                PathResult.Path = Access;
                 PathResult.Result = ENavigationQueryResult::Success;
-                bZugang = true;
+                bHasAccess = true;
             }
         }
 
         // --- 2. ESCAPE MODE FALLBACK ---
         if (PathResult.Result == ENavigationQueryResult::Fail)
         {
-            // Inline Escape Filter (Erlaubt alles wieder)
+            // Inline escape filter (allows everything again)
             FSharedConstNavQueryFilter EscapeFilter = NavData->GetDefaultQueryFilter();
             
-            FPathFindingQuery EscapeQuery(nullptr, *NavData, StartLocation, ZielFuerSuche, EscapeFilter);
+            FPathFindingQuery EscapeQuery(nullptr, *NavData, StartLocation, TargetForSearch, EscapeFilter);
             EscapeQuery.SetAllowPartialPaths(true);
 
             PathResult = NavSystem->FindPathSync(EscapeQuery, EPathFindingMode::Regular);
@@ -1477,7 +1495,7 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
             {
                 const TArray<FNavPathPoint>& PathPoints = PathResult.Path->GetPathPoints();
                 
-                // Auf was für einem Polygon STARTEN wir?
+                // What kind of polygon are we STARTING on?
                 bool bStartsInWall = false;
                 
                 for (int32 i = 0; i < PathPoints.Num(); ++i)
@@ -1485,7 +1503,7 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
                     if (PathPoints[i].HasNodeRef())
                     {
                         const UClass* AreaClass = NavData->GetAreaClass(PathPoints[i].NodeRef);
-                        // GEÄNDERT: Prüfe auf EnergyWall
+                        // CHANGED: check for EnergyWall
                         bStartsInWall = AreaClass && AreaClass->IsChildOf(UNavArea_EnergyWall::StaticClass());
                         break; 
                     }
@@ -1493,20 +1511,20 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
 
                 if (!bStartsInWall)
                 {
-                    // DIAGNOSE (18.08.): Hier wird ein bereits gefundener Teilpfad weggeworfen, wenn die
-                    // Einheit nicht in einer Energiewand steckt. Danach hat sie GAR keinen Pfad, und der
-                    // Bewegungsprozessor fordert im naechsten Takt erneut an - eine Dauerschleife. Gemessen
-                    // wurden 47 stehende Bauarbeiter je Partie mit gueltigem Start UND gueltigem Ziel.
-                    // Gezaehlt wird, wie oft dabei ein BRAUCHBARER Pfad (>1 Punkt) verworfen wird; jede
-                    // hundertste Verwerfung wird gemeldet, damit das Log nicht zulaeuft.
+                    // DIAGNOSTIC (18.08.): Here an already found partial path is thrown away if the
+                    // unit is not stuck in an energy wall. After that it has NO path at all, and the
+                    // movement processor requests again in the next tick - an endless loop. Measured
+                    // were 47 standing builders per match with a valid start AND valid goal.
+                    // Counted is how often a USABLE path (>1 point) is discarded; every
+                    // hundredth discard is reported so the log does not flood.
                     if (PathPoints.Num() > 1)
                     {
-                        const int32 Nummer = Zaehler.IsValid() ? Zaehler->Increment() : 0;
-                        if (Nummer % 100 == 1)
+                        const int32 Number = Counter.IsValid() ? Counter->Increment() : 0;
+                        if (Number % 100 == 1)
                         {
-                            UE_LOG(LogTemp, Warning,
+                            UE_LOG(LogRTSMass, Warning,
                                 TEXT("[Ausweichpfad] Teilpfad mit %d Punkten verworfen (nicht in Energiewand) - Verwerfung Nr. %d"),
-                                PathPoints.Num(), Nummer);
+                                PathPoints.Num(), Number);
                         }
                     }
                     PathResult.Result = ENavigationQueryResult::Fail;
@@ -1519,13 +1537,13 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
                     {
                         if (!PathPoints[i].HasNodeRef()) continue;
                         const UClass* AreaClass = NavData->GetAreaClass(PathPoints[i].NodeRef);
-                        // GEÄNDERT: Prüfe auf EnergyWall
+                        // CHANGED: check for EnergyWall
                         const bool bIsObstacle = AreaClass && AreaClass->IsChildOf(UNavArea_EnergyWall::StaticClass());
 
                         if (!bIsObstacle) {
                             // FIX B: ANTI-TUNNELING CHECK
                             float DistToSafeGround = FVector::Dist2D(StartLocation, PathPoints[i].Location);
-                            if (DistToSafeGround > 120.0f) // Toleranzwert für Wanddicke
+                            if (DistToSafeGround > 120.0f) // Tolerance value for wall thickness
                             {
                                 PathResult.Result = ENavigationQueryResult::Fail;
                                 PathResult.Path->ResetForRepath();
@@ -1548,7 +1566,7 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
         }
         
         AsyncTask(ENamedThreads::GameThread,
-            [Entity, PathResult, World, EndLocation, bClientWorld, bAutoRepath, bZugang, Zaehler, ZielProjOk, ZielVersatz]() mutable
+            [Entity, PathResult, World, EndLocation, bClientWorld, bAutoRepath, bHasAccess, Counter, TargetProjOk, TargetOffset]() mutable
         {
             if (!World) return;
 
@@ -1560,87 +1578,87 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
             if (!EntityManager.IsEntityValid(Entity)) return;
 
             EntityManager.Defer().PushCommand<FMassDeferredSetCommand>(
-                [Entity, PathResult, EndLocation, bClientWorld, bAutoRepath, bZugang, World, Zaehler, ZielProjOk, ZielVersatz](FMassEntityManager& System)
+                [Entity, PathResult, EndLocation, bClientWorld, bAutoRepath, bHasAccess, World, Counter, TargetProjOk, TargetOffset](FMassEntityManager& System)
                 {
                     if (FUnitNavigationPathFragment* PathFrag = System.GetFragmentDataPtr<FUnitNavigationPathFragment>(Entity))
                     {
                         PathFrag->bIsPathfindingInProgress = false;
 
-                        // Ziel nicht auf dem Netz: kurze Sperre, sonst wiederholt sich diese Anfrage
-                        // jeden Takt bis zum Spielende (siehe Kommentar an NaechsteSucheFruehestens).
-                        if (ZielProjOk == 0 && World)
+                        // Goal not on the navmesh: short lockout, otherwise this request repeats
+                        // every tick until the end of the match (see comment at EarliestNextSearch).
+                        if (TargetProjOk == 0 && World)
                         {
-                            PathFrag->NaechsteSucheFruehestens = World->GetTimeSeconds() + 2.f;
+                            PathFrag->EarliestNextSearch = World->GetTimeSeconds() + 2.f;
                         }
 
                         const bool bTargetChanged = FVector::DistSquared2D(PathFrag->PathTargetLocation, EndLocation) > FMath::Square(10.f);
                         if (bTargetChanged)
                         {
-                            // DIAGNOSE: Ziel hat sich waehrend der Suche bewegt - Ergebnis verfaellt.
-                            if (Zaehler.IsValid())
+                            // DIAGNOSTIC: goal moved during the search - result expires.
+                            if (Counter.IsValid())
                             {
-                                const int32 Nr = Zaehler->Increment();
+                                const int32 Nr = Counter->Increment();
                                 if (Nr % 100 == 1)
                                 {
-                                    UE_LOG(LogTemp, Warning,
+                                    UE_LOG(LogRTSMass, Warning,
                                         TEXT("[Pfadabgelehnt] Grund=ZielBewegt Nr=%d"), Nr);
                                 }
                             }
                             return;
                         }
 
-                        // DIAGNOSE: Warum wird ein Ergebnis nicht uebernommen? Die Annahme verlangt
-                        // MEHR ALS EINEN Pfadpunkt - ein Teilpfad einer eingekesselten Einheit hat genau
-                        // einen. Dann bleibt die Einheit ohne Pfad stehen und fordert im naechsten Takt
-                        // erneut an. Genau das Bild der stehenden Bauarbeiter (Pfadpunkte=0, Sucht=0).
-                        if (Zaehler.IsValid()
+                        // DIAGNOSTIC: Why is a result not adopted? Acceptance requires
+                        // MORE THAN ONE path point - a partial path of a boxed-in unit has exactly
+                        // one. Then the unit stays without a path and requests again in the next
+                        // tick. Exactly the picture of the standing builders (path points=0, searching=0).
+                        if (Counter.IsValid()
                             && !(PathResult.IsSuccessful() && PathResult.Path.IsValid()
                                  && PathResult.Path->GetPathPoints().Num() > 1))
                         {
-                            const int32 Nr = Zaehler->Increment();
+                            const int32 Nr = Counter->Increment();
                             if (Nr % 100 == 1)
                             {
-                                const int32 Punkte = PathResult.Path.IsValid()
+                                const int32 PointList = PathResult.Path.IsValid()
                                     ? PathResult.Path->GetPathPoints().Num() : -1;
-                                // Team mitloggen. Ohne die Angabe ist die Zeile nicht auswertbar:
-                                // beide Fraktionen schreiben in dieselbe Datei. Am 19.08. blieben
-                                // 700-900 Fehlanfragen je Partie uebrig, die auf eine Region westlich
-                                // hinter der Sing-Basis zeigen - ohne Teamangabe laesst sich nicht
-                                // sagen, wessen Einheiten sie stellen.
+                                // Log the team too. Without it the line cannot be evaluated:
+                                // both factions write into the same file. On 19.08. there remained
+                                // 700-900 failed requests per match pointing to a region west
+                                // behind the Sing base - without team info one cannot tell
+                                // whose units issue them.
                                 int32 TeamId = -1;
                                 if (const FMassCombatStatsFragment* TeamStats =
                                         System.GetFragmentDataPtr<FMassCombatStatsFragment>(Entity))
                                 {
                                     TeamId = TeamStats->TeamId;
                                 }
-                                // Zustand mitloggen. Verdacht: die Restfehler zielen auf
-                                // GetPatrolHomeLocation - der Heimatpunkt wird REIN RECHNERISCH aus
-                                // Wegpunkt + Streuversatz gebildet, ohne Netzpruefung (das Gegenstueck
-                                // SetNewRandomPatrolTarget nutzt GetRandomReachablePointInRadius). Liegt
-                                // ein Wegpunkt nah am Kartenrand, landet der Heimatpunkt draussen.
-                                // Kommen die Ablehnungen aus Patrol-/Idle-Zustaenden, ist das der Beleg.
-                                // StoredLocation ist der Heimatpunkt aus GetPatrolHomeLocation:
-                                // Wegpunkt + Streuversatz, REIN RECHNERISCH, ohne Netzpruefung (das
-                                // Gegenstueck SetNewRandomPatrolTarget nutzt
-                                // GetRandomReachablePointInRadius). Deckt sich der Heimatpunkt mit dem
-                                // abgelehnten Ziel, ist er die Quelle der Restfehler.
-                                FVector Heim = FVector::ZeroVector;
+                                // Log the state too. Suspicion: the remaining errors target
+                                // GetPatrolHomeLocation - the home point is built PURELY ARITHMETICALLY from
+                                // waypoint + scatter offset, without navmesh check (the counterpart
+                                // SetNewRandomPatrolTarget uses GetRandomReachablePointInRadius). If
+                                // a waypoint is near the map edge, the home point ends up outside.
+                                // If the rejections come from Patrol/Idle states, that is the proof.
+                                // StoredLocation is the home point from GetPatrolHomeLocation:
+                                // waypoint + scatter offset, PURELY ARITHMETIC, without navmesh check (the
+                                // counterpart SetNewRandomPatrolTarget uses
+                                // GetRandomReachablePointInRadius). If the home point coincides with the
+                                // rejected goal, it is the source of the remaining errors.
+                                FVector Home = FVector::ZeroVector;
                                 if (const FMassAIStateFragment* ZState =
                                         System.GetFragmentDataPtr<FMassAIStateFragment>(Entity))
                                 {
-                                    Heim = ZState->StoredLocation;
+                                    Home = ZState->StoredLocation;
                                 }
 
-                                // Welcher Zustand treibt den Marsch? "Heim = Ziel" heisst, ein
-                                // Zustandsprozessor bildet den Befehl aus StoredLocation - der Zustand
-                                // benennt, welcher. Der Befehlsweg ueber den Controller ist bereits
-                                // ausgeschlossen (4 Partien, 0 Callstack-Treffer), also muss es einer
-                                // dieser Prozessoren sein.
-                                const TCHAR* ZustandName = TEXT("?");
+                                // Which state drives the march? "Home = goal" means a
+                                // state processor builds the command from StoredLocation - the state
+                                // names which one. The command path via the controller is already
+                                // ruled out (4 matches, 0 callstack hits), so it must be one
+                                // of these processors.
+                                const TCHAR* StateName = TEXT("?");
                                 if (System.GetFragmentDataPtr<FMassAIStateFragment>(Entity))
                                 {
                                     struct FTagProbe { const UScriptStruct* Typ; const TCHAR* Name; };
-                                    const FTagProbe Proben[] = {
+                                    const FTagProbe Samples[] = {
                                         { FMassStateRunTag::StaticStruct(),           TEXT("Run") },
                                         { FMassStateChaseTag::StaticStruct(),         TEXT("Chase") },
                                         { FMassStatePatrolRandomTag::StaticStruct(),  TEXT("PatrolRandom") },
@@ -1650,30 +1668,30 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
                                         { FMassStateGoToBuildTag::StaticStruct(),     TEXT("GoToBuild") },
                                         { FMassStateGoToResourceExtractionTag::StaticStruct(), TEXT("GoToResource") },
                                     };
-                                    for (const FTagProbe& Probe : Proben)
+                                    for (const FTagProbe& Probe : Samples)
                                     {
                                         if (DoesEntityHaveTag(System, Entity, Probe.Typ))
                                         {
-                                            ZustandName = Probe.Name;
+                                            StateName = Probe.Name;
                                             break;
                                         }
                                     }
                                 }
-                                // Das Ziel selbst mitloggen. Nachdem die Projektion des Ziels den
-                                // Fehler NICHT behoben hat (100 % der verbleibenden Fehlschlaege haben
-                                // gar kein Navigationsnetz im Umkreis 200/200/500), ist die Frage nicht
-                                // mehr, warum die Suche scheitert, sondern WO diese Ziele liegen.
-                                UE_LOG(LogTemp, Warning,
+                                // Log the goal itself. Since projecting the goal did NOT
+                                // fix the error (100 % of the remaining failures have
+                                // no navigation mesh at all within 200/200/500), the question is no
+                                // longer why the search fails, but WHERE these goals are.
+                                UE_LOG(LogRTSMass, Warning,
                                     TEXT("[Pfadabgelehnt] Team=%d Client=%d Zustand=%s Grund=%s Punkte=%d ZielProj=%d ZielVersatz=%.0f Ziel=(%.0f, %.0f, %.0f) Heim=(%.0f, %.0f) Nr=%d"),
-                                    // Client oder Server? Beide Callstack-Versuche (Befehlsweg und
-                                    // UpdateMoveTarget) sassen serverseitig und blieben leer - wenn die
-                                    // Fehlanfragen vom CLIENT kommen, erklaert das beides auf einmal.
-                                    // bClientWorld ist hier ohnehin schon bekannt.
-                                    TeamId, bClientWorld ? 1 : 0, ZustandName,
+                                    // Client or server? Both callstack attempts (command path and
+                                    // UpdateMoveTarget) sat server-side and stayed empty - if the
+                                    // failed requests come from the CLIENT, that explains both at once.
+                                    // bClientWorld is already known here anyway.
+                                    TeamId, bClientWorld ? 1 : 0, StateName,
                                     PathResult.IsSuccessful() ? TEXT("ZuWenigPunkte") : TEXT("SucheGescheitert"),
-                                    Punkte, ZielProjOk, ZielVersatz,
+                                    PointList, TargetProjOk, TargetOffset,
                                     EndLocation.X, EndLocation.Y, EndLocation.Z,
-                                    Heim.X, Heim.Y, Nr);
+                                    Home.X, Home.Y, Nr);
                             }
                         }
 
@@ -1684,29 +1702,29 @@ void UUnitMovementProcessor::RequestPathfindingAsync(FMassEntityHandle Entity, F
                             PathFrag->bStrictAdvance = bAutoRepath;
 
                             const FVector PathEndLoc = PathResult.Path->GetEndLocation();
-                            if ((bAutoRepath || bZugang) && FVector::DistSquared(PathEndLoc, EndLocation) > FMath::Square(10.0f))
+                            if ((bAutoRepath || bHasAccess) && FVector::DistSquared(PathEndLoc, EndLocation) > FMath::Square(10.0f))
                             {
-                                // Zugangspfad (RTS_FindApproachPath) ebenso: das Ziel bleibt der Gegner. Wuerde
-                                // MoveTarget.Center auf den Zugangspunkt gekuerzt, setzte Chase ihn im naechsten
-                                // Takt zurueck auf den Gegner und loeste jedes Mal eine neue Suche samt Bremse aus.
-                                // Automatische Neusuche (Navmesh-Kante): das Ziel des Befehls bleibt, wie es ist.
-                                // Vorher wurde auch hier MoveTarget.Center auf das Ende eines Teilpfads gekuerzt -
-                                // startete die Suche auf einer falschen Netzinsel (Einheit an der Klippe), lag das
-                                // Ende neben ihr: sie "kam an" und blieb stehen, bis ein neuer Befehl kam (08.10.).
-                                // Den Teilpfad trotzdem abfahren; endet er, plant der Prozessor regulaer neu.
+                                // Access path (RTS_FindApproachPath) likewise: the goal stays the enemy. If
+                                // MoveTarget.Center were shortened to the access point, Chase would reset it to the enemy in the next
+                                // tick and trigger a new search including brake every time.
+                                // Automatic re-search (navmesh edge): the command's goal stays as it is.
+                                // Before, MoveTarget.Center was also shortened to the end of a partial path here -
+                                // if the search started on a wrong nav island (unit at the cliff), the end lay
+                                // next to it: it "arrived" and stayed there until a new command came (08.10.).
+                                // Still drive the partial path; when it ends, the processor replans regularly.
                                 PathFrag->PathTargetLocation = EndLocation;
                             }
                             else if (FVector::DistSquared(PathEndLoc, EndLocation) > FMath::Square(10.0f))
                             {
                                 PathFrag->PathTargetLocation = PathEndLoc;
-                                // CLIENT: MoveTarget.Center NICHT mit dem LOKALEN Pfad-Ende ueberschreiben.
-                                // MoveTarget.Center ist der REPLIZIERTE autoritative Server-Endpunkt (Bubble TargetLoc,
-                                // MassUnitReplicatorBase.cpp:357 -> ClientReplicationProcessor.cpp:358). Das clientseitige
-                                // Pathfinding endet besonders an Cliffs/DirtyAreas/NavMesh-Loechern an einem ANDEREN Punkt
-                                // als der Server (Partial Paths / abweichende Projektion). Setzt der Client damit seinen
-                                // eigenen Endpunkt, jagt die Einheit ein anderes Ziel als der Server, "kommt nie an" und
-                                // jittert im Stand. Der lokale Pfad steuert weiterhin via PathTargetLocation/CurrentPath;
-                                // nur die Ziel-/Ankunftsreferenz (MoveTarget.Center) bleibt server-autoritativ.
+                                // CLIENT: do NOT overwrite MoveTarget.Center with the LOCAL path end.
+                                // MoveTarget.Center is the REPLICATED authoritative server endpoint (bubble TargetLoc,
+                                // MassUnitReplicatorBase.cpp:357 -> ClientReplicationProcessor.cpp:358). The client-side
+                                // pathfinding ends, especially at cliffs/DirtyAreas/navmesh holes, at a DIFFERENT point
+                                // than the server's (partial paths / differing projection). If the client set its
+                                // own endpoint, the unit would chase a different goal than the server, "never arrive" and
+                                // jitter in place. The local path still steers via PathTargetLocation/CurrentPath;
+                                // only the goal/arrival reference (MoveTarget.Center) stays server-authoritative.
                                 if (!bClientWorld)
                                 {
                                     if (FMassMoveTargetFragment* TargetFrag = System.GetFragmentDataPtr<FMassMoveTargetFragment>(Entity))
