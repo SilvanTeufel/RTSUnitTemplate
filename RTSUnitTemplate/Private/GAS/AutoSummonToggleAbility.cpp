@@ -1,6 +1,7 @@
 // Copyright 2022 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "GAS/AutoSummonToggleAbility.h"
+#include "Core/RTSLog.h"
 
 #include "Characters/Unit/UnitBase.h"
 
@@ -37,7 +38,6 @@ bool UAutoSummonToggleAbility::ApplyToggle(AUnitBase* Unit) const
 		}
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[AutoSummon] %s: auto summon %s"), *Unit->GetName(), bSwitchesOn ? TEXT("on") : TEXT("off"));
 	return true;
 }
 

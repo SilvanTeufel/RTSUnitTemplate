@@ -8,13 +8,13 @@
 class AUnitBase;
 
 /**
- * Laesst eine vorhandene Lavaflaeche nach einer Wartezeit langsam steigen und toetet alles,
- * was sie erreicht.
+ * Lets an existing lava surface rise slowly after a waiting time and kills everything
+ * it reaches.
  *
- * Der Aktor bewegt nicht selbst Geometrie, sondern hebt einen ANDEREN Aktor an (LavaActor,
- * im Level zugewiesen). Das ist Absicht: die Lava in Level_7 ist eine gepoolte ISM mit vielen
- * Instanzen - den Traegeraktor anzuheben verschiebt alle Instanzen auf einen Schlag, waehrend
- * ein Nachbauen der Instanzen deren Anordnung verloren haette.
+ * The actor does not move geometry itself but raises ANOTHER actor (LavaActor,
+ * assigned in the level). That is intentional: the lava in Level_7 is a pooled ISM with many
+ * instances - raising the carrier actor moves all instances at once, while
+ * rebuilding the instances would have lost their arrangement.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API ALavaRiseActor : public AActor
@@ -24,79 +24,79 @@ class RTSUNITTEMPLATE_API ALavaRiseActor : public AActor
 public:
 	ALavaRiseActor();
 
-	/** Der Aktor, dessen Z angehoben wird (die Lavaflaeche). */
+	/** The actor whose Z is raised (the lava surface). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava")
 	TObjectPtr<AActor> LavaActor = nullptr;
 
-	/** Erst nach so vielen Sekunden Spielzeit setzt der Anstieg ein. */
+	/** The rise only starts after this many seconds of game time. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float StartDelaySeconds = 240.f;
 
-	/** ANFANGS-Anstieg in Unreal-Einheiten je Sekunde. Mit RiseAcceleration waechst er von hier aus. */
+	/** INITIAL rise in Unreal units per second. With RiseAcceleration it grows from here. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float RiseSpeed = 12.f;
 
-	/** Zunahme der Steiggeschwindigkeit je Sekunde (uu/s^2). 0 = gleichfoermig wie bisher.
-	 *  Gezaehlt wird ab dem EINSETZEN des Anstiegs, nicht ab Levelstart - sonst haette die Lava
-	 *  ihre Beschleunigung schon waehrend der Wartezeit angesammelt und liefe sofort los. */
+	/** Increase of the rise speed per second (uu/s^2). 0 = uniform as before.
+	 *  Counted from the ONSET of the rise, not from level start - otherwise the lava would
+	 *  have accumulated its acceleration already during the waiting time and would start off immediately. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float RiseAcceleration = 0.f;
 
-	/** Obergrenze fuer die Steiggeschwindigkeit. 0 = keine Grenze. */
+	/** Upper limit for the rise speed. 0 = no limit. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float MaxRiseSpeed = 0.f;
 
-	/** Laenge einer Steigphase, bevor die Lava eine Pause einlegt. 0 = durchgehend, keine Pausen. */
+	/** Length of a rise phase before the lava takes a pause. 0 = continuous, no pauses. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float RisePhaseSeconds = 0.f;
 
-	/** Kuerzeste Pause in Sekunden. */
+	/** Shortest pause in seconds. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float PauseSecondsMin = 30.f;
 
-	/** Laengste Pause in Sekunden. Jede Pause wird zwischen Min und Max ausgewuerfelt. */
+	/** Longest pause in seconds. Each pause is rolled between Min and Max. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float PauseSecondsMax = 40.f;
 
-	/** Aufschlag auf die Steiggeschwindigkeit nach JEDER Pause (uu/s). */
+	/** Increment to the rise speed after EVERY pause (uu/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float SpeedBoostPerPause = 0.f;
 
-	/** Laeuft gerade eine Pause? Im Spiel ablesbar. */
+	/** Is a pause running right now? Readable in game. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lava")
 	bool bInPause = false;
 
-	/** Summe aller bisherigen Pausen-Aufschlaege. RiseSpeed selbst bleibt unangetastet, damit der
-	 *  im Editor gesetzte Wert nicht zur Laufzeit verfaelscht wird. */
+	/** Sum of all pause increments so far. RiseSpeed itself stays untouched so that the
+	 *  value set in the editor is not altered at runtime. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lava")
-	float PausenBonus = 0.f;
+	float PauseBonus = 0.f;
 
-	/** Bisher verstrichene Steigzeit - im Spiel ablesbar, um die Beschleunigung zu pruefen. */
+	/** Rise time elapsed so far - readable in game, to check the acceleration. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lava")
-	float SteigZeit = 0.f;
+	float RiseTime = 0.f;
 
-	/** Wie weit die Lava insgesamt steigen darf. */
+	/** How far the lava may rise in total. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.0"))
 	float MaxRise = 900.f;
 
-	/** Abstand zwischen zwei Toetungsdurchlaeufen. Jeden Takt ueber alle Einheiten zu gehen
-	 *  waere Verschwendung - die Lava steigt langsam genug. */
+	/** Distance between two killing passes. Going over all units every tick
+	 *  would be a waste - the lava rises slowly enough. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava", meta = (ClampMin = "0.05"))
 	float KillCheckInterval = 0.5f;
 
-	/** Wie tief der FUSS einer Einheit unter der Oberflaeche liegen muss, um als verschlungen
-	 *  zu gelten. 0 = sie stirbt, sobald die sichtbare Lava ihre Fuesse erreicht.
+	/** How deep a unit's FOOT must lie below the surface to count as
+	 *  swallowed. 0 = it dies as soon as the visible lava reaches its feet.
 	 *
-	 *  Frueher wurde die Kapselmitte verglichen und zusaetzlich um 40 gepuffert - zusammen rund
-	 *  128 Einheiten, um die der Schaden der sichtbaren Oberflaeche hinterherlief. */
+	 *  Previously the capsule center was compared and additionally buffered by 40 - together about
+	 *  128 units by which the damage lagged behind the visible surface. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava")
 	float KillDepth = 0.f;
 
-	/** Nur Einheiten dieser Teams treffen. Leer = alle. */
+	/** Only hit units of these teams. Empty = all. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Lava")
 	TArray<int32> OnlyTeamIds;
 
-	/** Bereits zurueckgelegter Anstieg - im Spiel sichtbar, damit man den Stand pruefen kann. */
+	/** Rise already covered - visible in game, so one can check the state. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lava")
 	float RisenSoFar = 0.f;
 
@@ -106,10 +106,10 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	float ZeitSeitPruefung = 0.f;
-	float PhasenZeit = 0.f;
-	float AktuellePauseDauer = 0.f;
+	float TimeSinceCheck = 0.f;
+	float PhaseTime = 0.f;
+	float CurrentPauseDuration = 0.f;
 
-	/** Toetet alle Einheiten, die unter der Lavaoberflaeche liegen. */
-	void VerschlungeneToeten(float OberflaechenZ);
+	/** Kills all units lying below the lava surface. */
+	void KillEngulfed(float SurfaceZ);
 };

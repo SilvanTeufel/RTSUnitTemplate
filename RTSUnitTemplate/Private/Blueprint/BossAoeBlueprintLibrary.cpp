@@ -10,13 +10,13 @@ void UBossAoeBlueprintLibrary::GetEnemyPlayerUnits(AUnitBase* Boss, TArray<AUnit
 {
 	OutUnits.Reset();
 
-	UWorld* Welt = Boss ? Boss->GetWorld() : nullptr;
-	if (!Welt)
+	UWorld* WorldPtr = Boss ? Boss->GetWorld() : nullptr;
+	if (!WorldPtr)
 	{
 		return;
 	}
 
-	for (FConstPlayerControllerIterator It = Welt->GetPlayerControllerIterator(); It; ++It)
+	for (FConstPlayerControllerIterator It = WorldPtr->GetPlayerControllerIterator(); It; ++It)
 	{
 		AControllerBase* PC = Cast<AControllerBase>(It->Get());
 		if (!PC)
@@ -24,59 +24,59 @@ void UBossAoeBlueprintLibrary::GetEnemyPlayerUnits(AUnitBase* Boss, TArray<AUnit
 			continue;
 		}
 
-		AUnitBase* Einheit = PC->CameraUnitWithTag;
-		if (!IsValid(Einheit))
+		AUnitBase* UnitActor = PC->CameraUnitWithTag;
+		if (!IsValid(UnitActor))
 		{
 			continue;
 		}
 
-		// Nur Gegner des Bosses. Ohne diese Pruefung zielt ein Boss auch auf verbuendete
-		// Kameraeinheiten, sobald mehrere Teams eine haben.
-		if (Einheit->TeamId == Boss->TeamId)
+		// Only enemies of the boss. Without this check a boss also targets allied
+		// camera units as soon as several teams have one.
+		if (UnitActor->TeamId == Boss->TeamId)
 		{
 			continue;
 		}
 
-		OutUnits.AddUnique(Einheit);
+		OutUnits.AddUnique(UnitActor);
 	}
 }
 
 namespace
 {
-	/** Anker plus die Angabe, ob er auf einem Spieler liegt. */
-	struct FAnker
+	/** Anchor plus the info whether it lies on a player. */
+	struct FAnchor
 	{
-		FVector Ort = FVector::ZeroVector;
-		bool bAufSpieler = false;
+		FVector BuildingLocation = FVector::ZeroVector;
+		bool bOnPlayer = false;
 	};
 
-	FAnker AnkerBestimmen(AUnitBase* Boss, float PlayerChance, bool bFallBackToChasedUnit)
+	FAnchor AnchorDetermine(AUnitBase* Boss, float PlayerChance, bool bFallBackToChasedUnit)
 	{
-		FAnker Ergebnis;
-		Ergebnis.Ort = Boss->GetActorLocation();
+		FAnchor ResultValue;
+		ResultValue.BuildingLocation = Boss->GetActorLocation();
 
 		if (PlayerChance <= 0.f || FMath::FRand() > PlayerChance)
 		{
-			return Ergebnis;
+			return ResultValue;
 		}
 
-		TArray<AUnitBase*> Spieler;
-		UBossAoeBlueprintLibrary::GetEnemyPlayerUnits(Boss, Spieler);
-		if (Spieler.Num() > 0)
+		TArray<AUnitBase*> PlayerRef;
+		UBossAoeBlueprintLibrary::GetEnemyPlayerUnits(Boss, PlayerRef);
+		if (PlayerRef.Num() > 0)
 		{
-			Ergebnis.Ort = Spieler[FMath::RandRange(0, Spieler.Num() - 1)]->GetActorLocation();
-			Ergebnis.bAufSpieler = true;
-			return Ergebnis;
+			ResultValue.BuildingLocation = PlayerRef[FMath::RandRange(0, PlayerRef.Num() - 1)]->GetActorLocation();
+			ResultValue.bOnPlayer = true;
+			return ResultValue;
 		}
 
-		// Keine gesteuerte Figur da (reines RTS-Team, oder Kameraeinheit noch nicht gesetzt):
-		// dann wenigstens auf das aktuelle Ziel des Bosses zielen statt auf ihn selbst.
+		// No controlled character there (pure RTS team, or camera unit not set yet):
+		// then at least aim at the boss's current target instead of at itself.
 		if (bFallBackToChasedUnit && IsValid(Boss->UnitToChase))
 		{
-			Ergebnis.Ort = Boss->UnitToChase->GetActorLocation();
-			Ergebnis.bAufSpieler = true;
+			ResultValue.BuildingLocation = Boss->UnitToChase->GetActorLocation();
+			ResultValue.bOnPlayer = true;
 		}
-		return Ergebnis;
+		return ResultValue;
 	}
 }
 
@@ -89,14 +89,14 @@ FVector UBossAoeBlueprintLibrary::GetAoeSpawnLocation(AUnitBase* Boss, float Ran
 		return FVector::ZeroVector;
 	}
 
-	const FAnker Anker = AnkerBestimmen(Boss, PlayerChance, true);
+	const FAnchor Anchor = AnchorDetermine(Boss, PlayerChance, true);
 
-	const float Radius = Anker.bAufSpieler
+	const float Radius = Anchor.bOnPlayer
 		? FMath::FRandRange(0.f, FMath::Max(0.f, PlayerSpread))
 		: FMath::FRandRange(MinRadius, FMath::Max(MinRadius, Range));
 
-	const FRotator Richtung(0.f, FMath::FRandRange(0.f, 360.f), 0.f);
-	return Anker.Ort + Richtung.Vector() * Radius;
+	const FRotator DirectionVec(0.f, FMath::FRandRange(0.f, 360.f), 0.f);
+	return Anchor.BuildingLocation + DirectionVec.Vector() * Radius;
 }
 
 FVector UBossAoeBlueprintLibrary::GetAoeAnchorLocation(AUnitBase* Boss, float PlayerChance,
@@ -107,5 +107,5 @@ FVector UBossAoeBlueprintLibrary::GetAoeAnchorLocation(AUnitBase* Boss, float Pl
 		return FVector::ZeroVector;
 	}
 
-	return AnkerBestimmen(Boss, PlayerChance, bFallBackToChasedUnit).Ort;
+	return AnchorDetermine(Boss, PlayerChance, bFallBackToChasedUnit).BuildingLocation;
 }

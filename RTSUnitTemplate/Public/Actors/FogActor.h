@@ -125,17 +125,17 @@ public:
 	float FogUpdateRate = 0.1f;
 
 	/**
-	 * Solange gesetzt, ignoriert dieser Nebelaktor die Speisung aus den lebenden Einheiten.
+	 * While set, this fog actor ignores the feed from the living units.
 	 *
-	 * Gebraucht wird das von der Wiedergabe: dort wird die Maske aus der Aufnahme gezeichnet. Laeuft
-	 * daneben noch eine Partie - was nach "Aufgeben" und anschliessendem "Replay ansehen" der Fall
-	 * ist -, dann schreibt UUnitSightProcessor ueber ACustomControllerBase::UpdateFogMaskWithCircles
-	 * weiter in DIESELBE Maske. Zwei Schreiber mit unterschiedlichem Inhalt, zehnmal je Sekunde:
-	 * genau das war das gemeldete Flackern des Post-Process. Ueber den Replay-Browser trat es nicht
-	 * auf, weil dort beim Start der Wiedergabe noch keine Einheiten leben.
+	 * The replay needs this: there the mask is drawn from the recording. If a match is still
+	 * running alongside - which is the case after "Surrender" followed by "Watch replay"
+	 * -, UUnitSightProcessor keeps writing into the SAME mask via ACustomControllerBase::UpdateFogMaskWithCircles.
+	 * Two writers with different content, ten times a second:
+	 * exactly that was the reported flickering of the post process. Via the replay browser it did not
+	 * occur, because there no units live yet when playback starts.
 	 *
-	 * Bewusst eine schlichte Flagge und keine Abhaengigkeit zum ReplayModule: RTSUnitTemplate darf
-	 * das Replay nicht kennen. Wer die Maske selbst fuellt, setzt die Flagge und raeumt sie wieder ab.
+	 * Deliberately a plain flag and no dependency on the ReplayModule: RTSUnitTemplate must
+	 * not know about the replay. Whoever fills the mask himself sets the flag and clears it again.
 	 */
 	UPROPERTY(BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bExternalFogSource = false;

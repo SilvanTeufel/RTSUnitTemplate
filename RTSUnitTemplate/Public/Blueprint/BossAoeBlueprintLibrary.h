@@ -8,12 +8,12 @@
 class AUnitBase;
 
 /**
- * Zielpunkte fuer die Flaechenfaehigkeiten der Bosse.
+ * Target points for the bosses' area abilities.
  *
- * Bisher haengen alle Boss-AOEs an GetMassActorLocation(Boss) plus einem Zufallsversatz bis
- * hoechstens Range. Wer weiter weg steht als Range, muss deshalb nie ausweichen - der Kampf
- * wird auf Distanz zur Formsache. Diese Bibliothek liefert stattdessen einen Ankerpunkt, der
- * mit einer einstellbaren Wahrscheinlichkeit auf einem Spieler liegt.
+ * So far all boss AOEs hang on GetMassActorLocation(Boss) plus a random offset of at
+ * most Range. Whoever stands further away than Range therefore never has to dodge - the fight
+ * becomes a formality at distance. This library instead provides an anchor point that
+ * lies on a player with an adjustable probability.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UBossAoeBlueprintLibrary : public UBlueprintFunctionLibrary
@@ -22,14 +22,14 @@ class RTSUNITTEMPLATE_API UBossAoeBlueprintLibrary : public UBlueprintFunctionLi
 
 public:
 	/**
-	 * Ankerpunkt fuer eine Flaechenfaehigkeit.
+	 * Anchor point for an area ability.
 	 *
-	 * @param Boss            Die castende Einheit.
-	 * @param PlayerChance    Wahrscheinlichkeit (0..1), dass der Anker auf einem Spieler liegt
-	 *                        statt auf dem Boss. 0 = altes Verhalten.
-	 * @param bFallBackToChasedUnit  Ohne Spieler-Kameraeinheit ersatzweise das aktuelle Ziel
-	 *                        des Bosses nehmen, bevor auf den Boss selbst zurueckgefallen wird.
-	 * @return Weltposition, um die herum die Flaechen gestreut werden sollen.
+	 * @param Boss            The casting unit.
+	 * @param PlayerChance    Probability (0..1) that the anchor lies on a player
+	 *                        instead of on the boss. 0 = old behaviour.
+	 * @param bFallBackToChasedUnit  Without a player camera unit, use the boss's current target
+	 *                        as substitute before falling back to the boss itself.
+	 * @return World position around which the areas are to be scattered.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Boss",
 	          meta = (AdvancedDisplay = "2"))
@@ -37,30 +37,30 @@ public:
 	                                    bool bFallBackToChasedUnit = true);
 
 	/**
-	 * Alle gegnerischen Kameraeinheiten (die Figuren, die die Spieler steuern).
+	 * All enemy camera units (the characters the players control).
 	 *
-	 * Sie kommen aus AControllerBase::CameraUnitWithTag, nicht aus einer Suche ueber alle
-	 * Aktoren - damit trifft es genau die gesteuerten Figuren und keine Begleiteinheit.
+	 * They come from AControllerBase::CameraUnitWithTag, not from a search over all
+	 * actors - this hits exactly the controlled characters and no companion unit.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Boss")
 	static void GetEnemyPlayerUnits(AUnitBase* Boss, TArray<AUnitBase*>& OutUnits);
 
 	/**
-	 * Fertiger Spawnpunkt fuer eine einzelne Flaeche - Anker plus Zufallsversatz in einem.
+	 * Ready-made spawn point for a single area - anchor plus random offset in one.
 	 *
-	 * Ersetzt im Blueprint den ganzen Rechenblock
-	 *     BossOrt + ForwardVector(MakeRotator(0,0,Random(0,360))) * Random(Min, Range)
-	 * durch einen Knoten. Der Unterschied: liegt der Anker auf einem Spieler, wird nur um
-	 * PlayerSpread gestreut - die Flaeche landet also tatsaechlich AUF ihm. Liegt er auf dem
-	 * Boss, gilt wie bisher der volle Ring von MinRadius bis Range.
+	 * Replaces the whole computation block in the Blueprint
+	 *     BossLocation + ForwardVector(MakeRotator(0,0,Random(0,360))) * Random(Min, Range)
+	 * with one node. The difference: if the anchor lies on a player, the scatter is only
+	 * PlayerSpread - so the area actually lands ON him. If it lies on the
+	 * boss, the full ring from MinRadius to Range applies as before.
 	 *
-	 * !! Jeder Aufruf wuerfelt neu. Der Knoten gehoert deshalb INNERHALB der Schleife, sonst
-	 * landen alle Flaechen auf demselben Punkt (genau dieser Fehler steckte in SkyFall).
+	 * !! Every call rolls anew. The node therefore belongs INSIDE the loop, otherwise
+	 * all areas land on the same point (exactly this bug was in SkyFall).
 	 *
-	 * @param Range        Reichweite der Faehigkeit (Streuradius um den Boss).
-	 * @param PlayerChance Wahrscheinlichkeit (0..1) fuer den Anker auf einem Spieler.
-	 * @param MinRadius    Mindestabstand, wenn um den Boss gestreut wird.
-	 * @param PlayerSpread Streuung um den Spieler herum.
+	 * @param Range        Range of the ability (scatter radius around the boss).
+	 * @param PlayerChance Probability (0..1) for the anchor on a player.
+	 * @param MinRadius    Minimum distance when scattering around the boss.
+	 * @param PlayerSpread Scatter around the player.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Boss",
 	          meta = (AdvancedDisplay = "3"))

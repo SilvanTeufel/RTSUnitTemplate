@@ -53,25 +53,25 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Minimap")
     void SetMapBounds(const FVector2D& Min, const FVector2D& Max);
 
-    // Getter-Funktionen, damit das Widget die Texturen sicher abrufen kann
+    // Getter functions so the widget can access the textures safely
     UFUNCTION(BlueprintPure, Category = "Minimap")
-    UTexture2D* GetDynamicDataTexture() const { return MinimapTexture; } // Die Textur für Nebel/Einheiten
+    UTexture2D* GetDynamicDataTexture() const { return MinimapTexture; } // The texture for fog/units
 
     UFUNCTION(BlueprintPure, Category = "Minimap")
-    UTexture2D* GetTopographyTexture() const { return TopographyTexture; } // CPU-generierte Topographie
+    UTexture2D* GetTopographyTexture() const { return TopographyTexture; } // CPU-generated topography
 
     /**
-     * CPU-Kopie der Topographie, damit sie jemand anders weiterverwenden kann.
+     * CPU copy of the topography so someone else can reuse it.
      *
-     * TopographyTexture ist transient und liegt nach dem Upload nur noch auf der GPU - von dort
-     * zurueckzulesen ist teuer und asynchron. Das ReplayModule braucht denselben Untergrund, den der
-     * Spieler die ganze Partie gesehen hat, und zwar als Pixel: eine transiente Textur laesst sich
-     * nicht in einen SaveGame-Slot schreiben, ein FColor-Array schon. Leer, solange
-     * CaptureMapTopography noch nicht gelaufen ist (DelayTime, standardmaessig 2 s).
+     * TopographyTexture is transient and after upload only lives on the GPU - reading it back
+     * from there is expensive and asynchronous. The ReplayModule needs the same background the
+     * player saw the whole match, and as pixels: a transient texture cannot be
+     * written into a SaveGame slot, an FColor array can. Empty as long as
+     * CaptureMapTopography has not run yet (DelayTime, 2 s by default).
      */
     const TArray<FColor>& GetTopographyPixels() const { return TopographyPixels; }
 
-    /** Kantenlaenge der Topographie in Pixeln; 0 solange keine aufgenommen wurde. */
+    /** Edge length of the topography in pixels; 0 as long as none has been captured. */
     int32 GetTopographyPixelSize() const { return TopographyPixels.Num() > 0 ? MinimapTexSize : 0; }
 
     /** The team this minimap belongs to. Only this team's fog will be revealed. */
@@ -131,7 +131,7 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Minimap|Colors")
     FColor EnemyUnitColor = FColor(255, 0, 0, 255);
 
-	/** Die Farbe für alliierte Einheiten auf der Minimap. */
+	/** The colour for allied units on the minimap. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Minimap|Colors")
 	FColor AlliedUnitColor = FColor(128, 0, 128, 255);
 
@@ -328,7 +328,7 @@ private:
     UPROPERTY()
     TArray<FColor> MinimapPixels;
 
-    /** CPU-Kopie der zuletzt aufgenommenen Topographie; siehe GetTopographyPixels. */
+    /** CPU copy of the last captured topography; see GetTopographyPixels. */
     UPROPERTY()
     TArray<FColor> TopographyPixels;
 

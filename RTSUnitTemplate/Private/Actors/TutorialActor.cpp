@@ -345,8 +345,8 @@ bool ATutorialActor::KeyPressed(const FTutorialStep& Step) const
 	{
 		return false;
 	}
-	// Die Schritte sind fuer die Modern-Belegung geschrieben - gefragt ist die Taste, die jetzt
-	// dasselbe tut (Classic: "1" fuer Ctrl+1, "Q" fuer 1).
+	// The steps are written for the Modern binding - what is asked for is the key that now
+	// does the same thing (Classic: "1" for Ctrl+1, "Q" for 1).
 	FRTSKeyChord Wanted(Step.Key.Key, Step.Key.bCtrl, Step.Key.bAlt);
 	if (const URTSKeyBindingSubsystem* Bindings = URTSKeyBindingSubsystem::Get(this))
 	{

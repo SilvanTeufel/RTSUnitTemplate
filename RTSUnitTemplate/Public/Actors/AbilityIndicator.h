@@ -88,17 +88,17 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "RTSUnitTemplate")
 	UStaticMeshComponent* IndicatorMesh;
 
-	/** Nur die LANDSCHAFT zaehlt als Zielflaeche: der Marker wird vom getroffenen Punkt senkrecht
-	 *  auf das Gelaende heruntergezogen, statt auf Einheiten und Gebaeude zu klettern.
+	/** Only the LANDSCAPE counts as target surface: the marker is pulled vertically down from the hit point
+	 *  onto the terrain instead of climbing onto units and buildings.
 	 *
-	 *  Bewusst HIER und nicht nur an der Faehigkeit: der Marker wird lokal gespawnt, seine
-	 *  Einstellungen stehen auf dem Client also sofort bereit. Die Faehigkeit erreicht den Client
-	 *  erst ueber CurrentSnapshot - bis dahin waere die Regel dort wirkungslos. Steht das Flag
-	 *  hier auf false, gilt weiterhin die Einstellung der Faehigkeit. */
+	 *  Deliberately HERE and not only on the ability: the marker is spawned locally, so its
+	 *  settings are immediately available on the client. The ability only reaches the client
+	 *  via CurrentSnapshot - until then the rule would be ineffective there. If the flag
+	 *  here is false, the ability's setting still applies. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	bool bTargetLandscapeOnly = false;
 
-	/** Kanal fuer die Zielsuche. Nur wirksam, wenn bTargetLandscapeOnly hier gesetzt ist. */
+	/** Channel for target search. Only effective if bTargetLandscapeOnly is set here. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate")
 	TEnumAsByte<ECollisionChannel> TraceChannel = ECC_Visibility;
 

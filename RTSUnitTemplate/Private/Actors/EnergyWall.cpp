@@ -1,6 +1,7 @@
 ﻿// Copyright 2024 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/EnergyWall.h"
+#include "Core/RTSLog.h"
 #include "Mass/EnergyWallBatchSubsystem.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -47,7 +48,7 @@ AEnergyWall::AEnergyWall()
 	BottomRodISM->SetCanEverAffectNavigation(false);
 	ShieldISM->SetCanEverAffectNavigation(false);
 
-	// Ein Instanzdatum fuer die Scherung - siehe AEnergyWall::WallSlopePerUnit.
+	// One instance datum for the shear - see AEnergyWall::WallSlopePerUnit.
 	ShieldISM->NumCustomDataFloats = 1;
 
 	NavObstacleBox = CreateDefaultSubobject<UBoxComponent>(TEXT("NavObstacleBox"));
@@ -66,12 +67,12 @@ AEnergyWall::AEnergyWall()
 	FoundationDecal->DecalSize = FVector(200.f, 100.f, FoundationHalfWidth);
 	FoundationDecal->SetVisibility(false);
 
-	// KEIN Overlap-Ereignis mehr. Einheiten haben keine Kollision (Nutzervorgabe, steht in den
-	// Blueprints), deshalb hat OnComponentBeginOverlap hier nie gefeuert - der Effekt beim
-	// Beruehren der Wand wurde nie angewandt. Das uebernimmt seit dem 29.09.2026 der
-	// UEnergyWallFieldProcessor: der liest die Geometrie dieser Box je Durchlauf und prueft die
-	// Einheiten in Mass, wo sie tatsaechlich stehen. Der Handler bleibt als Funktion erhalten,
-	// falls jemand die Box spaeter wieder an einen Kanal haengen will.
+	// NO overlap event anymore. Units have no collision (user requirement, set in the
+	// Blueprints), so OnComponentBeginOverlap never fired here - the effect on touching
+	// the wall was never applied. Since 29.09.2026 the UEnergyWallFieldProcessor handles
+	// that: it reads this box's geometry every pass and tests the units in Mass, where
+	// they actually are. The handler is kept as a function in case someone wants to
+	// hook the box back up to a channel later.
 	// NavObstacleBox->OnComponentBeginOverlap.AddDynamic(this, &AEnergyWall::OnOverlapBegin);
 
 	NavModifier = CreateDefaultSubobject<UNavModifierComponent>(TEXT("NavModifier"));
@@ -80,18 +81,18 @@ AEnergyWall::AEnergyWall()
 	NavModifier->SetActive(false);
 	//NavModifier->SetAreaClass(UNavArea_Obstacle::StaticClass());
 
-	// Der Tag, an dem die PCG-Graphen die Bepflanzung aussparen.
+	// The tag by which the PCG graphs leave out the vegetation.
 	//
-	// Nachgesehen in PCG_Landscape_3 (und gleichlautend in den uebrigen unter
-	// /Game/RTSUnits/Material/Landscape/PCG): der Knoten GetActorData waehlt
-	// actorFilter=AllWorldActors, actorSelection=ByTag, actorSelectionTag="Obstacle" und geht
-	// von dort in einen Difference-Knoten - alles mit diesem Tag wird also aus der Streuung
-	// herausgeschnitten. Jedes Gebaeude traegt ihn bereits.
+	// Looked up in PCG_Landscape_3 (and identical in the others under
+	// /Game/RTSUnits/Material/Landscape/PCG): the GetActorData node selects
+	// actorFilter=AllWorldActors, actorSelection=ByTag, actorSelectionTag="Obstacle" and goes
+	// from there into a Difference node - so everything with this tag is cut out of the
+	// scatter. Every building already carries it.
 	//
-	// Hier im Konstruktor und nicht nur im Blueprint, damit er nicht an einer Asset-Aenderung
-	// haengt: verschwindet er dort einmal, waechst die Vegetation stumm wieder durch die Wand,
-	// und niemand sucht den Grund in einer Tag-Liste. AddUnique, damit ein Blueprint, der ihn
-	// ebenfalls setzt, keinen doppelten Eintrag erzeugt.
+	// Set here in the constructor and not only in the Blueprint, so it does not depend on an asset
+	// change: if it ever disappears there, vegetation silently grows through the wall again,
+	// and nobody looks for the reason in a tag list. AddUnique, so that a Blueprint that
+	// also sets it does not create a duplicate entry.
 	Tags.AddUnique(FName(TEXT("Obstacle")));
 }
 
@@ -180,13 +181,13 @@ void AEnergyWall::Tick(float DeltaTime)
 			ShieldISM->UpdateInstanceTransform(0, ShieldTransform, false, true, true);
 		}
 
-		// Die eigenen Instanzen oben tragen die Y-Skalierung; der Batch bekommt sie in Weltlage.
-		SchreibeBatchTransformationen();
+		// The own instances above carry the Y scale; the batch receives them in world pose.
+		WriteBatchTransforms();
 
 		// Handle Shield Visibility (Flickering or hidden)
 		if (!bIsVisibleByFoW)
 		{
-			SetzeSchildSichtbar(false);
+			SetShieldVisible(false);
 		}
 		else if (bIsInitializing)
 		{
@@ -197,20 +198,20 @@ void AEnergyWall::Tick(float DeltaTime)
 					float FlickerAlpha = (Alpha - 0.5f) * 2.f;
 					float VisibilityProb = FMath::Lerp(0.1f, 1.0f, FlickerAlpha);
 					float Frequency = FMath::Lerp(25.f, 5.f, FlickerAlpha);
-					const float SwitchProb = !bSchildZuletztSichtbar ? (Frequency * DeltaTime * VisibilityProb) : (Frequency * DeltaTime * (1.f - VisibilityProb));
+					const float SwitchProb = !bShieldLastVisible ? (Frequency * DeltaTime * VisibilityProb) : (Frequency * DeltaTime * (1.f - VisibilityProb));
 					if (FMath::FRand() < SwitchProb)
 					{
-						SetzeSchildSichtbar(!bSchildZuletztSichtbar);
+						SetShieldVisible(!bShieldLastVisible);
 					}
 				}
 				else
 				{
-					SetzeSchildSichtbar(true);
+					SetShieldVisible(true);
 				}
 			}
 			else
 			{
-				SetzeSchildSichtbar(false);
+				SetShieldVisible(false);
 			}
 		}
 		else if (bIsDespawning)
@@ -222,20 +223,20 @@ void AEnergyWall::Tick(float DeltaTime)
 					float FlickerAlpha = Alpha * 2.f;
 					float VisibilityProb = FMath::Lerp(0.9f, 0.0f, FlickerAlpha);
 					float Frequency = FMath::Lerp(25.f, 5.f, FlickerAlpha);
-					const float SwitchProb = !bSchildZuletztSichtbar ? (Frequency * DeltaTime * VisibilityProb) : (Frequency * DeltaTime * (1.f - VisibilityProb));
+					const float SwitchProb = !bShieldLastVisible ? (Frequency * DeltaTime * VisibilityProb) : (Frequency * DeltaTime * (1.f - VisibilityProb));
 					if (FMath::FRand() < SwitchProb)
 					{
-						SetzeSchildSichtbar(!bSchildZuletztSichtbar);
+						SetShieldVisible(!bShieldLastVisible);
 					}
 				}
 				else
 				{
-					SetzeSchildSichtbar(true);
+					SetShieldVisible(true);
 				}
 			}
 			else
 			{
-				SetzeSchildSichtbar(false);
+				SetShieldVisible(false);
 			}
 		}
 	}
@@ -256,76 +257,76 @@ void AEnergyWall::UpdateWallTransformAndDimensions()
 {
 	if (!CachedBuildingA || !CachedBuildingB) return;
 
-	// SOCKEL, NICHT AKTORMITTE.
+	// BASE, NOT ACTOR CENTER.
 	//
-	// GetActorLocation() liefert bei diesen Tuermen die KAPSELMITTE. Nimmt man sie als Anschluss,
-	// sitzt die ganze Wand um eine halbe Kapselhoehe zu hoch - genau so gemeldet am 22.09.2026,
-	// nachdem die Wandhoehe vom Bodentastwert auf die Turmhoehe umgestellt wurde.
+	// GetActorLocation() returns the CAPSULE CENTER for these towers. Using it as the attach point
+	// puts the whole wall half a capsule height too high - reported exactly like that on 22.09.2026,
+	// after the wall height was switched from the ground trace value to the tower height.
 	//
-	// Die Unterkante ist der richtige Bezug: dort beginnt der Turm sichtbar, und dort soll die
-	// Wand ansetzen.
-	auto SockelVon = [](ABuildingBase* Gebaeude) -> FVector
+	// The bottom edge is the correct reference: the tower visibly starts there, and that is where
+	// the wall should attach.
+	auto BaseFrom = [](ABuildingBase* BuildingActor) -> FVector
 	{
-		// XY aus Mass, Z aus der KAPSEL DES AKTORS.
+		// XY from Mass, Z from the ACTOR'S CAPSULE.
 		//
-		// Gemessen am 22.09.2026 an den 21 WallTowern auf Level_6_Survive: die Aktorhoehen sind
-		// exakt zwei Werte (711.1 und 389.2, Halbhoehe je 199, Sockel also 512.1 und 190.2).
-		// Tuerme derselben Ebene sind auf 0.1 uu identisch - eine Wand zwischen ihnen MUSS Steigung
-		// null haben. Sie wurde trotzdem schraeg gebaut, und der Hoverpunkt sitzt bei denselben
-		// Tuermen manchmal unter dem Turm: beide lesen die MASS-Position.
+		// Measured on 22.09.2026 on the 21 WallTowers on Level_6_Survive: the actor heights are
+		// exactly two values (711.1 and 389.2, half height 199 each, so base 512.1 and 190.2).
+		// Towers on the same level are identical to 0.1 uu - a wall between them MUST have zero
+		// slope. It was still built slanted, and the hover point of the same towers sometimes
+		// sits below the tower: both read the MASS position.
 		//
-		// ACHTUNG, OFFENE FRAGE: dass die Mass-Position nachhinkt, war daraus nur ERSCHLOSSEN.
-		// Die Direktmessung am 22.09.2026 (rts.massz.dump, siehe ActorTransformSyncProcessor)
-		// zeigt fuer alle sechs Startgebaeude von Level_6_Survive Abweichung 0.0 - die Drossel-
-		// Erklaerung ist damit fuer diese Faelle WIDERLEGT. WallTower waren nicht dabei, weil sie
-		// erst im Spiel entstehen; fuer sie fehlt die Messung noch.
+		// NOTE, OPEN QUESTION: that the Mass position lags behind was only INFERRED from this.
+		// The direct measurement on 22.09.2026 (rts.massz.dump, see ActorTransformSyncProcessor)
+		// shows deviation 0.0 for all six starting buildings of Level_6_Survive - so the throttle
+		// explanation is DISPROVEN for these cases. WallTowers were not among them, because they
+		// are only created during the game; the measurement for them is still missing.
 		//
-		// Die schiefen Waende koennen ebenso gut von der frueheren Bodenspur unter dem Mittelpunkt
-		// gekommen sein, die zur selben Zeit entfernt wurde. Der Weg ueber die Kapsel bleibt
-		// trotzdem richtig: er ist unabhaengig davon, wann das Fragment zuletzt geschrieben wurde.
-		// Deshalb: XY weiter aus Mass, Z aus der Kapsel des Aktors.
-		FVector Ort = Gebaeude->GetMassActorLocation();
+		// The slanted walls could just as well have come from the earlier ground trace below the
+		// midpoint, which was removed at the same time. Going through the capsule is still
+		// right: it is independent of when the fragment was last written.
+		// Therefore: XY still from Mass, Z from the actor's capsule.
+		FVector BuildingLocation = BuildingActor->GetMassActorLocation();
 
-		// SOCKEL AUS DEM MASS-REFERENZWERT, NICHT AUS DER KAPSEL DES AKTORS (24.09.2026).
+		// BASE FROM THE MASS REFERENCE VALUE, NOT FROM THE ACTOR'S CAPSULE (24.09.2026).
 		//
-		// Der Umweg ueber die Aktorkapsel war ein Notbehelf gegen ein FTransformFragment, das bei
-		// einem Teil der Gebaeude dauerhaft falsch steht - gemessen ueber rund 280.000 Zeilen haelt
-		// es Bodenhoehen ohne den Hoehenversatz (190.2 statt 389.2, 512.1 statt 711.1).
+		// The detour via the actor capsule was a stopgap against an FTransformFragment that is
+		// permanently wrong for some of the buildings - measured over about 280,000 lines it holds
+		// ground heights without the height offset (190.2 instead of 389.2, 512.1 instead of 711.1).
 		//
-		// PositionedTransform ist in derselben Messung in KEINER Zeile abgewichen. Es wird in
-		// UMassActorBindingComponent als LastGroundLocation + CapsuleHeight gebildet, ist also die
-		// Kapselmitte, und es ist derselbe Wert, aus dem die sichtbare ISM gezeichnet wird. Die
-		// Wand setzt damit genau dort an, wo der Turm auf dem Schirm steht.
+		// PositionedTransform did not deviate in ANY line of the same measurement. It is built in
+		// UMassActorBindingComponent as LastGroundLocation + CapsuleHeight, so it is the capsule
+		// center, and it is the same value the visible ISM is drawn from. The wall therefore
+		// attaches exactly where the tower appears on screen.
 		//
-		// CapsuleHeight im Fragment ist die HALBhoehe (MassActorBindingComponent:1213), der Abzug
-		// fuehrt also von der Mitte auf die Unterkante.
-		if (const AMassUnitBase* MassGebaeude = Cast<AMassUnitBase>(Gebaeude))
+		// CapsuleHeight in the fragment is the HALF height (MassActorBindingComponent:1213), so the
+		// subtraction goes from the center to the bottom edge.
+		if (const AMassUnitBase* MassBuilding = Cast<AMassUnitBase>(BuildingActor))
 		{
 			const FMassEntityManager* EntityManager = nullptr;
 			FMassEntityHandle EntityHandle;
-			if (MassGebaeude->GetMassEntityData(EntityManager, EntityHandle) && EntityManager)
+			if (MassBuilding->GetMassEntityData(EntityManager, EntityHandle) && EntityManager)
 			{
 				if (const FMassAgentCharacteristicsFragment* CharFragment =
 						EntityManager->GetFragmentDataPtr<FMassAgentCharacteristicsFragment>(EntityHandle))
 				{
-					Ort = CharFragment->PositionedTransform.GetLocation();
-					Ort.Z -= CharFragment->CapsuleHeight;
-					return Ort;
+					BuildingLocation = CharFragment->PositionedTransform.GetLocation();
+					BuildingLocation.Z -= CharFragment->CapsuleHeight;
+					return BuildingLocation;
 				}
 			}
 		}
 
-		// Rueckfall wie bisher, falls die Entitaet (noch) nicht gebunden ist.
-		if (const UCapsuleComponent* Kapsel = Gebaeude->FindComponentByClass<UCapsuleComponent>())
+		// Fallback as before, in case the entity is not bound (yet).
+		if (const UCapsuleComponent* CapsuleComp = BuildingActor->FindComponentByClass<UCapsuleComponent>())
 		{
-			Ort.Z = Kapsel->GetComponentLocation().Z - Kapsel->GetScaledCapsuleHalfHeight();
+			BuildingLocation.Z = CapsuleComp->GetComponentLocation().Z - CapsuleComp->GetScaledCapsuleHalfHeight();
 		}
 
-		return Ort;
+		return BuildingLocation;
 	};
 
-	FVector LocA = SockelVon(CachedBuildingA);
-	FVector LocB = SockelVon(CachedBuildingB);
+	FVector LocA = BaseFrom(CachedBuildingA);
+	FVector LocB = BaseFrom(CachedBuildingB);
 
 	FVector Midpoint = (LocA + LocB) * 0.5f;
 	float Distance2D = FVector::Dist2D(LocA, LocB);
@@ -345,70 +346,70 @@ void AEnergyWall::UpdateWallTransformAndDimensions()
 		GroundZ = Hit.Location.Z;
 	}
 
-	// DIE TUERME BESTIMMEN DIE HOEHE, NICHT DER BODEN.
+	// THE TOWERS DETERMINE THE HEIGHT, NOT THE GROUND.
 	//
-	// Frueher wurde die Wand auf die getastete Bodenhoehe unter ihrem Mittelpunkt gesetzt. Bei
-	// geneigter Wand ist das falsch: auf einer Kuppe liegt der Boden in der Mitte HOEHER als die
-	// Mittelhoehe der beiden Turmanschluesse, und die Wand rutschte nach oben - gemeldet als
-	// "die EnergyWall wurde zu weit oben gebaut".
+	// Previously the wall was placed at the traced ground height below its midpoint. For a sloped
+	// wall that is wrong: on a hilltop the ground in the middle is HIGHER than the average
+	// height of the two tower attach points, and the wall slid upward - reported as
+	// "the EnergyWall was built too high up".
 	//
-	// Die Wand darf durch das Gelaende laufen; entscheidend ist, dass Anfang und Ende an den
-	// Tuermen sitzen. Deshalb zaehlt bei geneigter Wand der echte Mittelpunkt der Verbindung.
-	// Ohne Neigung bleibt es beim Bodentastwert, damit sich an bestehenden Karten nichts aendert.
-	// Die Tuerme bestimmen die Hoehe, nicht der Boden unter der Wandmitte - siehe die Meldung
-	// "EnergyWall wurde zu weit oben gebaut" vom 22.09.2026 (auf einer Kuppe liegt der Boden in der
-	// Mitte hoeher als die Mittelhoehe der beiden Anschluesse).
+	// The wall may run through the terrain; what matters is that start and end sit on the
+	// towers. So for a sloped wall the real midpoint of the connection counts.
+	// Without slope the ground trace value stays, so nothing changes on existing maps.
+	// The towers determine the height, not the ground below the wall center - see the report
+	// "EnergyWall was built too high up" of 22.09.2026 (on a hilltop the ground in the
+	// middle is higher than the average height of the two attach points).
 	SetActorLocation(bFollowTerrainSlope
 		? Midpoint
 		: FVector(Midpoint.X, Midpoint.Y, GroundZ));
 	
 	// Rotate wall to align its Y-axis (Length) with the vector between buildings
 	//
-	// Die Hoehendifferenz wurde hier frueher mit `Direction.Z = 0` weggeworfen - deshalb stand die
-	// Wand auch zwischen unterschiedlich hohen Tuermen immer waagerecht. Bleibt sie stehen, neigt
-	// sich die Wand und verbindet die Tuerme tatsaechlich. Auf ebenem Grund ist die Differenz null,
-	// dort bleibt alles wie bisher.
+	// The height difference used to be thrown away here with `Direction.Z = 0` - which is why the
+	// wall was always horizontal even between towers of different height. If it is kept, the wall
+	// tilts and actually connects the towers. On flat ground the difference is zero,
+	// so everything stays as before there.
 	FVector Direction = (LocB - LocA);
 	if (!bFollowTerrainSlope)
 	{
 		Direction.Z = 0;
 	}
-	// ROTATOREN NICHT ADDIEREN, sobald ein Nickwinkel im Spiel ist.
+	// DO NOT ADD ROTATORS as soon as a pitch angle is involved.
 	//
-	// `Direction.Rotation() + FRotator(0, -90, 0)` ging gut, solange Direction.Z auf null gezwungen
-	// war: dann trug die Richtung nur einen Gierwinkel, und die Addition entsprach der Drehung.
-	// Mit Nickwinkel ist die Addition KEINE Verkettung mehr - die -90 Grad wirken dann um die
-	// falsche Achse und rollen die Wand, statt sie zu neigen. Von aussen sah sie deshalb weiter
-	// waagerecht aus, obwohl die Hoehendifferenz laengst berechnet wurde.
+	// `Direction.Rotation() + FRotator(0, -90, 0)` worked as long as Direction.Z was forced to
+	// zero: the direction then carried only a yaw angle, and adding matched the rotation.
+	// With a pitch angle adding is NO LONGER a composition - the -90 degrees then act around
+	// the wrong axis and roll the wall instead of tilting it. From outside it therefore still
+	// looked horizontal although the height difference had long been computed.
 	//
-	// Richtig ist die Verkettung ueber Quaternionen: erst in die Richtung drehen, DANN lokal um
-	// -90 Grad gieren, damit die Laengsachse (Y) auf der Verbindungslinie liegt.
-	// NUR GIERWINKEL - die Neigung macht das MATERIAL, nicht der Aktor.
+	// The correct way is composing via quaternions: first rotate into the direction, THEN yaw
+	// locally by -90 degrees, so the longitudinal axis (Y) lies on the connecting line.
+	// YAW ONLY - the slope is done by the MATERIAL, not the actor.
 	//
-	// Eine gekippte Instanz bleibt ein gekipptes RECHTECK: ihre Seitenkanten stehen dann schief zu
-	// den senkrechten Tuermen. Gewuenscht ist ein Trapez - Seitenkanten senkrecht, Ober- und
-	// Unterkante schraeg. Das ist eine SCHERUNG, und die kann eine Instanztransformation nicht
-	// (sie kennt nur Verschiebung, Drehung, Skalierung).
+	// A tilted instance stays a tilted RECTANGLE: its side edges are then skewed against
+	// the vertical towers. What is wanted is a trapezoid - side edges vertical, top and
+	// bottom edge slanted. That is a SHEAR, and an instance transform cannot do that
+	// (it only knows translation, rotation, scale).
 	//
-	// Deshalb: Aktor waagerecht ausrichten wie frueher, und die Hoehendifferenz als
-	// Instanzdatum ans Schildmaterial geben, das die Vertices entlang der Laenge in Z verschiebt.
-	FVector FlacheRichtung = Direction;
-	FlacheRichtung.Z = 0.f;
-	SetActorRotation(FlacheRichtung.Rotation() + FRotator(0, -90.f, 0.f));
+	// Therefore: align the actor horizontally as before, and pass the height difference as
+	// instance data to the shield material, which shifts the vertices in Z along the length.
+	FVector FlatDirection = Direction;
+	FlatDirection.Z = 0.f;
+	SetActorRotation(FlatDirection.Rotation() + FRotator(0, -90.f, 0.f));
 
-	// Steigung je Laengeneinheit, entlang der lokalen Y-Achse (die Laengsachse der Wand).
-	// Vorzeichen folgt der Reihenfolge A -> B, also derselben Richtung wie die Ausrichtung oben.
-	const float LaengeXY = FMath::Max(Distance2D, 1.f);
-	WallSlopePerUnit = (LocB.Z - LocA.Z) / LaengeXY;
+	// Slope per unit of length, along the local Y axis (the wall's longitudinal axis).
+	// The sign follows the order A -> B, i.e. the same direction as the orientation above.
+	const float LengthXY = FMath::Max(Distance2D, 1.f);
+	WallSlopePerUnit = (LocB.Z - LocA.Z) / LengthXY;
 
-	// Waagerechte Richtung A -> B, normiert. Das Material braucht sie, um den Abstand eines Vertex
-	// vom Instanzmittelpunkt ENTLANG der Wand zu bestimmen - siehe CustomDataRichtungX/Y.
-	FVector2D Richtung(LocB.X - LocA.X, LocB.Y - LocA.Y);
-	WallDirectionXY = Richtung.IsNearlyZero() ? FVector2D(1.f, 0.f) : Richtung.GetSafeNormal();
+	// Horizontal direction A -> B, normalized. The material needs it to determine the distance of a
+	// vertex from the instance center ALONG the wall - see CustomDataDirectionX/Y.
+	FVector2D DirectionVec(LocB.X - LocA.X, LocB.Y - LocA.Y);
+	WallDirectionXY = DirectionVec.IsNearlyZero() ? FVector2D(1.f, 0.f) : DirectionVec.GetSafeNormal();
 
-	// Der Batch muss den neuen Wert sehen - die Wand kann sich neu ausrichten, wenn ein Turm
-	// ersetzt wird oder die Karte nachtraeglich geformt wird.
-	SendeSteigungAnBatch();
+	// The batch has to see the new value - the wall can realign when a tower is
+	// replaced or the map is reshaped afterwards.
+	SendSlopeToBatch();
 
 	float NativeTopZ = TopRodISM->GetRelativeLocation().Z;
 	float NativeBottomZ = BottomRodISM->GetRelativeLocation().Z;
@@ -422,14 +423,14 @@ void AEnergyWall::UpdateWallTransformAndDimensions()
 		}
 	}
 
-	// Bei geneigter Wand ist der 2D-Abstand zu KURZ: sie muss die Strecke schraeg ueberbruecken,
-	// sonst endet sie vor dem hoeher stehenden Turm. Waagerecht sind beide Werte gleich.
-	// Die Laenge liegt jetzt WAAGERECHT (die Hoehe macht die Scherung im Material), deshalb zaehlt
-	// wieder der 2D-Abstand. Mit dem 3D-Abstand waere die Wand zu lang und stuende ueber den Turm
-	// hinaus - der 3D-Abstand war nur richtig, solange die Instanz selbst gekippt wurde.
-	const float Spannweite = Distance2D;
+	// For a sloped wall the 2D distance is too SHORT: it has to bridge the span diagonally,
+	// otherwise it ends before the higher tower. Horizontally both values are equal.
+	// The length now lies HORIZONTALLY (the height is done by the shear in the material), so
+	// the 2D distance counts again. With the 3D distance the wall would be too long and stick out
+	// past the tower - the 3D distance was only right while the instance itself was tilted.
+	const float Span = Distance2D;
 
-	TargetScaleY = Spannweite / NativeLength;
+	TargetScaleY = Span / NativeLength;
 	TargetDistance2D = Distance2D;
 	TargetWallHeight = NativeHeight;
 
@@ -457,9 +458,9 @@ void AEnergyWall::InitializeWallInternal()
 
 	bIsInitialized = true;
 
-	// Beim gemeinsamen Batch anmelden. Die eigenen Instanzen darunter bleiben bestehen: sie sind
-	// die Vorlage fuer Mesh, Material und die relative Lage der drei Teile.
-	MeldeBeimBatchAn();
+	// Register with the shared batch. The own instances below remain: they are
+	// the template for mesh, material and the relative pose of the three parts.
+	RegisterWithBatch();
 
 	// Add instance for top rod with 0 scale at its Blueprint position
 	TopRodISM->AddInstance(FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector(1.f, 0.f, 1.f)));
@@ -470,9 +471,9 @@ void AEnergyWall::InitializeWallInternal()
 	// Add instance for shield plane at its Blueprint position, and hide it
 	ShieldISM->AddInstance(FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector(1.f, TargetScaleY, 1.f)));
 
-	// HINWEIS: die eigenen ISMs sind unsichtbar geschaltet, gezeichnet wird aus dem Batch. Ein
-	// Instanzdatum HIER hat keine sichtbare Wirkung - die Steigung geht ueber SendeSteigungAnBatch().
-	SetzeSchildSichtbar(false);
+	// NOTE: the own ISMs are switched invisible, drawing happens from the batch. An
+	// instance datum HERE has no visible effect - the slope goes via SendSlopeToBatch().
+	SetShieldVisible(false);
 
 	// A wall that replicated in already-deactivated (e.g. to a late-joining client) must stay
 	// collapsed + hidden and NOT play the spawn/inflate animation. The instances above still exist
@@ -504,24 +505,24 @@ void AEnergyWall::UpdateVisibility()
 		bIsVisibleByFoW = true;
 	}
 
-	// Sichtbarkeit geht ueber die Instanzskalierung, nicht mehr ueber SetHiddenInGame.
+	// Visibility goes through the instance scale, no longer through SetHiddenInGame.
 	//
-	// Im gemeinsamen Batch-ISM gibt es keine Sichtbarkeit JE INSTANZ - SetHiddenInGame wuerde ALLE
-	// Waende ausblenden. Unsichtbar heisst hier Skalierung null; siehe SchreibeBatchTransformationen.
+	// In the shared batch ISM there is no PER-INSTANCE visibility - SetHiddenInGame would hide ALL
+	// walls. Invisible here means scale zero; see WriteBatchTransforms.
 	if (!bIsInitializing && !bIsDespawning)
 	{
-		// Ausserhalb von Auf- und Abbau bestimmt der Nebel das Schild. Waehrend beider Phasen
-		// steuert der Tick das Flackern und darf hier nicht ueberschrieben werden.
-		bSchildZuletztSichtbar = bIsVisibleByFoW && !bIsDeactivated;
+		// Outside of build-up and teardown the fog determines the shield. During both phases
+		// the tick controls the flicker and must not be overwritten here.
+		bShieldLastVisible = bIsVisibleByFoW && !bIsDeactivated;
 	}
 
 	if (FoundationDecal)
 	{
-		// Ohne Material kein Fundament: ein Decal ohne Material zeichnet sonst das weisse Standardmaterial.
+		// No foundation without a material: a decal without material would draw the white default material.
 		FoundationDecal->SetVisibility(bIsVisibleByFoW && !bIsDeactivated && FoundationDecal->GetDecalMaterial() != nullptr);
 	}
 
-	SchreibeBatchTransformationen();
+	WriteBatchTransforms();
 }
 
 void AEnergyWall::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -654,19 +655,19 @@ void AEnergyWall::OnOverlapBegin(UPrimitiveComponent* OverlappedComp, AActor* Ot
 
 bool AEnergyWall::IsWallActive() const
 {
-	// bIsInitialized allein genuegt nicht: die Box wird erst in RegisterObstacle vermessen, und
-	// bis dahin hat sie keine Ausdehnung. Ein Quader ohne Ausdehnung wuerde jede Einheit als
-	// "nicht drin" melden - harmlos, aber die Pruefung kostet dann jeden Durchlauf umsonst.
-	// Eine geoeffnete (oder sich gerade aufloesende) Wand haelt niemanden mehr auf: DeactivateNavigation
-	// schaltet nur Kollision und NavModifier ab, die Box behaelt ihre Groesse - ohne diese Pruefung schob der
-	// UEnergyWallFieldProcessor Arbeiter und Logistiker weiter vor der offenen Wand zurueck.
+	// bIsInitialized alone is not enough: the box is only measured in RegisterObstacle, and
+	// until then it has no extent. A box without extent would report every unit as
+	// "not inside" - harmless, but the test then costs every pass for nothing.
+	// An opened (or currently dissolving) wall no longer stops anyone: DeactivateNavigation
+	// only switches off collision and NavModifier, the box keeps its size - without this check the
+	// UEnergyWallFieldProcessor kept pushing workers and logisticians back in front of the open wall.
 	return bIsInitialized && !bIsDeactivated && !bIsDespawning && NavObstacleBox && NavObstacleBox->GetScaledBoxExtent().SizeSquared() > 1.f;
 }
 
 void AEnergyWall::NotifyLogisticsPassageChanged() const
 {
-	// Strassen und Pipelines suchen ihren Weg neu, sobald das Navmesh die Aenderung uebernommen hat:
-	// geschlossen um die Wand herum, geoeffnet wieder hindurch. Nur der Server fuehrt die Logistik.
+	// Roads and pipelines search their path again as soon as the navmesh has applied the change:
+	// around the wall when closed, through it again when opened. Only the server runs the logistics.
 	if (!HasAuthority() || !NavObstacleBox)
 	{
 		return;
@@ -692,13 +693,13 @@ void AEnergyWall::RegisterObstacle(float Length, float Height)
 
 	if (NavObstacleBox)
 	{
-		// Die Box blockiert keine Einheiten mehr - das wertet der UEnergyWallFieldProcessor in
-		// Mass aus. Zwei Dinge muessen aber bleiben:
-		//  - QueryOnly statt QueryAndPhysics: der Kollisionsschalter stand hier ueberhaupt nur,
-		//    um die Aktualisierung des Navigationsnetzes verlaesslich auszuloesen.
-		//  - ECC_WorldDynamic BLOCKIEREND: daran haengt die Projektilabwehr. Der Linientrace in
-		//    ProjectileVisualManager (bCanBeRepelledByEnergyWall) sucht die Wand genau auf
-		//    diesem Kanal. Auf Ignore gesetzt fliegen alle Geschosse durch die Wand.
+		// The box no longer blocks units - the UEnergyWallFieldProcessor evaluates that in
+		// Mass. But two things have to stay:
+		//  - QueryOnly instead of QueryAndPhysics: the collision switch was only here
+		//    at all to reliably trigger the navigation mesh update.
+		//  - ECC_WorldDynamic BLOCKING: the projectile defense depends on it. The line trace in
+		//    ProjectileVisualManager (bCanBeRepelledByEnergyWall) looks for the wall exactly on
+		//    this channel. Set to Ignore, all projectiles fly through the wall.
 		NavObstacleBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		NavObstacleBox->SetCollisionResponseToAllChannels(ECR_Ignore);
 		NavObstacleBox->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
@@ -757,49 +758,46 @@ void AEnergyWall::RegisterObstacle(float Length, float Height)
 		}
 	}
 
-	// Erst HIER, nicht frueher: vorher steht die Box noch nicht in ihrer endgueltigen Groesse,
-	// und ein Freiraeumen nach einer halben Laenge liesse die zweite Haelfte bewachsen.
-	RaeumePCGEntlangDerWand();
+	// Only HERE, not earlier: before this the box is not at its final size yet,
+	// and clearing with half a length would leave the second half overgrown.
+	ClearPCGAlongWall();
 	NotifyLogisticsPassageChanged();
 }
 
-int32 AEnergyWall::RaeumePCGEntlangDerWand()
+int32 AEnergyWall::ClearPCGAlongWall()
 {
 	if (!bClearPCGAlongWall || !NavObstacleBox)
 	{
 		return 0;
 	}
 
-	// Ort und Drehung der Box, aber OHNE ihre Skalierung.
+	// Location and rotation of the box, but WITHOUT its scale.
 	//
-	// Das ist kein Schoenheitsfehler, sondern der Unterschied zwischen richtig und falsch:
-	// TransformPosition mit der Inversen einer SKALIERTEN Transformation rechnet die Skalierung
-	// heraus - die lokalen Koordinaten kaemen dann unskaliert heraus und wuerden gegen ein
-	// skaliertes Halbmass geprueft. Bei Skalierung 1 faellt das nicht auf, bei jeder anderen
-	// raeumt die Wand einen um genau diesen Faktor falschen Streifen frei. Und das Polster
-	// waere ebenfalls nicht mehr in Zentimetern.
+	// This is not cosmetic, it is the difference between right and wrong:
+	// TransformPosition with the inverse of a SCALED transform removes the scale - the local
+	// coordinates would come out unscaled and be tested against a scaled half extent. At
+	// scale 1 that goes unnoticed, at any other the wall clears a strip that is wrong by
+	// exactly that factor. And the padding would also no longer be in
+	// centimeters.
 	//
-	// Also: unskalierte Transformation plus skaliertes Halbmass. Beides dann in Weltmassstab.
-	const FTransform BoxOrt(NavObstacleBox->GetComponentQuat(),
+	// So: unscaled transform plus scaled half extent. Both then in world scale.
+	const FTransform BoxLocation(NavObstacleBox->GetComponentQuat(),
 	                        NavObstacleBox->GetComponentLocation());
-	const FVector Ausdehnung = NavObstacleBox->GetScaledBoxExtent();
+	const FVector HalfExtent = NavObstacleBox->GetScaledBoxExtent();
 
-	// Nicht repliziert und auf jeder Maschine ausgefuehrt - die Bepflanzung ist rein sichtbar,
-	// jede Seite traegt ihre eigenen Instanzen. Genauso macht es der Radius-Weg der Gebaeude.
-	const int32 Entfernt = UPCGClearingBlueprintLibrary::ClearPCGInstancesInBox(
+	// Not replicated and executed on every machine - the vegetation is purely visual,
+	// each side carries its own instances. The radius path of the buildings does the same.
+	const int32 Removed = UPCGClearingBlueprintLibrary::ClearPCGInstancesInBox(
 		this,
-		BoxOrt,
-		Ausdehnung,
+		BoxLocation,
+		HalfExtent,
 		PCGClearPadding,
 		/*bIncludeVertical=*/false);
 
-	// Verbose und nicht Warning: im Normalbetrieb unsichtbar, aber auf Wunsch nachpruefbar mit
-	// -LogCmds="LogTemp Verbose". Ohne eine solche Zeile laesst sich "es wurde nichts geraeumt"
-	// nicht von "es stand dort nichts" unterscheiden.
-	UE_LOG(LogTemp, Verbose,
-		TEXT("[PCGWand] %s: %d Instanzen entfernt, Box %.0f x %.0f (Halbmass) + %.0f Rand."),
-		*GetName(), Entfernt, Ausdehnung.X, Ausdehnung.Y, PCGClearPadding);
-	return Entfernt;
+	// Verbose and not Warning: invisible in normal operation, but verifiable on demand with
+	// -LogCmds="LogRTSActor Verbose". Without such a line "nothing was cleared"
+	// cannot be told apart from "there was nothing there".
+	return Removed;
 }
 
 void AEnergyWall::DeactivateNavigation()
@@ -838,18 +836,18 @@ void AEnergyWall::DeactivateNavigation()
 
 void AEnergyWall::ApplyDespawnEffects()
 {
-	// Aufloesezeit geht in Custom Data 0, nicht mehr auf ein dynamisches Material JE WAND.
+	// The dissolve time goes into custom data 0, no longer into a dynamic material PER WALL.
 	//
-	// Im gemeinsamen Batch-ISM teilen sich alle Waende EIN Material - ein dynamisches Material zu
-	// erzeugen haette allen dieselbe Aufloesezeit gegeben, und die zuerst gebaute Wand haette die
-	// Animation aller uebrigen ausgeloest. Das Material liest den Wert aus PerInstanceCustomData
-	// (Platz 0) statt aus dem Skalarparameter DespawnStartTimeParameterName.
+	// In the shared batch ISM all walls share ONE material - creating a dynamic material
+	// would have given all of them the same dissolve time, and the wall built first would have
+	// triggered the animation of all others. The material reads the value from PerInstanceCustomData
+	// (slot 0) instead of the scalar parameter DespawnStartTimeParameterName.
 	if (UEnergyWallBatchSubsystem* Batch = UEnergyWallBatchSubsystem::Get(this))
 	{
-		const float Jetzt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
-		Batch->SetzeAufloesebeginn(EEnergyWallPart::TopRod,    BatchIndexTop,    Jetzt);
-		Batch->SetzeAufloesebeginn(EEnergyWallPart::BottomRod, BatchIndexBottom, Jetzt);
-		Batch->SetzeAufloesebeginn(EEnergyWallPart::Shield,    BatchIndexShield, Jetzt);
+		const float NowSeconds = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+		Batch->SetDissolveStart(EEnergyWallPart::TopRod,    BatchIndexTop,    NowSeconds);
+		Batch->SetDissolveStart(EEnergyWallPart::BottomRod, BatchIndexBottom, NowSeconds);
+		Batch->SetDissolveStart(EEnergyWallPart::Shield,    BatchIndexShield, NowSeconds);
 	}
 }
 
@@ -947,7 +945,7 @@ void AEnergyWall::StartDespawn(AActor* DestroyedActor)
 			InstTransform.SetScale3D(FVector(1.f, 0.f, 1.f));
 			BottomRodISM->UpdateInstanceTransform(0, InstTransform, false, true, true);
 		}
-		if (ShieldISM) SetzeSchildSichtbar(false);
+		if (ShieldISM) SetShieldVisible(false);
 
 		DeactivateNavigation(); // idempotent; nav is already down for a deactivated wall
 		if (HasAuthority())
@@ -970,40 +968,40 @@ void AEnergyWall::StartDespawn(AActor* DestroyedActor)
 
 
 // ============================================================================================
-// Batch-Zeichnen (09.09.2026)
+// Batch drawing (09.09.2026)
 //
-// Vorher hielt jede Wand drei eigene ISM-Komponenten mit je EINER Instanz - bei N Waenden also
-// 3N Zeichenaufrufe. Die Komponenten bleiben als Mesh- und Materialquelle bestehen (das Blueprint
-// setzt sie), werden aber ausgeblendet; gezeichnet wird ueber drei gemeinsame ISMs im
+// Previously each wall held three own ISM components with ONE instance each - so 3N draw calls
+// for N walls. The components remain as mesh and material source (the Blueprint sets them),
+// but are hidden; drawing happens via three shared ISMs in the
 // UEnergyWallBatchSubsystem.
 //
-// Die Instanztransformationen waren rein LOKAL (Position und Drehung null, nur die Y-Skalierung
-// aenderte sich) - die Lage kam von der Aktortransformation. Im gemeinsamen ISM muss beides
-// verrechnet werden, deshalb Komponententransformation * Skalierung.
+// The instance transforms were purely LOCAL (position and rotation zero, only the Y scale
+// changed) - the pose came from the actor transform. In the shared ISM both have to be
+// combined, hence component transform * scale.
 // ============================================================================================
 
 void AEnergyWall::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	MeldeVomBatchAb();
+	UnregisterFromBatch();
 	Super::EndPlay(EndPlayReason);
 }
 
-void AEnergyWall::SendeSteigungAnBatch()
+void AEnergyWall::SendSlopeToBatch()
 {
-	// Alle DREI Teile brauchen denselben Wert: Ober- und Unterstange und das Schild werden
-	// gemeinsam geschert, sonst laufen sie auseinander.
+	// All THREE parts need the same value: top and bottom rod and the shield are
+	// sheared together, otherwise they drift apart.
 	UEnergyWallBatchSubsystem* Batch = UEnergyWallBatchSubsystem::Get(this);
 	if (!Batch)
 	{
 		return;
 	}
 
-	Batch->SetzeSteigung(EEnergyWallPart::TopRod,    BatchIndexTop,    WallSlopePerUnit, WallDirectionXY);
-	Batch->SetzeSteigung(EEnergyWallPart::BottomRod, BatchIndexBottom, WallSlopePerUnit, WallDirectionXY);
-	Batch->SetzeSteigung(EEnergyWallPart::Shield,    BatchIndexShield, WallSlopePerUnit, WallDirectionXY);
+	Batch->SetSlope(EEnergyWallPart::TopRod,    BatchIndexTop,    WallSlopePerUnit, WallDirectionXY);
+	Batch->SetSlope(EEnergyWallPart::BottomRod, BatchIndexBottom, WallSlopePerUnit, WallDirectionXY);
+	Batch->SetSlope(EEnergyWallPart::Shield,    BatchIndexShield, WallSlopePerUnit, WallDirectionXY);
 }
 
-void AEnergyWall::MeldeBeimBatchAn()
+void AEnergyWall::RegisterWithBatch()
 {
 	UEnergyWallBatchSubsystem* Batch = UEnergyWallBatchSubsystem::Get(this);
 	if (!Batch || BatchIndexTop != INDEX_NONE)
@@ -1011,33 +1009,33 @@ void AEnergyWall::MeldeBeimBatchAn()
 		return;
 	}
 
-	// Eigene Komponenten nicht mehr zeichnen - sie bleiben nur als Vorlage stehen.
+	// Stop drawing the own components - they only remain as templates.
 	if (TopRodISM)    { TopRodISM->SetVisibility(false, true); }
 	if (BottomRodISM) { BottomRodISM->SetVisibility(false, true); }
 	if (ShieldISM)    { ShieldISM->SetVisibility(false, true); }
 
-	BatchIndexTop    = Batch->BelegePlatz(EEnergyWallPart::TopRod,    TopRodISM,    FTransform::Identity);
-	BatchIndexBottom = Batch->BelegePlatz(EEnergyWallPart::BottomRod, BottomRodISM, FTransform::Identity);
-	BatchIndexShield = Batch->BelegePlatz(EEnergyWallPart::Shield,    ShieldISM,    FTransform::Identity);
+	BatchIndexTop    = Batch->OccupySlot(EEnergyWallPart::TopRod,    TopRodISM,    FTransform::Identity);
+	BatchIndexBottom = Batch->OccupySlot(EEnergyWallPart::BottomRod, BottomRodISM, FTransform::Identity);
+	BatchIndexShield = Batch->OccupySlot(EEnergyWallPart::Shield,    ShieldISM,    FTransform::Identity);
 
-	// Direkt nach dem Belegen die Steigung nachreichen - der Platz ist frisch und steht auf 0.
-	SendeSteigungAnBatch();
+	// Supply the slope right after allocating - the slot is fresh and is 0.
+	SendSlopeToBatch();
 
-	SchreibeBatchTransformationen();
+	WriteBatchTransforms();
 }
 
-void AEnergyWall::SetzeSchildSichtbar(bool bSichtbar)
+void AEnergyWall::SetShieldVisible(bool bIsVisible)
 {
-	if (bSchildZuletztSichtbar == bSichtbar)
+	if (bShieldLastVisible == bIsVisible)
 	{
 		return;
 	}
 
-	bSchildZuletztSichtbar = bSichtbar;
-	SchreibeBatchTransformationen();
+	bShieldLastVisible = bIsVisible;
+	WriteBatchTransforms();
 }
 
-void AEnergyWall::MeldeVomBatchAb()
+void AEnergyWall::UnregisterFromBatch()
 {
 	UEnergyWallBatchSubsystem* Batch = UEnergyWallBatchSubsystem::Get(this);
 	if (!Batch)
@@ -1045,16 +1043,16 @@ void AEnergyWall::MeldeVomBatchAb()
 		return;
 	}
 
-	Batch->GibPlatzFrei(EEnergyWallPart::TopRod,    BatchIndexTop);
-	Batch->GibPlatzFrei(EEnergyWallPart::BottomRod, BatchIndexBottom);
-	Batch->GibPlatzFrei(EEnergyWallPart::Shield,    BatchIndexShield);
+	Batch->ReleaseSlot(EEnergyWallPart::TopRod,    BatchIndexTop);
+	Batch->ReleaseSlot(EEnergyWallPart::BottomRod, BatchIndexBottom);
+	Batch->ReleaseSlot(EEnergyWallPart::Shield,    BatchIndexShield);
 
 	BatchIndexTop = INDEX_NONE;
 	BatchIndexBottom = INDEX_NONE;
 	BatchIndexShield = INDEX_NONE;
 }
 
-void AEnergyWall::SchreibeBatchTransformationen()
+void AEnergyWall::WriteBatchTransforms()
 {
 	UEnergyWallBatchSubsystem* Batch = UEnergyWallBatchSubsystem::Get(this);
 	if (!Batch || BatchIndexTop == INDEX_NONE)
@@ -1062,19 +1060,19 @@ void AEnergyWall::SchreibeBatchTransformationen()
 		return;
 	}
 
-	// Die Y-Skalierung ist der Auf- und Abbau der Wand; Position und Drehung kommen aus der
-	// Komponente, die am Wandaktor haengt.
-	// Unsichtbar = Skalierung null.
+	// The Y scale is the build-up and teardown of the wall; position and rotation come from the
+	// component attached to the wall actor.
+	// Invisible = scale zero.
 	//
-	// Bewusst NICHT ueber Custom Data: gemessen am 09.09.2026 hat KEINES der beiden Wandmaterialien
-	// (M_Shield_AH_Inst, MI_Emissive_03) einen passenden Parameter - das Material haette also erst
-	// umgebaut werden muessen. Ueber die Skalierung geht es ohne jeden Materialeingriff, und es
-	// passt zum vorhandenen Aussehen: die Wand faehrt beim Auf- und Abbau ohnehin ueber die
-	// Y-Skalierung hoch und runter.
-	auto Weltlage = [this](const UInstancedStaticMeshComponent* Komponente, bool bSichtbar) -> FTransform
+	// Deliberately NOT via custom data: measured on 09.09.2026, NEITHER of the two wall materials
+	// (M_Shield_AH_Inst, MI_Emissive_03) has a suitable parameter - the material would have had to
+	// be rebuilt first. Via the scale it works without touching any material, and it
+	// matches the existing look: the wall already moves up and down via the Y scale
+	// during build-up and teardown anyway.
+	auto WorldPose = [this](const UInstancedStaticMeshComponent* ComponentRef, bool bIsVisible) -> FTransform
 	{
-		FTransform T = Komponente ? Komponente->GetComponentTransform() : GetActorTransform();
-		if (!bSichtbar)
+		FTransform T = ComponentRef ? ComponentRef->GetComponentTransform() : GetActorTransform();
+		if (!bIsVisible)
 		{
 			T.SetScale3D(FVector::ZeroVector);
 			return T;
@@ -1085,36 +1083,36 @@ void AEnergyWall::SchreibeBatchTransformationen()
 		return T;
 	};
 
-	// DIE STANGEN WERDEN GENEIGT, NICHT GESCHERT.
+	// THE RODS ARE TILTED, NOT SHEARED.
 	//
-	// Eine Stange ist ein Zylinder, also ein eindimensionales Teil - sie braucht keine Scherung,
-	// sie muss nur schraeg stehen, dann bildet sie genau die Ober- bzw. Unterkante des Schildes.
-	// Das spart den Eingriff in MI_Emissive_03, das sich die Stangen mit anderen Objekten im
-	// Projekt TEILEN; dort eine Scherung einzubauen haette auf alles gewirkt, was es sonst noch
-	// benutzt. Nur das Schild (eine Flaeche) wird im Material geschert.
-	auto MitNeigung = [this](FTransform T) -> FTransform
+	// A rod is a cylinder, i.e. a one-dimensional part - it needs no shear, it only has to
+	// stand slanted, then it forms exactly the top or bottom edge of the shield.
+	// That avoids touching MI_Emissive_03, which the rods SHARE with other objects in the
+	// project; building a shear in there would have affected everything else that uses it.
+	// Only the shield (a surface) is sheared in the material.
+	auto WithTilt = [this](FTransform T) -> FTransform
 	{
 		if (FMath::IsNearlyZero(WallSlopePerUnit))
 		{
 			return T;
 		}
 
-		// Drehung um die LOKALE X-Achse (Roll): die Laengsachse der Stange ist Y, und eine Drehung
-		// um X hebt das eine Ende und senkt das andere.
-		// VORZEICHEN: negativ. Gemessen am Bild vom 22.09.2026 - mit positivem Roll liefen die
-		// Stangen gegenlaeufig zum Schild und kreuzten es. Die Drehrichtung um die lokale X-Achse
-		// ist der Steigung entgegengesetzt.
-		const float WinkelGrad = -FMath::RadiansToDegrees(FMath::Atan(WallSlopePerUnit));
-		T.SetRotation(T.GetRotation() * FQuat(FRotator(0.f, 0.f, WinkelGrad)));
+		// Rotation around the LOCAL X axis (roll): the rod's longitudinal axis is Y, and a rotation
+		// around X raises one end and lowers the other.
+		// SIGN: negative. Measured on the image of 22.09.2026 - with positive roll the rods ran
+		// opposite to the shield and crossed it. The direction of rotation around the local X axis
+		// is opposite to the slope.
+		const float AngleDeg = -FMath::RadiansToDegrees(FMath::Atan(WallSlopePerUnit));
+		T.SetRotation(T.GetRotation() * FQuat(FRotator(0.f, 0.f, AngleDeg)));
 
-		// Schraeg ist laenger als waagerecht: ohne diese Streckung endet die Stange vor dem
-		// hoeheren Turm. Der Faktor ist die Hypotenuse zu 1 und Steigung.
+		// Slanted is longer than horizontal: without this stretch the rod ends before the
+		// higher tower. The factor is the hypotenuse of 1 and the slope.
 		const FVector S = T.GetScale3D();
 		T.SetScale3D(FVector(S.X, S.Y * FMath::Sqrt(1.f + WallSlopePerUnit * WallSlopePerUnit), S.Z));
 		return T;
 	};
 
-	Batch->SetzeTransform(EEnergyWallPart::TopRod,    BatchIndexTop,    MitNeigung(Weltlage(TopRodISM,    bIsVisibleByFoW)));
-	Batch->SetzeTransform(EEnergyWallPart::BottomRod, BatchIndexBottom, MitNeigung(Weltlage(BottomRodISM, bIsVisibleByFoW)));
-	Batch->SetzeTransform(EEnergyWallPart::Shield,    BatchIndexShield, Weltlage(ShieldISM,    bIsVisibleByFoW && bSchildZuletztSichtbar));
+	Batch->SetTransform(EEnergyWallPart::TopRod,    BatchIndexTop,    WithTilt(WorldPose(TopRodISM,    bIsVisibleByFoW)));
+	Batch->SetTransform(EEnergyWallPart::BottomRod, BatchIndexBottom, WithTilt(WorldPose(BottomRodISM, bIsVisibleByFoW)));
+	Batch->SetTransform(EEnergyWallPart::Shield,    BatchIndexShield, WorldPose(ShieldISM,    bIsVisibleByFoW && bShieldLastVisible));
 }

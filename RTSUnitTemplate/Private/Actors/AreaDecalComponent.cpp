@@ -1,6 +1,7 @@
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/AreaDecalComponent.h" // Adjust path if necessary
+#include "Core/RTSLog.h"
 
 #include "Characters/Unit/UnitBase.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -15,7 +16,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Actors/RSVirtualTextureActor.h"
 #include "Actors/EffectArea.h"
-#include "Mass/Abilitys/DecalScalingFragments.h"
+#include "Mass/Abilities/DecalScalingFragments.h"
 #include "MassEntityManager.h"
 #include "Actors/FogActor.h"
 #include "Engine/Texture2D.h"
@@ -120,7 +121,7 @@ void UAreaDecalComponent::BeginPlay()
 	
 	if (bUseRuntimeVirtualTexture)
 	{
-		//UE_LOG(LogTemp, Log, TEXT("UAreaDecalComponent::BeginPlay - RVT mode active for '%s'"), *GetOwner()->GetName());
+		//UE_LOG(LogRTSActor, Log, TEXT("UAreaDecalComponent::BeginPlay - RVT mode active for '%s'"), *GetOwner()->GetName());
 		
 		// Auto-find RVT Actor if no target texture is set
 		if (!TargetVirtualTexture)
@@ -135,14 +136,12 @@ void UAreaDecalComponent::BeginPlay()
 					// VirtualTexture property was always unset on placed instances, so this
 					// auto-find used to resolve to null and RVT mode silently did nothing.
 					TargetVirtualTexture = RVTActor->GetVirtualTexture();
-					/*UE_LOG(LogTemp, Log, TEXT("UAreaDecalComponent::BeginPlay - Auto-found RVT Actor: %s (Texture: %s)"), 
-						*RVTActor->GetName(), 
-						TargetVirtualTexture ? *TargetVirtualTexture->GetName() : TEXT("NULL"));*/
+					/*{}*/
 				}
 			}
 			else
 			{
-				//UE_LOG(LogTemp, Warning, TEXT("UAreaDecalComponent::BeginPlay - No ARSVirtualTextureActor found in world!"));
+				//UE_LOG(LogRTSActor, Warning, TEXT("UAreaDecalComponent::BeginPlay - No ARSVirtualTextureActor found in world!"));
 			}
 		}
 	}
@@ -463,7 +462,7 @@ void UAreaDecalComponent::UpdateDecalVisuals()
 				}
 			}
 
-			// 2. Mesh Scale Update aus Editor-Property
+			// 2. Mesh scale update from the editor property
 			if (RVTWriterMeshSize <= 0.f)
 			{
 				RVTWriterMeshSize = 2000.f;
@@ -486,11 +485,11 @@ void UAreaDecalComponent::UpdateDecalVisuals()
 			{
 				RVTWriterDynamicMaterial->SetVectorParameterValue("Color", CurrentDecalColor);
 				
-				// Normalisierung des Radius relativ zur Mesh-Halbkante (0..0.5)
-				const float MeshWidth = RVTWriterComponent->GetRelativeScale3D().X * 100.0f; // 100 UU Basismesh
-				const float RawNormalizedRadius = (MeshWidth > 0.1f) ? (CurrentDecalRadius / MeshWidth) : 0.0f; // 0..0.5 idealerweise
+				// Normalization of the radius relative to the mesh half edge (0..0.5)
+				const float MeshWidth = RVTWriterComponent->GetRelativeScale3D().X * 100.0f; // 100 UU base mesh
+				const float RawNormalizedRadius = (MeshWidth > 0.1f) ? (CurrentDecalRadius / MeshWidth) : 0.0f; // 0..0.5 ideally
 				const float Alpha = FMath::Clamp(RawNormalizedRadius / 0.5f, 0.f, 1.f);
-				// Bereich auf [RVTMaterialRadiusMin..RVTMaterialRadiusMax] abbilden
+				// Map the range to [RVTMaterialRadiusMin..RVTMaterialRadiusMax]
 				const float RangeMin = RVTMaterialRadiusMin;
 				const float RangeMax = RVTMaterialRadiusMax > RVTMaterialRadiusMin ? RVTMaterialRadiusMax : RVTMaterialRadiusMin; // Schutz
 				float FinalRadiusParam = FMath::Lerp(RangeMin, RangeMax, Alpha);
@@ -809,8 +808,8 @@ void UAreaDecalComponent::SetVirtualTextureWritingEnabled(bool bEnabled)
 
 	if (!bEnabled)
 	{
-		// Zustand merken, BEVOR er ueberschrieben wird - sonst weckt das Wiedereinschalten einen
-		// Writer auf, der vorher gar nicht aktiv war.
+		// Remember the state BEFORE it is overwritten - otherwise switching back on wakes a
+		// writer that was not active before at all.
 		bVirtualTextureWritingWasEnabled = RVTWriterComponent->IsVisible();
 		RVTWriterComponent->SetHiddenInGame(true);
 		RVTWriterComponent->SetVisibility(false);

@@ -8,16 +8,16 @@
 class UBillboardComponent;
 
 /**
- * Handgesetzter Platz, an dem die KI eine Basis errichten darf.
- *
- * Die Expansionslogik in AExtendedControllerBase sucht diese Actors ueber den Tag
- * "AIExpansionSite". Frueher genuegte der Tag allein, weshalb jedes Team jeden Marker
- * benutzen durfte - die Xeno expandierten quer ueber die Karte. Ueber AllowedTeamIds
- * laesst sich jetzt pro Platz festlegen, wer dort bauen darf.
- *
- * Der Tag wird im Konstruktor gesetzt, ein von Hand getaggter Actor funktioniert aber
- * weiterhin: der zaehlt dann als "fuer alle Teams offen".
- */
+  * Hand-placed site where the AI may build a base.
+  *
+  * The expansion logic in AExtendedControllerBase finds these actors via the tag
+  * "AIExpansionSite". Previously the tag alone was enough, so every team could use every marker
+  * - the Xeno expanded all over the map. Via AllowedTeamIds
+  * it can now be set per site who may build there.
+  *
+  * The tag is set in the constructor, but a manually tagged actor still works
+  * too: it then counts as "open to all teams".
+  */
 UCLASS()
 class RTSUNITTEMPLATE_API AAIExpansionSite : public AActor
 {
@@ -26,27 +26,27 @@ class RTSUNITTEMPLATE_API AAIExpansionSite : public AActor
 public:
 	AAIExpansionSite();
 
-	/** Der Tag, ueber den die Expansionslogik diese Actors findet. */
+	/** The tag by which the expansion logic finds these actors. */
 	static const FName ExpansionSiteTag;
 
 	/**
-	 * Welche Teams hier eine Basis errichten duerfen.
-	 *
-	 * Leere Liste = jedes Team darf. Sonst nur die aufgefuehrten TeamIds.
-	 */
+	  * Which teams may build a base here.
+	  *
+	  * Empty list = every team may. Otherwise only the listed TeamIds.
+	  */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	TArray<int32> AllowedTeamIds;
 
-	/** Leere AllowedTeamIds erlauben jedes Team; sonst muss die TeamId enthalten sein. */
+	/** Empty AllowedTeamIds allow every team; otherwise the TeamId must be contained. */
 	UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
 	bool IsTeamAllowed(int32 TeamId) const;
 
 	/**
-	 * Team-Pruefung fuer einen beliebigen Marker-Actor.
-	 *
-	 * Ist der Actor kein AAIExpansionSite (also nur von Hand getaggt), gilt er als fuer
-	 * alle Teams offen - so bleiben bestehende Level unveraendert.
-	 */
+	  * Team check for an arbitrary marker actor.
+	  *
+	  * If the actor is not an AAIExpansionSite (so only manually tagged), it counts as open
+	  * to all teams - so existing levels stay unchanged.
+	  */
 	static bool IsTeamAllowedForActor(const AActor* Marker, int32 TeamId);
 
 protected:
@@ -54,7 +54,7 @@ protected:
 	TObjectPtr<USceneComponent> SceneRoot;
 
 #if WITH_EDITORONLY_DATA
-	/** Nur zum Anfassen im Editor - im Spiel unsichtbar. */
+	/** Only for handling in the editor - invisible in game. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = RTSUnitTemplate)
 	TObjectPtr<UBillboardComponent> Billboard;
 #endif

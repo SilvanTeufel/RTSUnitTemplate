@@ -1,23 +1,23 @@
 // SelectionDecalComponent.cpp
 
 // Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Actors/SelectionDecalComponent.h" // Pfad ggf. anpassen
+#include "Actors/SelectionDecalComponent.h" // Adjust path if needed
 #include "Materials/MaterialInstanceDynamic.h"
 
 USelectionDecalComponent::USelectionDecalComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 
-	// --- ALLES ENTFERNT ---
-	// Kein CreateDefaultSubobject und kein SetupAttachment mehr nötig!
+	// --- ALL REMOVED ---
+	// No CreateDefaultSubobject and no SetupAttachment needed anymore!
 
-	// Wir konfigurieren DIESE Komponente direkt.
+	// We configure THIS component directly.
 	SetVisibility(false);
 	SetHiddenInGame(true);
-	// Rotiere das Decal so, dass es von oben nach unten auf den Boden projiziert wird.
+	// Rotate the decal so it is projected from top to bottom onto the ground.
 	SetRelativeRotation(FRotator(90.0f, 0.0f, 0.0f));
 
-	// Die Decal-Größe. Kann auch im Blueprint angepasst werden.
+	// The decal size. Can also be adjusted in the Blueprint.
 	DecalSize = FVector(100.f, 100.f, 100.f); 
 }
 
@@ -25,11 +25,11 @@ void USelectionDecalComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Erstelle eine dynamische Materialinstanz vom Material, das DIESER Komponente
-	// im Blueprint zugewiesen wurde.
+	// Create a dynamic material instance from the material assigned to THIS component
+	// in the Blueprint.
 	if (DecalMaterial)
 	{
-		// WICHTIG: Wir rufen SetDecalMaterial auf uns selbst auf, um die dynamische Instanz zu setzen.
+		// IMPORTANT: we call SetDecalMaterial on ourselves to set the dynamic instance.
 		DynamicDecalMaterial = UMaterialInstanceDynamic::Create(DecalMaterial, this);
 		SetDecalMaterial(DynamicDecalMaterial);
 		SetHiddenInGame(true);
@@ -40,18 +40,18 @@ void USelectionDecalComponent::ShowSelection()
 {
 	if (DynamicDecalMaterial)
 	{
-		// Setze einen Vektor-Parameter im Material namens "SelectionColor".
+		// Set a vector parameter named "SelectionColor" in the material.
 		DynamicDecalMaterial->SetVectorParameterValue("SelectionColor", SelectionColor);
 	}
     
-	// Wir rufen SetVisibility direkt auf DIESER Komponente auf.
+	// We call SetVisibility directly on THIS component.
 	SetVisibility(true);
 	SetHiddenInGame(false);
 }
 
 void USelectionDecalComponent::HideSelection()
 {
-	// Wir rufen SetVisibility direkt auf DIESER Komponente auf.
+	// We call SetVisibility directly on THIS component.
 	SetVisibility(false);
 	SetHiddenInGame(true);
 }

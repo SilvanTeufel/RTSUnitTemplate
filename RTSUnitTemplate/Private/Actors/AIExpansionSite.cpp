@@ -18,15 +18,15 @@ AAIExpansionSite::AAIExpansionSite()
 	Billboard->SetHiddenInGame(true);
 #endif
 
-	// Die Expansionslogik sucht ueber den Tag, nicht ueber die Klasse - so bleiben von Hand
-	// getaggte Actors aus aelteren Leveln weiterhin gueltig.
+	// The expansion logic searches via the tag, not via the class - so actors tagged by hand
+	// from older levels remain valid.
 	Tags.AddUnique(ExpansionSiteTag);
 }
 
 bool AAIExpansionSite::IsTeamAllowed(int32 TeamId) const
 {
-	// Leere Liste heisst bewusst "offen fuer alle": ein frisch gesetzter Marker soll wirken,
-	// ohne dass man erst Teams eintragen muss.
+	// An empty list deliberately means "open to all": a freshly placed marker should work
+	// without having to enter teams first.
 	return AllowedTeamIds.IsEmpty() || AllowedTeamIds.Contains(TeamId);
 }
 
@@ -37,11 +37,11 @@ bool AAIExpansionSite::IsTeamAllowedForActor(const AActor* Marker, int32 TeamId)
 		return false;
 	}
 
-	if (const AAIExpansionSite* Platz = Cast<AAIExpansionSite>(Marker))
+	if (const AAIExpansionSite* SlotLocation = Cast<AAIExpansionSite>(Marker))
 	{
-		return Platz->IsTeamAllowed(TeamId);
+		return SlotLocation->IsTeamAllowed(TeamId);
 	}
 
-	// Nur getaggt, keine eigene Klasse: unveraendertes Verhalten, jedes Team darf.
+	// Only tagged, not an own class: unchanged behaviour, every team may.
 	return true;
 }

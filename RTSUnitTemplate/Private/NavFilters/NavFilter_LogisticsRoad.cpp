@@ -7,15 +7,15 @@
 UNavFilter_LogisticsRoad::UNavFilter_LogisticsRoad(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	// Jede Flaechenklasse hat eine eigene Kennung - die abgeleitete EnergyWall-Flaeche muss eigens
-	// gesperrt werden, die Obstacle-Zeile allein erfasst sie nicht.
-	FNavigationFilterArea Gebaeude;
-	Gebaeude.AreaClass = UNavArea_Obstacle::StaticClass();
-	Gebaeude.bIsExcluded = true;
-	Areas.Add(Gebaeude);
+	// Every area class has its own identifier - the derived EnergyWall area has to be
+	// blocked separately, the Obstacle line alone does not cover it.
+	FNavigationFilterArea BuildingActor;
+	BuildingActor.AreaClass = UNavArea_Obstacle::StaticClass();
+	BuildingActor.bIsExcluded = true;
+	Areas.Add(BuildingActor);
 
-	FNavigationFilterArea Wand;
-	Wand.AreaClass = UNavArea_EnergyWall::StaticClass();
-	Wand.bIsExcluded = true;
-	Areas.Add(Wand);
+	FNavigationFilterArea Wall;
+	Wall.AreaClass = UNavArea_EnergyWall::StaticClass();
+	Wall.bIsExcluded = true;
+	Areas.Add(Wall);
 }

@@ -91,12 +91,12 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 			// Assume DamageAmount is the amount of damage to apply
 			float DamageAmount = Data.EvaluatedData.Magnitude;
 
-			// Unverwundbarkeit. HIER und nicht in AUnitBase::SetHealth: der gesamte Kampfschaden
-			// laeuft ueber diesen Zweig und schreibt den Attributwert direkt (SetAttributeHealth).
-			// SetHealth wird dabei NIE aufgerufen - ein Waechter dort ist wirkungslos, was am
-			// 30.08. eine als "unverwundbar" gemeldete Einheit trotzdem sterben liess.
+			// Invulnerability. HERE and not in AUnitBase::SetHealth: all combat damage
+			// runs through this branch and writes the attribute value directly (SetAttributeHealth).
+			// SetHealth is NEVER called in the process - a guard there is ineffective, which on
+			// 30.08. let a unit reported as "invulnerable" die anyway.
 			//
-			// Nur Schaden wird geblockt (DamageAmount < 0), Heilung geht weiter durch.
+			// Only damage is blocked (DamageAmount < 0), healing still gets through.
 			if (DamageAmount < 0.f && UnitBase->bIsInvulnerable)
 			{
 				return;
@@ -129,7 +129,7 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 					}
 				}
 
-				// Schwellen meldet SetAttributeHealth weiter unten selbst - siehe FireHealthThresholdEvents.
+				// SetAttributeHealth further down reports thresholds itself - see FireHealthThresholdEvents.
 				SpawnIndicator(-1*DamageAmount, FLinearColor::Red, FLinearColor::White, 0.25f);
 				SetAttributeHealth(FMath::Max(GetHealth() + DamageAmount, 0.0f));
 
@@ -143,7 +143,7 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 				if (OldHealth + DamageAmount <= GetMaxHealth())
 					SpawnIndicator(DamageAmount, FLinearColor::Green, FLinearColor::White, 0.7f);
 
-				// Schwellen meldet SetAttributeHealth selbst - siehe FireHealthThresholdEvents.
+				// SetAttributeHealth reports thresholds itself - see FireHealthThresholdEvents.
 				SetAttributeHealth(FMath::Max(GetHealth() + DamageAmount, 0.0f));
 			}
 
@@ -215,8 +215,8 @@ void UAttributeSetBase::OnRep_HealthRegeneration(const FGameplayAttributeData& O
 
 void UAttributeSetBase::SetAttributeHealth(float NewHealth)
 {
-	// Vorwert merken: die Schwellenmeldung braucht beide Werte, und ALLE Gesundheitsaenderungen
-	// laufen hier durch - Schaden, Heilung, Reparatur und Regeneration.
+	// Remember the previous value: the threshold report needs both values, and ALL health changes
+	// pass through here - damage, healing, repair and regeneration.
 	const float OldHealth = GetHealth();
 
 	if (NewHealth > GetMaxHealth())  // Assuming you have a getter for MaxHealth
@@ -228,11 +228,11 @@ void UAttributeSetBase::SetAttributeHealth(float NewHealth)
 		Health.SetCurrentValue(FMath::Max(NewHealth, 0.0f));
 	}
 
-	// Mit dem GEKLEMMTEN Wert melden, nicht mit dem gewuenschten: wer auf 120 % heilt, hat die
-	// 50-%-Schwelle einmal ueberschritten, nicht anderthalbmal.
+	// Report the CLAMPED value, not the requested one: whoever heals to 120 % has
+	// crossed the 50 % threshold once, not one and a half times.
 	FireHealthThresholdEvents(OldHealth, GetHealth());
 
-	// Angriffsalarm der Minimap: Kampfschaden schreibt hier direkt und loest den ASC-Delegaten nicht aus.
+	// Minimap attack alarm: combat damage writes here directly and does not fire the ASC delegate.
 	if (AUnitBase* UnitBase = Cast<AUnitBase>(GetOwningActor()))
 	{
 		UnitBase->NotifyDamageForAttackAlert(OldHealth, GetHealth());
@@ -280,12 +280,12 @@ void UAttributeSetBase::FireHealthThresholdEvents(float OldHealth, float NewHeal
 		return;
 	}
 
-	// Vom GEMERKTEN Vorwert rechnen, nicht vom uebergebenen.
+	// Compute from the REMEMBERED previous value, not the passed-in one.
 	//
-	// Es melden zwei Pfade: SetAttributeHealth (Schaden, Heilung, Reparatur, Regeneration) und
-	// PostAttributeChange (GAS-Aggregation). Beide koennen dieselbe Aenderung sehen. Mit einem
-	// gemeinsamen Bezugspunkt zaehlt eine Ueberschreitung genau einmal, und keiner der beiden
-	// Pfade kann eine verschlucken.
+	// Two paths report: SetAttributeHealth (damage, healing, repair, regeneration) and
+	// PostAttributeChange (GAS aggregation). Both can see the same change. With a
+	// shared reference point a crossing counts exactly once, and neither of the two
+	// paths can swallow one.
 	if (LastThresholdHealth < 0.f)
 	{
 		LastThresholdHealth = OldHealth;

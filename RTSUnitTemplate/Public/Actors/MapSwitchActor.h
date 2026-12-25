@@ -100,19 +100,19 @@ public:
     void TravelToDestination(const FMapSwitchDestinationState& State);
 
     /**
-     * Alle Freischaltungen dieses Durchgangs setzen und sofort sichern.
+     * Set all unlocks of this run and save immediately.
      *
-     * EINE Stelle fuer BEIDE Reisewege. Der Grund: ein Aktor mit nur einem Ziel faellt auf den
-     * alten Ja/Nein-Dialog zurueck (siehe OpenWidget), und dessen UMapSwitchWidget::OnYesClicked
-     * kannte UnlockOnMap nicht. Der Hoehleneingang auf Level_3a hat genau ein Ziel - deshalb
-     * wurde 'BossMantis' fuer die Sternenkarte nie gesetzt und das zweite Ziel von Planet C
-     * blieb dauerhaft gesperrt, obwohl beide Seiten richtig konfiguriert waren.
+     * ONE place for BOTH travel paths. The reason: an actor with only one destination falls back to the
+     * old yes/no dialog (see OpenWidget), and its UMapSwitchWidget::OnYesClicked
+     * did not know UnlockOnMap. The cave entrance on Level_3a has exactly one destination - so
+     * 'BossMantis' was never set for the star map and the second destination of Planet C
+     * stayed permanently locked although both sides were configured correctly.
      *
-     * Gesichert wird hier auch: MarkSwitchEnabledForMap schreibt nur in den Speicher, und ohne
-     * ein anschliessendes SaveCurrentGame war die Freischaltung nach dem Beenden weg.
+     * Saving happens here too: MarkSwitchEnabledForMap only writes to memory, and without
+     * a subsequent SaveCurrentGame the unlock was gone after quitting.
      *
-     * @param TargetMapLongPackageName Zielkarte, fuer die DestinationTag gilt.
-     * @param DestinationTag           Tag fuer die Zielkarte. None = keiner.
+     * @param TargetMapLongPackageName Target map for which DestinationTag applies.
+     * @param DestinationTag           Tag for the target map. None = none.
      */
     UFUNCTION(BlueprintCallable, Category = RTSUnitTemplate)
     void ApplyTravelUnlocks(const FString& TargetMapLongPackageName, FName DestinationTag);
@@ -124,26 +124,26 @@ protected:
     UCapsuleComponent* OverlapCapsule;
 
     /**
-     * Abstand zwischen zwei Ueberlappungspruefungen in Sekunden.
+     * Interval between two overlap checks in seconds.
      *
-     * Der Knoten ist kein Reaktionstest - ein Viertel einer Sekunde ist fuer das Betreten eines
-     * Portals nicht wahrnehmbar und kostet ein Vielfaches weniger als eine Pruefung je Bild.
+     * The node is not a reaction test - a quarter of a second is not perceptible when entering a
+     * portal and costs many times less than one check per frame.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
     float OverlapRecheckInterval = 0.25f;
 
     float OverlapRecheckTime = 0.f;
 
-    /** Wer beim letzten Durchlauf im Knoten stand - daraus entstehen Ein- und Austritt. */
+    /** Who was in the node at the last pass - entries and exits are derived from this. */
     TSet<TWeakObjectPtr<class AUnitBase>> UnitsInRange;
 
-    /** Sucht die Einheiten im Knoten und meldet Ein- und Austritte. */
+    /** Searches the units in the node and reports entries and exits. */
     void CheckUnitsInRange();
 
-    /** Zeitgeber der Diagnose aus rts.mapswitch.diag. */
+    /** Timer of the diagnostic from rts.mapswitch.diag. */
     float MapSwitchDiagTime = 0.f;
 
-    /** Der Diagnose-Sprung aus rts.mapswitch.diag 2 passiert genau einmal. */
+    /** The diagnostic jump from rts.mapswitch.diag 2 happens exactly once. */
     bool bDiagTeleportDone = false;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = RTSUnitTemplate)
@@ -172,23 +172,23 @@ protected:
     FName DestinationSwitchTagToEnable;
 
     /**
-     * Zusaetzliche Freischaltung auf einer ANDEREN Karte.
+     * Additional unlock on ANOTHER map.
      *
-     * DestinationSwitchTagToEnable schreibt den Tag immer fuer die ZIELkarte
-     * (MarkSwitchEnabledForMap mit State.MapLongPackageName). Gelesen wird ein Tag aber gegen die
-     * Karte, auf der der fragende Aktor steht (IsSwitchEnabledForMap mit CurrentLevelName).
-     * Beides trifft sich nur, wenn Ziel und Leser dieselbe Karte sind.
+     * DestinationSwitchTagToEnable always writes the tag for the TARGET map
+     * (MarkSwitchEnabledForMap with State.MapLongPackageName). A tag is however read against the
+     * map the asking actor stands on (IsSwitchEnabledForMap with CurrentLevelName).
+     * The two only meet when target and reader are the same map.
      *
-     * Gemessen am 21.09.2026: der Hoehleneingang auf Level_3a schaltet fuer Level_3b frei, der
-     * Planet Mandible liest aber gegen SolarSystem - das Bossziel blieb deshalb dauerhaft
-     * gesperrt. Mit diesen zwei Feldern laesst sich der Tag dort setzen, wo er gebraucht wird.
+     * Measured on 21.09.2026: the cave entrance on Level_3a unlocks for Level_3b, but the
+     * planet Mandible reads against SolarSystem - the boss destination therefore stayed permanently
+     * locked. With these two fields the tag can be set where it is needed.
      *
-     * Leer gelassen aendert sich nichts.
+     * Left empty, nothing changes.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
     TSoftObjectPtr<UWorld> UnlockOnMap;
 
-    /** Der Tag, der auf UnlockOnMap freigeschaltet wird. Siehe dort. */
+    /** The tag unlocked on UnlockOnMap. See there. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
     FName UnlockSwitchTag;
 

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "GAS/AutoAbility.h"
+#include "Core/RTSLog.h"
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
 #include "EngineUtils.h"
@@ -399,7 +400,6 @@ int32 UAutoAbility::Pulse(AUnitBase* Caster, const FVector& At, bool bFirst) con
 	{
 		DrawDebugCircle(World, At + FVector(0.f, 0.f, 20.f), Radius, 48, FColor::Orange, false, FMath::Max(1.f, PulseInterval), 0, 6.f, FVector(1, 0, 0), FVector(0, 1, 0), false);
 	}
-	UE_LOG(LogTemp, Verbose, TEXT("[AutoAbility] %s by %s (team %d): %d affected, %.0f damage."), *GetName(), *Caster->GetName(), Caster->TeamId, Affected, Dealt);
 	return Affected;
 }
 

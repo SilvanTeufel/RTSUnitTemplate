@@ -72,15 +72,15 @@ protected:
 
 	// --- RVT Support ---
 
-	// Schaltet zwischen normalem Decal und RVT-Schreibweise um
+	// Switches between normal decal and RVT writing mode
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, ReplicatedUsing = OnRep_UseRuntimeVirtualTexture, Category = "RVT")
 	bool bUseRuntimeVirtualTexture = false;
 
-	// Einstellbare Größe des RVT-Schreib-Meshs (Kantenlänge in Unreal Units). Standard 2000
+	// Adjustable size of the RVT write mesh (edge length in Unreal Units). Default 2000
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVT")
 	float RVTWriterMeshSize = 2000.f;
 
-	// Einstellbarer Material-Parameterbereich für den Radius (0..0.5 entspricht Mesh-Halbkante)
+	// Adjustable material parameter range for the radius (0..0.5 corresponds to mesh half edge)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVT")
 	float RVTMaterialRadiusMin = 0.f;
 
@@ -91,11 +91,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVT")
 	int32 RVTMaterialRadiusPrecision = 4;
 
-	// Die Ziel-RVT, in die geschrieben werden soll
+	// The target RVT to write into
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVT")
 	URuntimeVirtualTexture* TargetVirtualTexture;
 
-	// Material für den RVT-Schreibvorgang (sollte ein RVT-Output Material sein)
+	// Material for the RVT write pass (should be an RVT output material)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVT")
 	UMaterialInterface* RVTWriterMaterial;
 
@@ -103,7 +103,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVT")
 	UStaticMesh* RVTWriterCustomMesh;
 
-	// Hilfskomponente zum Schreiben in die RVT (created dynamically at runtime to avoid template mismatch)
+	// Helper component for writing into the RVT (created dynamically at runtime to avoid template mismatch)
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "RVT")
 	UStaticMeshComponent* RVTWriterComponent = nullptr;
 
@@ -183,32 +183,32 @@ public:
 	bool IsBeaconScaling() const { return bScaleOwnerIsBeacon; }
 
 	/**
-	 * Schaltet das Schreiben in die Runtime Virtual Texture ab und wieder an, ohne den Zustand des
-	 * Decals selbst anzufassen.
-	 *
-	 * Gebraucht vom ReplayModule: waehrend einer Wiedergabe muss der Creep des LAUFENDEN Spiels aus
-	 * dem Bild. SetActorHiddenInGame reicht dafuer NICHT - RVTWriterComponent traegt ohnehin
-	 * dauerhaft bHiddenInGame und rendert ueber VirtualTextureRenderPassType::Exclusive am
-	 * Hauptdurchgang vorbei. Erst die Sichtbarkeit nimmt es aus allen Durchgaengen.
-	 *
-	 * Der Zustand vor dem Abschalten wird gemerkt, damit das Wiedereinschalten keinen Writer
-	 * aufweckt, der ohnehin aus war (inaktives Decal oder kein RVT-Betrieb).
-	 */
+	  * Turns writing into the Runtime Virtual Texture off and on again without touching the state of
+	  * the decal itself.
+	  *
+	  * Needed by the ReplayModule: during playback the creep of the RUNNING game must be
+	  * off screen. SetActorHiddenInGame is NOT enough for this - RVTWriterComponent carries
+	  * bHiddenInGame permanently anyway and renders past the main pass via
+	  * VirtualTextureRenderPassType::Exclusive. Only visibility removes it from all passes.
+	  *
+	  * The state before switching off is remembered so that switching back on does not wake a
+	  * writer that was off anyway (inactive decal or no RVT mode).
+	  */
 	UFUNCTION(BlueprintCallable, Category = "Area Decal")
 	void SetVirtualTextureWritingEnabled(bool bEnabled);
 
 	/**
-	 * Setzt den Zustand, den ein Replay-Stellvertreter braucht: sichtbar mit genau diesem Radius.
-	 *
-	 * Ein ueber das ReplayModule nachgebautes Decal hat nie Server_ActivateDecal gesehen - seine
-	 * Laufzeitfelder (bDecalIsVisible, CurrentDecalRadius) stehen deshalb auf dem Klassenstandard
-	 * und der RVT-Writer bleibt stumm. Ohne diesen Einstieg zeigt die Wiedergabe gar keinen Creep,
-	 * obwohl Material und Zieltextur am nachgebauten Decal korrekt stehen.
-	 */
+	  * Sets the state a replay stand-in needs: visible with exactly this radius.
+	  *
+	  * A decal rebuilt via the ReplayModule has never seen Server_ActivateDecal - its
+	  * runtime fields (bDecalIsVisible, CurrentDecalRadius) are therefore at class default
+	  * and the RVT writer stays silent. Without this entry point playback shows no creep at all,
+	  * although material and target texture are set correctly on the rebuilt decal.
+	  */
 	UFUNCTION(BlueprintCallable, Category = "Area Decal")
 	void ApplyReplayState(float NewRadius);
 
-	/** Aktueller Radius - gebraucht vom ReplayModule, das ihn Bild fuer Bild mitschreibt. */
+	/** Current radius - needed by the ReplayModule, which records it frame by frame. */
 	float GetCurrentDecalRadius() const { return CurrentDecalRadius; }
 
 	// --- Fog of war (RVT mode, e.g. the Xeno creep) ---------------------------------------------------
@@ -273,7 +273,7 @@ protected:
 	/** Sets the FogMask parameters on the writer material (strength 0 = unmasked). */
 	void ApplyFogMaskParameters();
 
-	/** Merkt, ob der Writer vor einem SetVirtualTextureWritingEnabled(false) ueberhaupt aktiv war. */
+	/** Remembers whether the writer was even active before a SetVirtualTextureWritingEnabled(false). */
 	bool bVirtualTextureWritingWasEnabled = false;
 
 	float ScaleStartRadius = 0.f;

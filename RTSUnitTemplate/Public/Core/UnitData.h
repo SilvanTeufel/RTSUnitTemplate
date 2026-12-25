@@ -75,8 +75,8 @@ enum class EWinLoseCondition : uint8
 	TeamReachedResourceCount,
 	TeamReachedGameTime,
 	TaggedUnitsSpawned,
-	// Eine Einheit des Teams erreicht einen Ort. Es gab bisher keine ortsgebundene Bedingung -
-	// "einen Punkt erreichen" liess sich deshalb nur ausserhalb des WinLoseConfigActors bauen.
+	// A unit of the team reaches a place. There was no location-bound condition so far -
+	// "reaching a point" could therefore only be built outside the WinLoseConfigActor.
 	TeamReachedLocation
 };
 

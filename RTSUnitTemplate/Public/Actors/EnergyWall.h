@@ -28,7 +28,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
-	/** Gibt die Batch-Plaetze zurueck. Ohne das bliebe eine unsichtbare Instanz fuer immer belegt. */
+	/** Returns the batch slots. Without this an invisible instance would stay occupied forever. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 public:	
@@ -63,11 +63,11 @@ public:
 	float FoundationEndPadding = 40.f;
 
 	/**
-	 * Steht die Wand und ist ihre Sperrflaeche vermessen?
-	 *
-	 * Gebraucht vom UEnergyWallFieldProcessor: der liest die NavObstacleBox jeden Durchlauf neu
-	 * und muss Waende ueberspringen, die noch im Aufbau sind - deren Box ist dann noch leer.
-	 */
+	  * Is the wall standing and its blocking area measured?
+	  *
+	  * Needed by UEnergyWallFieldProcessor: it re-reads the NavObstacleBox every pass
+	  * and has to skip walls still under construction - their box is still empty then.
+	  */
 	UFUNCTION(BlueprintPure, Category = "RTSUnitTemplate|EnergyWall")
 	bool IsWallActive() const;
 
@@ -75,31 +75,31 @@ public:
 	int32 TeamId;
 
 	/**
-	 * Laesst die Wand dem Hoehenunterschied ihrer beiden Tuerme folgen, statt waagerecht zu stehen.
-	 *
-	 * Vorher wurde die Hoehendifferenz mit `Direction.Z = 0` ausdruecklich weggeworfen - die Wand
-	 * stand auch am Hang immer flach. Auf ebenem Grund aendert sich durch diesen Schalter NICHTS:
-	 * dort ist die Differenz null und damit auch die Neigung.
-	 */
+	  * Lets the wall follow the height difference of its two towers instead of standing horizontally.
+	  *
+	  * Previously the height difference was explicitly thrown away with `Direction.Z = 0` - the wall
+	  * always stood flat, even on slopes. On level ground this switch changes NOTHING:
+	  * there the difference is zero and so is the slope.
+	  */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = RTSUnitTemplate)
 	bool bFollowTerrainSlope = true;
 
 	/**
-	 * Steigung der Wand je Laengeneinheit (dZ pro uu entlang der lokalen Y-Achse).
-	 *
-	 * Wird als Instanzdatum 0 an das Schildmaterial gereicht, das daraus die Scherung baut:
-	 * WorldPositionOffset.Z = WallSlopePerUnit * lokales Y. Damit bleiben die Seitenkanten
-	 * senkrecht und nur Ober- und Unterkante laufen schraeg - das gewuenschte Trapez.
-	 */
+	  * Slope of the wall per unit length (dZ per uu along the local Y axis).
+	  *
+	  * Passed as instance data 0 to the shield material, which builds the shear from it:
+	  * WorldPositionOffset.Z = WallSlopePerUnit * local Y. This keeps the side edges
+	  * vertical and only the top and bottom edges run slanted - the desired trapezoid.
+	  */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = RTSUnitTemplate)
 	float WallSlopePerUnit = 0.f;
 
-	/** Waagerechte Richtung der Wand (normiert), fuer die Scherung im Material. */
+	/** Horizontal direction of the wall (normalized), for the shear in the material. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = RTSUnitTemplate)
 	FVector2D WallDirectionXY = FVector2D(1.f, 0.f);
 
-	/** Reicht Steigung und Richtung an alle drei Batch-Instanzen weiter (Custom Data 2..4). */
-	void SendeSteigungAnBatch();
+	/** Passes slope and direction on to all three batch instances (custom data 2..4). */
+	void SendSlopeToBatch();
 
 	UPROPERTY(EditAnywhere, Category = "EnergyWall|Effects")
 	TSubclassOf<class UGameplayEffect> FriendlyEffectClass;
@@ -108,27 +108,27 @@ public:
 	TSubclassOf<class UGameplayEffect> EnemyEffectClass;
 
 	/**
-	 * Bepflanzung entlang der NavObstacleBox entfernen.
-	 *
-	 * WARUM DER TAG "Obstacle" HIER NICHT REICHT: die PCG-Graphen unter
-	 * /Game/RTSUnits/Material/Landscape/PCG holen sich ueber GetActorData alle Aktoren mit diesem
-	 * Tag und ziehen sie per Difference von der Streuflaeche ab - abgezogen werden dabei die
-	 * BOUNDS des Aktors. Bei einem Gebaeude passt das. Bei einer Wand nicht: was den Boden
-	 * versperrt, ist die NavObstacleBox, die sich zwischen die beiden Tuerme spannt, und die
-	 * entsteht erst, wenn die Wand ihre Laenge kennt.
-	 *
-	 * Zweitens fragt PCG die Aktoren nur beim Erzeugen ab (bAlwaysRequeryActors = false). Eine im
-	 * Spiel gebaute Wand erreicht den Graphen also ohnehin nicht mehr - deshalb wird hier direkt
-	 * geraeumt, wie es die Gebaeude ueber ClearPCGInstancesInRadius auch tun.
-	 */
+	  * Remove vegetation along the NavObstacleBox.
+	  *
+	  * WHY THE "Obstacle" TAG IS NOT ENOUGH HERE: the PCG graphs under
+	  * /Game/RTSUnits/Material/Landscape/PCG get all actors with this tag via GetActorData
+	  * and subtract them from the scatter area with Difference - what gets subtracted are the
+	  * BOUNDS of the actor. For a building that fits. Not for a wall: what blocks the ground
+	  * is the NavObstacleBox, which spans between the two towers, and it
+	  * only exists once the wall knows its length.
+	  *
+	  * Second, PCG only queries the actors when generating (bAlwaysRequeryActors = false). A wall
+	  * built during the game therefore no longer reaches the graph anyway - so it is cleared here directly,
+	  * as the buildings also do via ClearPCGInstancesInRadius.
+	  */
 	UFUNCTION(BlueprintCallable, Category = "EnergyWall|PCG")
-	int32 RaeumePCGEntlangDerWand();
+	int32 ClearPCGAlongWall();
 
-	/** Zusaetzliche Breite beim Freiraeumen, damit nichts direkt an der Wand klebt (cm). */
+	/** Extra width when clearing, so nothing sticks right against the wall (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EnergyWall|PCG")
 	float PCGClearPadding = 120.f;
 
-	/** Freiraeumen ueberhaupt durchfuehren. */
+	/** Whether to perform clearing at all. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EnergyWall|PCG")
 	bool bClearPCGAlongWall = true;
 
@@ -263,36 +263,36 @@ private:
 
 	FTimerHandle InitializationTimerHandle;
 	/**
-	 * Plaetze im gemeinsamen Batch-ISM (UEnergyWallBatchSubsystem).
-	 *
-	 * Die drei eigenen ISM-Komponenten bleiben als Mesh- und Materialquelle bestehen - das Blueprint
-	 * setzt sie -, werden aber nicht mehr gezeichnet. Gezeichnet wird ueber diese Indizes.
-	 * INDEX_NONE heisst "nicht belegt".
-	 */
+	  * Slots in the shared batch ISM (UEnergyWallBatchSubsystem).
+	  *
+	  * The three own ISM components stay as mesh and material source - the blueprint
+	  * sets them - but are no longer drawn. Drawing happens via these indices.
+	  * INDEX_NONE means "not occupied".
+	  */
 	int32 BatchIndexTop = INDEX_NONE;
 	int32 BatchIndexBottom = INDEX_NONE;
 	int32 BatchIndexShield = INDEX_NONE;
 
-	/** Meldet die drei Teile beim Batch an und blendet die eigenen Komponenten aus. */
-	void MeldeBeimBatchAn();
+	/** Registers the three parts with the batch and hides the own components. */
+	void RegisterWithBatch();
 
-	/** Gibt die drei Plaetze zurueck. Mehrfach aufrufbar. */
-	void MeldeVomBatchAb();
+	/** Returns the three slots. Can be called multiple times. */
+	void UnregisterFromBatch();
 
-	/** Schreibt Lage und Groesse der drei Teile in den Batch. */
-	void SchreibeBatchTransformationen();
+	/** Writes position and size of the three parts into the batch. */
+	void WriteBatchTransforms();
 
-	/** Schaltet das Schild ueber Custom Data 1 sichtbar oder unsichtbar. */
-	void SetzeSchildSichtbar(bool bSichtbar);
+	/** Toggles the shield visible or invisible via custom data 1. */
+	void SetShieldVisible(bool bIsVisible);
 
 	/**
-	 * Zuletzt gesetzte Schildsichtbarkeit.
-	 *
-	 * Frueher las der Code ShieldISM->bHiddenInGame zurueck. Im gemeinsamen Batch gibt es diesen
-	 * Zustand je Instanz nicht mehr, also wird er hier gefuehrt - er ist die Umschaltquelle fuer das
-	 * Flackern.
-	 */
-	bool bSchildZuletztSichtbar = false;
+	  * Last set shield visibility.
+	  *
+	  * The code used to read back ShieldISM->bHiddenInGame. In the shared batch this
+	  * state no longer exists per instance, so it is kept here - it is the toggle source for the
+	  * flickering.
+	  */
+	bool bShieldLastVisible = false;
 
 	float TargetScaleY = 1.0f;
 	float CurrentScaleY = 0.0f;

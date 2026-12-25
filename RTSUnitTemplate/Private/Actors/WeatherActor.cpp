@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/WeatherActor.h"
+#include "Core/RTSLog.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
 #include "Components/PostProcessComponent.h"
@@ -221,7 +222,6 @@ void AWeatherActor::StartSunbeams(float Duration)
 	Sunbeams.StartTime = float(GetServerTime());
 	Sunbeams.Duration = FMath::Max(0.5f, Duration);
 	Sunbeams.Seed = FMath::FRand();
-	UE_LOG(LogTemp, Log, TEXT("[Weather] Sunbeams for %.1f s."), Sunbeams.Duration);
 	ForceNetUpdate();
 	WakeLook();
 }
@@ -287,7 +287,6 @@ void AWeatherActor::AdvancePhase()
 	case EPhase::Forced:
 		return;
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Weather] Phase %d, kind %d, %.2f -> %.2f, next step in %.0f s."), int32(Phase), int32(RainSegment.Kind), RainSegment.From, RainSegment.To, Next);
 	GetWorldTimerManager().SetTimer(PhaseTimer, this, &AWeatherActor::AdvancePhase, FMath::Max(0.1f, Next), false);
 }
 

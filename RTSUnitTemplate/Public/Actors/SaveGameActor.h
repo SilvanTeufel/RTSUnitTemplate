@@ -26,11 +26,11 @@ protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
     UCapsuleComponent* OverlapCapsule;
 
-    // Widgetklasse, die beim Overlap angezeigt wird
+    // Widget class shown on overlap
     UPROPERTY(EditAnywhere, Category = "UI")
     TSubclassOf<USaveGameWidget> SaveGameWidgetClass;
 
-    // Slotname, in den gespeichert wird
+    // Slot name that is saved into
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Save")
     FString SaveSlotName = TEXT("QuickSave");
 

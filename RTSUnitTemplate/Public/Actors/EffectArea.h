@@ -90,20 +90,20 @@ public:
 	float TimeToEndRadius = 5.f;
 
 	/**
-	 * Waechst der Sichtkoerper mit dem Wirkradius mit?
+	 * Does the visual body grow with the effect radius?
 	 *
-	 * true (Standard): der Mesh wird jeden Takt auf CurrentRadius skaliert - Optik und Wirkbereich
-	 * sind dieselbe Groesse. Das ist das Verhalten, das alle Flaechen bisher hatten.
+	 * true (default): the mesh is scaled to CurrentRadius every tick - visuals and effect area
+	 * are the same size. That is the behaviour all areas had so far.
 	 *
-	 * false: der Mesh behaelt die Skalierung, die im Blueprint an der ISM-Komponente eingestellt ist,
-	 * und bleibt konstant - waehrend StartRadius/EndRadius weiter nur den Wirkbereich bestimmen. Fuer
-	 * die Mine gedacht: klein aussehen, aus groesserer Entfernung ausloesen.
+	 * false: the mesh keeps the scale set on the ISM component in the Blueprint
+	 * and stays constant - while StartRadius/EndRadius still only determine the effect area. Meant for
+	 * the mine: look small, trigger from farther away.
 	 *
-	 * Historie: das Flag existierte samt Replikation und zwei Kopien ins Mass-Fragment, wurde aber
-	 * NIRGENDS gelesen (nachgezaehlt: sechs Vorkommen, alle schreibend). Der Standard stand deshalb
-	 * auf false, obwohl sich alle Flaechen wie true verhielten - und BP_EffectArea_Nuke_AH hatte
-	 * bereits true gesetzt, ohne Wirkung. Beim Anschliessen wurde der Standard auf true gedreht,
-	 * damit genau das erhalten bleibt, was man vorher sah.
+	 * History: the flag existed including replication and two copies into the Mass fragment, but was
+	 * read NOWHERE (counted: six occurrences, all writing). The default was therefore
+	 * false although all areas behaved like true - and BP_EffectArea_Nuke_AH had
+	 * already set true, without effect. When wiring it up, the default was flipped to true
+	 * so that exactly what was seen before is preserved.
 	 */
 	UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "RTSUnitTemplate|Mass", meta = (EditCondition = "bUseEffectAreaImpactProcessor"))
 	bool ScaleMesh = true;

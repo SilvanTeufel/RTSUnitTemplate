@@ -293,9 +293,9 @@ namespace RTSUnitGeometry
 		Out.BoxRotation = Rotation * FQuat(CharFrag.HoverBoxRotation);
 		Out.BoxExtent = FVector(CharFrag.HoverBoxExtent) * Ratio;
 
-		// MESH-BOX VORERST AUS (Nutzervorgabe 01.10.2026): nur Kapsel und BoxCollision zaehlen. Die
-		// Mesh-Box ist die Huelle des ganzen Modells und deckt bei Antennen/Masten viel Leerraum ab.
-		// Erfasst wird sie weiterhin (CharFrag.bHoverHasMesh) - zum Wiedereinschalten hier entkommentieren.
+		// MESH BOX OFF FOR NOW (user requirement 01.10.2026): only capsule and BoxCollision count. The
+		// mesh box is the hull of the whole model and covers a lot of empty space with antennas/masts.
+		// It is still recorded (CharFrag.bHoverHasMesh) - to re-enable, uncomment here.
 		// Out.bMesh = CharFrag.bHoverHasMesh;
 		// Out.MeshCenter = Location + Rotation.RotateVector(FVector(CharFrag.HoverMeshCenter) * Ratio);
 		// Out.MeshRotation = Rotation;
@@ -341,7 +341,7 @@ namespace RTSUnitGeometry
 		}
 
 		// No entity (yet): measure the actor's own components.
-		// const FTransform ActorFrame(Unit->GetActorQuat(), Unit->GetActorLocation()); // nur fuer die Mesh-Box
+		// const FTransform ActorFrame(Unit->GetActorQuat(), Unit->GetActorLocation()); // only for the mesh box
 		if (const UCapsuleComponent* Capsule = Unit->GetCapsuleComponent())
 		{
 			Out.bCapsule = Capsule->GetScaledCapsuleRadius() > KINDA_SMALL_NUMBER;
@@ -363,7 +363,7 @@ namespace RTSUnitGeometry
 				Out.BoxExtent = Extent;
 			}
 		}
-		// MESH-BOX VORERST AUS (Nutzervorgabe 01.10.2026), siehe Build().
+		// MESH BOX OFF FOR NOW (user requirement 01.10.2026), see Build().
 		// const FBox MeshLocal = AConstructionUnit::ComputeVisualBounds(Unit, &ActorFrame);
 		// if (MeshLocal.IsValid)
 		// {

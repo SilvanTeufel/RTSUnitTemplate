@@ -22,34 +22,34 @@
 namespace
 {
 	/** Pulls each inner point halfway towards the middle of its neighbours in XY (ends and heights kept). */
-	void SmoothPolyline2D(TArray<FVector>& Points, int32 Passes, bool bDichtNachsetzen = false)
+	void SmoothPolyline2D(TArray<FVector>& Points, int32 Passes, bool bDensePursue = false)
 	{
 		if (Points.Num() < 3 || Passes <= 0)
 		{
 			return;
 		}
 
-		// Erst dicht nachsetzen. Der Navmesh-Weg hat nur seine Eckpunkte; auf denen zog die Glaettung
-		// eine Ecke fast bis auf die Luftlinie zwischen den Nachbarn - quer durch den Turm, um den
-		// der Weg herumfuehrte. Mit dichten Punkten rundet sie nur noch im Umkreis weniger Abstaende.
-		// Nur auf Wunsch: am Einmuendungsweg haengen Parallel-Arrays an den Punktindizes.
-		if (bDichtNachsetzen)
+		// First resample densely. The navmesh path only has its corner points; on those the smoothing pulled
+		// a corner almost down to the straight line between the neighbours - right through the tower that
+		// the path led around. With dense points it only rounds within a few spacings.
+		// Only on request: on the junction path parallel arrays hang on the point indices.
+		if (bDensePursue)
 		{
-			constexpr float Abstand = 80.f;
-			TArray<FVector> Dicht;
-			Dicht.Reserve(Points.Num() * 4);
-			Dicht.Add(Points[0]);
+			constexpr float SpacingDistance = 80.f;
+			TArray<FVector> Denseness;
+			Denseness.Reserve(Points.Num() * 4);
+			Denseness.Add(Points[0]);
 			for (int32 i = 1; i < Points.Num(); ++i)
 			{
 				const FVector A = Points[i - 1];
 				const FVector B = Points[i];
-				const int32 Teile = FMath::Clamp(FMath::CeilToInt(FVector::Dist2D(A, B) / Abstand), 1, 200);
-				for (int32 k = 1; k <= Teile; ++k)
+				const int32 Parts = FMath::Clamp(FMath::CeilToInt(FVector::Dist2D(A, B) / SpacingDistance), 1, 200);
+				for (int32 k = 1; k <= Parts; ++k)
 				{
-					Dicht.Add(FMath::Lerp(A, B, static_cast<float>(k) / Teile));
+					Denseness.Add(FMath::Lerp(A, B, static_cast<float>(k) / Parts));
 				}
 			}
-			Points = MoveTemp(Dicht);
+			Points = MoveTemp(Denseness);
 		}
 
 		const int32 Num = Points.Num();
@@ -441,9 +441,9 @@ void ALogisticsRoad::AddRVTPolyline(const TArray<FVector>& InPoints, UMaterialIn
 	// Round off the corners (Chaikin, end points kept), so the straight quads do not leave wedge-shaped
 	// gaps on the outside of a bend.
 	TArray<FVector> Points = InPoints;
-	SmoothPolyline2D(Points, RVTSmoothPasses, /*bDichtNachsetzen=*/true);
-	// Nach der Glaettung auf dichten Punkten ist der Verlauf schon rund; Chaikin wuerde die Punktzahl
-	// nur noch vervierfachen. Ohne Glaettung rundet Chaikin wie bisher.
+	SmoothPolyline2D(Points, RVTSmoothPasses, /*bDensePursue=*/true);
+	// After smoothing on dense points the course is already round; Chaikin would only quadruple the point
+	// count. Without smoothing Chaikin rounds as before.
 	const int32 ChaikinPasses = RVTSmoothPasses > 0 ? 0 : 2;
 	for (int32 Pass = 0; Pass < ChaikinPasses && Points.Num() > 2; ++Pass)
 	{

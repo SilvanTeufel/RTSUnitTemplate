@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/PCGCollisionDisabler.h"
+#include "Core/RTSLog.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
@@ -14,47 +15,44 @@ APCGCollisionDisabler::APCGCollisionDisabler()
 void APCGCollisionDisabler::BeginPlay()
 {
 	Super::BeginPlay();
-	KollisionJetztAbschalten();
+	DisableCollisionNow();
 }
 
-int32 APCGCollisionDisabler::KollisionJetztAbschalten()
+int32 APCGCollisionDisabler::DisableCollisionNow()
 {
-	UWorld* Welt = GetWorld();
-	if (!Welt)
+	UWorld* WorldPtr = GetWorld();
+	if (!WorldPtr)
 	{
 		return 0;
 	}
 
-	int32 Komponenten = 0;
-	int32 Besitzer = 0;
-	for (TActorIterator<AActor> It(Welt); It; ++It)
+	int32 Components = 0;
+	int32 OwnerCount = 0;
+	for (TActorIterator<AActor> It(WorldPtr); It; ++It)
 	{
 		AActor* A = *It;
-		if (!A || !A->GetClass()->GetName().Contains(BesitzerFilter))
+		if (!A || !A->GetClass()->GetName().Contains(OwnerFilter))
 		{
 			continue;
 		}
 
-		TArray<UInstancedStaticMeshComponent*> Instanzen;
-		A->GetComponents(Instanzen);
-		if (Instanzen.Num() == 0)
+		TArray<UInstancedStaticMeshComponent*> Instances;
+		A->GetComponents(Instances);
+		if (Instances.Num() == 0)
 		{
 			continue;
 		}
-		++Besitzer;
-		for (UInstancedStaticMeshComponent* C : Instanzen)
+		++OwnerCount;
+		for (UInstancedStaticMeshComponent* C : Instances)
 		{
 			if (!C || C->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
 			{
 				continue;
 			}
 			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			++Komponenten;
+			++Components;
 		}
 	}
 
-	UE_LOG(LogTemp, Log,
-		TEXT("[PCG-Kollision] %d Instanzkomponenten auf %d Traegern abgeschaltet (Filter '%s')."),
-		Komponenten, Besitzer, *BesitzerFilter);
-	return Komponenten;
+	return Components;
 }

@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Core/RTSLineOfSight.h"
+#include "Core/RTSLog.h"
 
 #include "Core/RTSUnitUtils.h"
 #include "Mass/UnitMassTag.h"
@@ -167,10 +168,6 @@ bool URTSLineOfSightSubsystem::IsBlocked(const FMassEntityHandle Attacker, const
 		++StatComputed;
 		StatBlockedBuilding += bByBuilding ? 1 : 0;
 		StatBlockedLandscape += bByLandscape ? 1 : 0;
-		UE_LOG(LogTemp, Warning, TEXT("[LOS] %s Entity %d: %s Abstand %.0f (%.0f,%.0f,%.0f)->(%.0f,%.0f,%.0f)"),
-			World->GetNetMode() == NM_Client ? TEXT("Client") : TEXT("Server"), Attacker.Index,
-			bByBuilding ? TEXT("Gebaeude") : (bByLandscape ? TEXT("Landschaft") : TEXT("frei")),
-			FVector::Dist(From, To), From.X, From.Y, From.Z, To.X, To.Y, To.Z);
 		if (IsInGameThread())
 		{
 			DrawDebugLine(World, From, To, bBlocked ? FColor::Red : FColor::Green, false, FMath::Max(CacheSeconds, 0.1f), 0, 4.f);
@@ -190,9 +187,6 @@ void URTSLineOfSightSubsystem::ReportStats(double Now)
 	{
 		return;
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[LOS] %s %.1f s: Abfragen %d, berechnet %d (Gebaeude %d, Landschaft %d), Cache %d, Budget %d, Gebaeudeliste %d"),
-		GetWorld() && GetWorld()->GetNetMode() == NM_Client ? TEXT("Client") : TEXT("Server"), Now - StatStart,
-		StatQueries, StatComputed, StatBlockedBuilding, StatBlockedLandscape, StatCacheHits, StatBudgetHits, Blockers.Num());
 	StatStart = Now;
 	StatQueries = StatComputed = StatCacheHits = StatBudgetHits = StatBlockedBuilding = StatBlockedLandscape = 0;
 }

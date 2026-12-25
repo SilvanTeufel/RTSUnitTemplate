@@ -1,6 +1,7 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Animations/UnitAnimationProcessor.h"
+#include "Core/RTSLog.h"
 #include "MassCommonFragments.h"
 #include "MassActorSubsystem.h"
 #include "MassExecutionContext.h"
@@ -12,7 +13,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Characters/Unit/MassUnitBase.h"
 #include "MassMovementFragments.h"   // FMassVelocityFragment - diagnostic: wanted vs. actual speed
-#include "Controller/PlayerController/ControllerBase.h"  // Auswahl des Spielers fuer [StandDiag]
+#include "Controller/PlayerController/ControllerBase.h"  // Player selection for [StandDiag]
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
@@ -27,9 +28,9 @@
 // >=), so it stays 13; if you change any *CustomDataIndex value, update this constant and those sites.
 static constexpr int32 RequiredCustomDataFloats = 13;
 
-// Muss mit dem TimeMultiplier in Mat_Master_Skin_VAT uebereinstimmen: das Material rechnet
-// Frames damit in Sekunden um. Wird die Zahl dort geaendert, muss sie hier nachgezogen werden.
-static constexpr float VATBildrate = 30.0f;
+// Must match the TimeMultiplier in Mat_Master_Skin_VAT: the material uses it to
+// convert frames into seconds. If the number is changed there, it has to be updated here.
+static constexpr float VATFrameRate = 30.0f;
 
 // Returns the row matching State; if none exists, falls back to the Idle row; nullptr if neither is
 // present. This guarantees an entity entering a state with no table row still receives valid custom
@@ -71,10 +72,10 @@ static const FISMAnimationData* FindISMRowForStateOrIdle(UDataTable* Table, TEnu
 
     if (!ExactMatch && IdleMatch && bOutIdleFallback)
     {
-        // Der Ruecktritt auf Idle ist der Grund, warum eine Einheit ploetzlich wieder in der
-        // Leerlaufpose steht, obwohl sie tot ist oder etwas anderes tut: fuer ihren Zustand gibt
-        // es keine Zeile, also greift die Leerlaufzeile. Ohne diese Meldung sieht man nur das
-        // Ergebnis und raet ueber die Ursache.
+        // Falling back to Idle is the reason why a unit is suddenly standing in the idle
+        // pose again although it is dead or doing something else: there is no row for its
+        // state, so the idle row applies. Without this message you only see the
+        // result and have to guess the cause.
         *bOutIdleFallback = true;
     }
 
@@ -141,13 +142,13 @@ static const FUnitAnimData* FindAnimRowForStateOrIdle(UDataTable* Table, TEnumAs
     return ExactMatch ? ExactMatch : IdleMatch;
 }
 
-// Diagnose nur fuer die aktuell AUSGEWAEHLTE Einheit.
+// Diagnostics only for the currently SELECTED unit.
 //
-// Am Wegpunkt stehen zwanzig Einheiten beieinander; im Log sind sie nur an ihrem Namen zu
-// unterscheiden, und welche davon der Nutzer gerade laufen SIEHT, geht daraus nicht hervor.
-// Mit diesem Schalter waehlt er die betroffene Einheit im Spiel aus, und nur sie schreibt -
-// dafuer mit allen Zwischenwerten des Stillstandswaechters.
-static TAutoConsoleVariable<int32> CVarRTS_StandDiagNurAuswahl(
+// Twenty units stand together at the waypoint; in the log they can only be told apart by
+// name, and it does not show which of them the user actually SEES walking.
+// With this switch he selects the affected unit in game, and only that one writes -
+// but with all intermediate values of the standstill watchdog.
+static TAutoConsoleVariable<int32> CVarRTS_StatusDiagSelectionOnly(
     TEXT("RTS.StandDiagNurAuswahl"), 1,
     TEXT("[StandDiag] nur fuer die im Spiel ausgewaehlte Einheit schreiben. 0 = alle Einheiten."),
     ECVF_Default);
@@ -226,7 +227,7 @@ static float RTSCoupledPlayRate(const FISMAnimationData& Row, float GroundSpeed,
     if (MaxHz > 0.f && Frames > 1.f)
     {
         // One cycle lasts Frames / (fps * rate) seconds.
-        MaxRate = FMath::Min(MaxRate, MaxHz * Frames / VATBildrate);
+        MaxRate = FMath::Min(MaxRate, MaxHz * Frames / VATFrameRate);
     }
     const float MinRate = FMath::Min(CVarRTS_AnimSpeedCouplingMin.GetValueOnAnyThread(), MaxRate);
     return FMath::Clamp(GroundSpeed / Reference, MinRate, MaxRate);
@@ -253,15 +254,15 @@ static bool IsMovementStateForStopReset(uint8 State)
         || State == UnitData::GoToResourceExtraction;
 }
 
-bool RTSDiagIstAusgewaehlt(const AActor* Aktor)
+bool RTSDiagIsSelected(const AActor* ActorRef)
 {
-    if (!Aktor) { return false; }
-    const UWorld* Welt = Aktor->GetWorld();
-    if (!Welt) { return false; }
-    for (FConstPlayerControllerIterator It = Welt->GetPlayerControllerIterator(); It; ++It)
+    if (!ActorRef) { return false; }
+    const UWorld* WorldPtr = ActorRef->GetWorld();
+    if (!WorldPtr) { return false; }
+    for (FConstPlayerControllerIterator It = WorldPtr->GetPlayerControllerIterator(); It; ++It)
     {
-        const AControllerBase* Steuerung = Cast<AControllerBase>(It->Get());
-        if (Steuerung && Steuerung->SelectedUnits.Contains(Aktor))
+        const AControllerBase* Control = Cast<AControllerBase>(It->Get());
+        if (Control && Control->SelectedUnits.Contains(ActorRef))
         {
             return true;
         }
@@ -290,7 +291,7 @@ void UUnitAnimationProcessor::ConfigureQueries(const TSharedRef<FMassEntityManag
     // the animation update itself.
     EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
     EntityQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
-    // Nur fuer den Anlauf: ein neuer Laufbefehl setzt die Stillstandsmessung zurueck.
+    // Only for start-up: a new move command resets the standstill measurement.
     EntityQuery.AddRequirement<FMassClientPredictionFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
 
     // Gate on the dedicated StopAnimation tag (mirrors StopMovement except for CanAnimate opt-ins),
@@ -324,776 +325,17 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
             FUnitAnimationFragment& AnimFrag = AnimList[i];
             const FMassCombatStatsFragment& Stats = StatsList[i];
 
-            // Muss ausserhalb des UnitBase-Blocks liegen: die Ueberblendung der Mischpunkte
-            // weiter unten steht in einem anderen Geltungsbereich und braucht das Ergebnis.
-            bool bStehtStill = false;
-            // Nur ueber die Nettostrecke erkannt - das alte Mass pro Einzelbild haette diese
-            // Einheit fuer laufend gehalten. Wird weiter unten gezaehlt.
-            bool bNurNetto = false;
+            // Must live outside the UnitBase block: the blend of the blend points
+            // further below is in a different scope and needs the result.
+            bool bStandsStill = false;
+            // Detected only via the net distance - the old per-frame measure would have taken this
+            // unit for walking. Counted further below.
+            bool bNetOnly = false;
 
             if (AUnitBase* UnitBase = Cast<AUnitBase>(ActorList[i].GetMutable()))
             {
-                const TEnumAsByte<UnitData::EState> RealState = UnitBase->GetUnitState();
-
-                // ---- Standing still while a movement state is active ------------------------
-                //
-                // Run/Chase/PatrolRandom and the GoTo states stay active while a unit does not
-                // move: the path search is running, the destination is reached, or the way is
-                // blocked. The animation then showed running on the spot.
-                //
-                // Deliberately decided HERE and not in UUnitBaseAnimInstance, where the same
-                // correction already existed: that one only ever ran for units the local camera
-                // could see (IsOnViewport) and it only rewrote CharAnimState - the blend points,
-                // which is what the ISM and vertex-animation path actually plays, kept the
-                // movement row. Doing it at the source covers every representation.
-                //
-                // Only movement states are listed. Standing still is the correct picture for
-                // Attack, Pause, Build, ResourceExtraction, Casting and Idle, so those keep their
-                // own row and are never touched.
-                //
-                // Measured from the ACTUAL displacement, not from the velocity fragment: the
-                // fragment carries what the movement WANTS, which is exactly the value in doubt.
-                const bool bMovementState =
-                       RealState == UnitData::Run
-                    || RealState == UnitData::Chase
-                    || RealState == UnitData::Patrol
-                    || RealState == UnitData::PatrolRandom
-                    || RealState == UnitData::GoToBase
-                    || RealState == UnitData::GoToBuild
-                    || RealState == UnitData::GoToResourceExtraction;
-
-                bool bStandingStill = false;
-                bool bGleitet = false;
-                bool bPushStep = false;
-                uint8 ShownDirection = static_cast<uint8>(EISMAnimDirection::Forward);
-                float MeasuredSpeed = -1.f;
-                float CoupledGroundSpeed = -1.f;
-                FAnimStandWatch* DiagWatch = nullptr;
-                {
-                    const FMassEntityHandle Entity = ChunkContext.GetEntity(i);
-
-                    // Der Waechter laeuft fuer JEDEN Zustand, nicht nur fuer Bewegungszustaende.
-                    //
-                    // Vorher wurde er bei jedem Nicht-Bewegungszustand geloescht - und genau das
-                    // hat die betroffenen Einheiten durchrutschen lassen: am Wegpunkt pendeln sie
-                    // zwischen PatrolRandom und PatrolIdle, und PatrolIdle steht nicht in der
-                    // Liste. Jeder Wechsel loeschte den Waechter, beim naechsten
-                    // PatrolRandom-Frame war bHasLocation wieder false, und SecondsStanding fing
-                    // von vorn an. Pendelt die Einheit schneller als AnimStandMinSeconds (0,5 s),
-                    // wird die Schwelle NIE erreicht und die Laufanimation bleibt stehen.
-                    //
-                    // Gemessen wird deshalb immer; ausgewertet wird nur im Bewegungszustand. Das
-                    // kostet nichts und macht die aufgelaufene Standzeit ueber einen
-                    // Zustandswechsel hinweg haltbar.
-                    if (!TransformList)
-                    {
-                        AnimStandWatches.Remove(Entity);
-                    }
-                    else
-                    {
-                        const FVector Location = TransformList[i].GetTransform().GetLocation();
-                        FAnimStandWatch& Watch = AnimStandWatches.FindOrAdd(Entity);
-
-                        // ---- Anlauf ------------------------------------------------------
-                        //
-                        // bFensterStill rastet nach einer halben Sekunde Stehen ein und loest
-                        // sich erst nach 60 uu Strecke oder am Ende eines Fensters mit genug
-                        // Fortschritt. Eine Einheit, die nach laengerem Stehen losgeschickt wird,
-                        // beschleunigt erst - das kostete 0,5 bis 1,2 s Idle-Pose im Laufen.
-                        // Ein frischer Befehl beweist aber, dass sie laufen soll: Messung neu.
-                        //
-                        // Bewusst NICHT bei jedem Wechsel in einen Bewegungszustand: am Wegpunkt
-                        // pendeln Einheiten zwischen PatrolRandom und PatrolIdle (siehe unten),
-                        // dort muss die Standzeit ueber den Wechsel hinweg erhalten bleiben. Nur
-                        // ein neuer Befehl oder der Aufbruch aus echtem Idle setzen zurueck.
-                        const bool bAusIdle = Watch.LetzterZustand == UnitData::Idle;
-                        const float Befehlszeit = PredictionList ? PredictionList[i].CommandPredictTime : -1000.f;
-                        const bool bNeuerBefehl = Befehlszeit > Watch.LetzteBefehlszeit + KINDA_SMALL_NUMBER;
-                        if (Watch.bHasLocation && bMovementState && (bAusIdle || bNeuerBefehl))
-                        {
-                            Watch.SecondsStanding = 0.f;
-                            Watch.bFensterStill = false;
-                            Watch.FensterStart = TransformList[i].GetTransform().GetLocation();
-                            Watch.FensterZeit = 0.f;
-                            Watch.FensterWunschSumme = 0.f;
-                        }
-                        // ---- Stop out of a movement state ------------------------------
-                        //
-                        // The mirror image of the start above. A unit that was running carries
-                        // bSichtbarUnterwegs and a measuring window full of running distance
-                        // into Idle. Hold Position (or any stop) then showed the run cycle until
-                        // that window ran out and AnimGleitAusSekunden had passed WITHOUT a single
-                        // frame of displacement - the client's reconcile nudges reset that clock,
-                        // so the idle pose came late. Entering Idle from a movement state starts
-                        // the measurement fresh: a unit that really keeps sliding is caught again
-                        // after AnimStandAusbruchStrecke or one window.
-                        // PatrolIdle is deliberately not included: at a waypoint units swing
-                        // between PatrolRandom and PatrolIdle and must keep their accumulated state.
-                        if (Watch.bHasLocation
-                            && CVarRTS_AnimStopResetsGlide.GetValueOnGameThread() != 0
-                            && RealState == UnitData::Idle
-                            && Watch.LetzterZustand != static_cast<uint8>(UnitData::Idle)
-                            && IsMovementStateForStopReset(Watch.LetzterZustand))
-                        {
-                            Watch.bSichtbarUnterwegs = false;
-                            Watch.SekundenOhneVerschiebung = 0.f;
-                            Watch.FensterStart = Location;
-                            Watch.FensterZeit = 0.f;
-                            Watch.FensterWunschSumme = 0.f;
-                        }
-                        Watch.LetzterZustand = static_cast<uint8>(RealState);
-                        Watch.LetzteBefehlszeit = Befehlszeit;
-                        DiagWatch = &Watch;
-
-                        if (!Watch.bHasLocation)
-                        {
-                            Watch.LastLocation = Location;
-                            Watch.FensterStart = Location;
-                            Watch.StepWindowStart = Location;
-                            Watch.bHasLocation = true;
-                        }
-                        else
-                        {
-                            const float Moved = FVector::Dist2D(Watch.LastLocation, Location);
-                            MeasuredSpeed = ChunkDeltaTime > KINDA_SMALL_NUMBER
-                                ? Moved / ChunkDeltaTime : 0.f;
-                            Watch.LastLocation = Location;
-
-                            // Smoothed ground speed for speed-coupled clips. A single reconcile snap
-                            // reports several times the real speed, so a sample may at most double it.
-                            {
-                                const float Sample = FMath::Min(MeasuredSpeed, FMath::Max(Watch.SmoothedSpeed * 2.f, 300.f));
-                                const float Alpha = 1.f - FMath::Exp(-ChunkDeltaTime / 0.25f);
-                                Watch.SmoothedSpeed = FMath::Lerp(Watch.SmoothedSpeed, Sample, Alpha);
-                            }
-                            CoupledGroundSpeed = Watch.SmoothedSpeed;
-
-                            // Entering takes AnimStandMinSeconds, leaving takes a single moving
-                            // frame. Asymmetric on purpose: a unit that starts walking has to look
-                            // like it immediately, while a single blocked frame must not flip the
-                            // animation.
-                            // STEHEND ist, wer nach EINEM der beiden Masse steht.
-                            //
-                            // Die gemessene Verschiebung allein reicht nicht. Am Wegpunkt draengen
-                            // sich die Einheiten, schieben einander und ueberschreiten dabei
-                            // staendig die 5 uu/s - SecondsStanding wurde dauernd zurueckgesetzt,
-                            // bStehtStill nie wahr, und die Mischpunkte blieben auf halbem Weg
-                            // stehen. Gemessen am 15.09.2026 an sieben Vectoren:
-                            //   Aktor=7 Anzeige=7 Tempo=0.0 Ziel=25 Jetzt=56.2
-                            // Das Geschwindigkeitsfragment sagt 0, die Einheit wird nur geschoben.
-                            //
-                            // Die beiden Masse decken GEGENSAETZLICHE Fehlrichtungen ab:
-                            //   Verschiebung   faengt "Fragment will laufen, Einheit steht" -
-                            //                  deswegen wurde sie urspruenglich gewaehlt.
-                            //   Fragment       faengt "Fragment steht, Einheit wird geschoben" -
-                            //                  Geschobenwerden ist keine Fortbewegung.
-                            // Wer nach einem von beiden steht, steht. Deshalb das Minimum.
-                            const float FragmentTempo = VelocityList
-                                ? VelocityList[i].Value.Size2D() : MeasuredSpeed;
-                            const float MassgeblichesTempo = FMath::Min(MeasuredSpeed, FragmentTempo);
-
-                            if (MassgeblichesTempo <= AnimStandSpeedThreshold)
-                            {
-                                Watch.SecondsStanding += ChunkDeltaTime;
-                            }
-                            else
-                            {
-                                Watch.SecondsStanding = 0.f;
-                            }
-
-                            // ---- Nettostrecke ueber ein Zeitfenster ---------------------------
-                            //
-                            // Beide Masse oben schauen auf EIN Bild. Am Wegpunkt reicht das nicht:
-                            // der Client rechnet acht Bilder lang vorwaerts und wird vom naechsten
-                            // Serverstand in einem Bild zurueckgeworfen (gemessen 16.09.2026 an
-                            // einem ausgewaehlten Vector: 8 x ~250 uu/s vorwaerts, dann ein Bild
-                            // mit 1700 uu/s zurueck). Jedes einzelne Bild meldet dabei volle
-                            // Laufgeschwindigkeit - die Einheit kommt aber nicht vom Fleck.
-                            //
-                            // Der Server hat Recht: dort ist die Einheit blockiert. Die Diagnose
-                            // [Blockiert] nennt sie im selben Log ("1 von 9 laufwilligen Einheiten
-                            // kommen nicht vom Fleck"). Nur der Client glaubt weiter, sie laufe.
-                            //
-                            // Deshalb die Strecke ueber AnimStandMinSeconds statt die
-                            // Geschwindigkeit pro Bild. Ein echter Laeufer legt in 0,5 s rund
-                            // 125 uu zurueck, der zappelnde kommt auf unter 5.
-                            Watch.FensterZeit += ChunkDeltaTime;
-                            Watch.FensterWunschSumme += FragmentTempo * ChunkDeltaTime;
-                            const float FensterStrecke = FVector::Dist2D(Watch.FensterStart, Location);
-
-                            if (FensterStrecke >= AnimStandAusbruchStrecke)
-                            {
-                                // Wirklich losgelaufen - nicht bis zum Fensterende warten, sonst
-                                // steht eine anlaufende Einheit eine halbe Sekunde in der
-                                // Stillstandspose.
-                                Watch.bFensterStill = false;
-                                Watch.FensterNettoTempo = Watch.FensterZeit > KINDA_SMALL_NUMBER
-                                    ? FensterStrecke / Watch.FensterZeit : 0.f;
-                                Watch.FensterWunschTempo = Watch.FensterZeit > KINDA_SMALL_NUMBER
-                                    ? Watch.FensterWunschSumme / Watch.FensterZeit : 0.f;
-                                Watch.bSichtbarUnterwegs = Watch.FensterNettoTempo >= AnimGleitTempo;
-                                Watch.FensterStart = Location;
-                                Watch.FensterZeit = 0.f;
-                                Watch.FensterWunschSumme = 0.f;
-                            }
-                            else if (Watch.FensterZeit >= AnimStandMinSeconds)
-                            {
-                                Watch.FensterNettoTempo = FensterStrecke / Watch.FensterZeit;
-                                Watch.FensterWunschTempo = Watch.FensterWunschSumme / Watch.FensterZeit;
-
-                                // ZWEI Bedingungen, und die zweite ist die entscheidende.
-                                //
-                                // Die erste faengt die wirklich stehende Einheit. Sie reicht nicht:
-                                // gemessen am 16.09.2026 kroch der Vector mit netto 14 bis 37 uu/s
-                                // vorwaerts, waehrend er 300 wollte. Absolut ist das kein
-                                // Stillstand - im Verhaeltnis zur Laufanimation, die 300 zeigt,
-                                // aber sehr wohl. Genau so sieht Laufen auf der Stelle aus: ein
-                                // Kriechen unter voller Laufpose.
-                                //
-                                // Deshalb der Anteil. Ein echter Laeufer erreicht ueber ein halbes
-                                // Sekundenfenster fast 100 Prozent des Gewollten, der Vector kam
-                                // auf 5 bis 12.
-                                const bool bAbsolutStill =
-                                    (Watch.FensterNettoTempo <= AnimStandSpeedThreshold);
-                                const bool bKeinFortschritt =
-                                    (Watch.FensterWunschTempo > AnimStandSpeedThreshold)
-                                    && (Watch.FensterNettoTempo
-                                        < AnimStandFortschrittsAnteil * Watch.FensterWunschTempo);
-
-                                Watch.bFensterStill = bAbsolutStill || bKeinFortschritt;
-                                Watch.bSichtbarUnterwegs = Watch.FensterNettoTempo >= AnimGleitTempo;
-                                Watch.FensterStart = Location;
-                                Watch.FensterZeit = 0.f;
-                                Watch.FensterWunschSumme = 0.f;
-                            }
-
-                            // Nur im Bewegungszustand auswerten - im Stillstandszustand ist die
-                            // stehende Darstellung ohnehin die richtige, dort gibt es nichts zu
-                            // korrigieren.
-                            // Wer nach EINEM der beiden Wege steht, steht. Die Masse decken
-                            // verschiedene Fehlbilder ab: SecondsStanding faengt die wirklich
-                            // eingefrorene Einheit sofort, das Nettofenster die zappelnde, bei der
-                            // jedes Einzelbild volle Geschwindigkeit meldet.
-                            // Sichtbar unterwegs = netto ueber AnimGleitTempo im letzten Fenster und
-                            // gerade jetzt nicht stehend. Endet nach AnimGleitAusSekunden ohne
-                            // Verschiebung.
-                            if (MeasuredSpeed <= AnimStandSpeedThreshold)
-                            {
-                                Watch.SekundenOhneVerschiebung += ChunkDeltaTime;
-                            }
-                            else
-                            {
-                                Watch.SekundenOhneVerschiebung = 0.f;
-                            }
-                            if (Watch.SekundenOhneVerschiebung >= AnimGleitAusSekunden)
-                            {
-                                Watch.bSichtbarUnterwegs = false;
-                            }
-
-                            // SecondsStanding zaehlt nach dem MINIMUM aus Verschiebung und Fragment.
-                            // Auf dem Client steht das Fragment aber auch dann auf null, wenn die
-                            // Einheit von der Serverlage gezogen wird - sie lief dann nach 0,5 s in
-                            // der Stillstandspose weiter (gemeldet 04.11.2026, "sliden"). Wer netto
-                            // sichtbar vorankommt, steht nicht. Das Zappeln auf der Stelle bleibt
-                            // erfasst: es kommt netto nie auf AnimGleitTempo (bFensterStill).
-                            const bool bGemessenStill =
-                                (Watch.SecondsStanding >= AnimStandMinSeconds && !Watch.bSichtbarUnterwegs)
-                                || Watch.bFensterStill;
-                            bNurNetto = Watch.bFensterStill
-                                && (Watch.SecondsStanding < AnimStandMinSeconds);
-
-                            // Die ANZEIGE wird nur im Bewegungszustand auf Idle gezogen - in einem
-                            // Stillstandszustand ist die stehende Darstellung ohnehin richtig.
-                            bStandingStill = bMovementState && bGemessenStill;
-
-                            // [StandDiag] - jeder Zwischenwert des Waechters fuer EINE Einheit.
-                            //
-                            // Bisher zeigte das Log nur das Ergebnis (Ziel und Jetzt der
-                            // Mischpunkte). Warum das Einschnappen ausbleibt, stand nie darin.
-                            // Diese Zeile nennt alle Groessen, aus denen die Entscheidung faellt,
-                            // und laeuft standardmaessig nur fuer die AUSGEWAEHLTE Einheit - am
-                            // Wegpunkt draengen sich zwanzig Stueck, und welche der Nutzer laufen
-                            // sieht, ist aus Namen allein nicht zu erkennen.
-                            //
-                            // Schalter: RTS.StandDiag 0 schaltet ab, RTS.StandDiagNurAuswahl 0
-                            // schreibt fuer alle Einheiten.
-                            if (CVarRTS_StandDiag.GetValueOnGameThread() != 0
-                                && (CVarRTS_StandDiagNurAuswahl.GetValueOnGameThread() == 0
-                                    || RTSDiagIstAusgewaehlt(UnitBase)))
-                            {
-                                const UWorld* DiagWelt = UnitBase->GetWorld();
-                                const TCHAR* Seite = (DiagWelt && DiagWelt->GetNetMode() == NM_Client)
-                                    ? TEXT("CLIENT") : TEXT("SERVER");
-                                UE_LOG(LogTemp, Warning,
-                                    TEXT("[StandDiag] %s %s Zustand=%d Gemessen=%.0f Fragment=%.0f Steht=%.2f FensterStill=%d Netto=%.0f Wunsch=%.0f Fenster=%.2f/%.0f -> Still=%d"),
-                                    Seite, *GetNameSafe(UnitBase), (int32)RealState.GetValue(), MeasuredSpeed, FragmentTempo,
-                                    Watch.SecondsStanding, Watch.bFensterStill ? 1 : 0, Watch.FensterNettoTempo, Watch.FensterWunschTempo,
-                                    Watch.FensterZeit, FensterStrecke, bGemessenStill ? 1 : 0);
-                            }
-
-                            // Das EINSCHNAPPEN der Mischpunkte haengt dagegen NICHT am Zustand.
-                            //
-                            // Gemessen am 14.09.2026, nachdem CL 456 zu eng gegriffen hatte:
-                            //   [AnimUebergabe] V0 Aktor=7 Anzeige=7 Tempo=0.0 | Jetzt=(54.1,75.0)
-                            //   [AnimUebergabe] V4 Aktor=7 Anzeige=7 Tempo=0.0 | Jetzt=(42.3,75.0)
-                            // Aktor=7 ist PatrolIdle, und PatrolIdle steht nicht in bMovementState.
-                            // Also blieb bStandingStill dort falsch, das Einschnappen griff nicht,
-                            // und der Wert kroch weiter durch die Mitte zwischen Idle (25) und
-                            // Jog_Fwd (75) - also durch eine halbe Laufpose.
-                            //
-                            // Wer STEHT, soll sofort stehend aussehen. Aus welchem Zustand heraus,
-                            // ist dafuer egal.
-                            bStehtStill = bGemessenStill;
-
-                            // ---- Gleiten im Stillstandszustand -------------------------------
-                            //
-                            // Die Umkehrung des Falls oben: Zustand Idle, aber die Einheit bewegt
-                            // sich sichtbar fort - sie gleitet ohne Laufanimation. Gemessen wird
-                            // nur die echte Verschiebung (das Fragment steht in Idle oft auf null,
-                            // waehrend die Einheit vom Server oder einem alten Marschziel gezogen
-                            // wird). Endet sofort, sobald die Einheit wirklich steht.
-                            const bool bStillstandsZustand =
-                                RealState == UnitData::Idle || RealState == UnitData::PatrolIdle;
-                            // A unit on Hold Position does not walk anywhere by itself. Whatever still moves it
-                            // there is a correction (the client pulled onto the server position: measured up to
-                            // 4 s after the hold) or a push - showing the run cycle for that was the "idle starts
-                            // late after Hold" of 21.11.2026.
-                            const bool bHoldKeepsIdlePose = UnitBase->bHoldPosition
-                                && CVarRTS_AnimStopResetsGlide.GetValueOnGameThread() != 0;
-                            if (bAnimStandFix && bStillstandsZustand && Watch.bSichtbarUnterwegs && !bHoldKeepsIdlePose)
-                            {
-                                bGleitet = true;
-                                bStehtStill = false;
-                            }
-
-                            // ---- Push step -------------------------------------------------------
-                            //
-                            // The separation pass shoves standing units (Pause and Attack hold their
-                            // ground but still yield to each other, PatrolIdle is pushed like a runner),
-                            // usually by 20-60 uu/s - far below AnimGleitTempo. They slid across the
-                            // ground in their standing pose. Now: net displacement over a short window
-                            // above PushStepMinSpeed shows the locomotion clip, and the direction of the
-                            // shove relative to the body picks the Left/Right/Backward step row.
-                            const bool bAttacking = RealState == UnitData::Attack;
-                            const bool bPushStepState = bStillstandsZustand || RealState == UnitData::Pause || bAttacking;
-                            if (CVarRTS_PushStep.GetValueOnGameThread() != 0 && bAnimStandFix && bPushStepState && !bHoldKeepsIdlePose)
-                            {
-                                Watch.StepWindowTime += ChunkDeltaTime;
-                                if (Watch.StepWindowTime >= PushStepWindowSeconds)
-                                {
-                                    FVector Disp = Location - Watch.StepWindowStart;
-                                    Disp.Z = 0.f;
-                                    const float NetSpeed = Disp.Size2D() / Watch.StepWindowTime;
-                                    const float MinSpeed = bAttacking ? PushStepMinSpeedAttacking : PushStepMinSpeed;
-                                    if (NetSpeed >= MinSpeed)
-                                    {
-                                        if (!Watch.bPushStepping)
-                                        {
-                                            Watch.PushStepShownSeconds = 0.f;
-                                        }
-                                        Watch.bPushStepping = true;
-                                        Watch.PushStepStillSeconds = 0.f;
-                                        Watch.StepDisplacement = Disp;
-                                    }
-                                    Watch.StepWindowStart = Location;
-                                    Watch.StepWindowTime = 0.f;
-                                }
-                                if (Watch.bPushStepping)
-                                {
-                                    Watch.PushStepShownSeconds += ChunkDeltaTime;
-                                    Watch.PushStepStillSeconds = (MeasuredSpeed <= AnimStandSpeedThreshold)
-                                        ? Watch.PushStepStillSeconds + ChunkDeltaTime : 0.f;
-                                    if (Watch.PushStepStillSeconds >= PushStepOffSeconds
-                                        && Watch.PushStepShownSeconds >= PushStepMinShowSeconds)
-                                    {
-                                        Watch.bPushStepping = false;
-                                    }
-                                }
-                                bPushStep = Watch.bPushStepping;
-                            }
-                            else
-                            {
-                                Watch.bPushStepping = false;
-                                Watch.StepWindowStart = Location;
-                                Watch.StepWindowTime = 0.f;
-                            }
-
-                            // Direction of the shove (or glide) seen from the body. Hysteresis of 10
-                            // degrees so a push along a sector border does not flip the clip.
-                            if (bPushStep || bGleitet)
-                            {
-                                const FVector Shove = bPushStep ? Watch.StepDisplacement : (Location - Watch.FensterStart);
-                                if (Shove.SizeSquared2D() > 1.f)
-                                {
-                                    const FVector Local = TransformList[i].GetTransform().GetRotation().UnrotateVector(Shove);
-                                    const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)); // + = right
-                                    const float AbsAngle = FMath::Abs(Angle);
-                                    auto SectorOf = [this](float A, float Abs, float Bias, uint8 Current) -> uint8
-                                    {
-                                        const float Fwd = PushStepForwardHalfAngle;
-                                        const float Bwd = 180.f - PushStepForwardHalfAngle;
-                                        const uint8 F = static_cast<uint8>(EISMAnimDirection::Forward);
-                                        const uint8 B = static_cast<uint8>(EISMAnimDirection::Backward);
-                                        const uint8 S = static_cast<uint8>(A >= 0.f ? EISMAnimDirection::Right : EISMAnimDirection::Left);
-                                        // Keep the current sector while the angle is within Bias of it.
-                                        if (Current == F && Abs <= Fwd + Bias) return F;
-                                        if (Current == B && Abs >= Bwd - Bias) return B;
-                                        if (Current == S && Abs > Fwd - Bias && Abs < Bwd + Bias) return S;
-                                        return Abs <= Fwd ? F : (Abs >= Bwd ? B : S);
-                                    };
-                                    Watch.StepDirection = SectorOf(Angle, AbsAngle, 10.f, Watch.StepDirection);
-                                }
-                                ShownDirection = Watch.StepDirection;
-                            }
-
-                            if ((bPushStep || Watch.DiagLastStepDir != 0xFF)
-                                && CVarRTS_PushStepDiag.GetValueOnGameThread() != 0
-                                && (CVarRTS_PushStepDiag.GetValueOnGameThread() == 2 || RTSDiagIstAusgewaehlt(UnitBase)))
-                            {
-                                const uint8 DiagDir = bPushStep ? ShownDirection : 0xFF;
-                                if (DiagDir != Watch.DiagLastStepDir)
-                                {
-                                    const UWorld* DiagWorld = UnitBase->GetWorld();
-                                    UE_LOG(LogTemp, Warning, TEXT("[PushStep] %s %s t=%.2f state=%d step=%d dir=%d net=%.0f shove=(%.0f,%.0f)"),
-                                        (DiagWorld && DiagWorld->GetNetMode() == NM_Client) ? TEXT("CLIENT") : TEXT("SERVER"),
-                                        *GetNameSafe(UnitBase), CurrentWorldTime, (int32)RealState.GetValue(), bPushStep ? 1 : 0,
-                                        (int32)ShownDirection, Watch.StepDisplacement.Size2D() / FMath::Max(PushStepWindowSeconds, 0.01f),
-                                        Watch.StepDisplacement.X, Watch.StepDisplacement.Y);
-                                    Watch.DiagLastStepDir = DiagDir;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                const TEnumAsByte<UnitData::EState> CurrentState =
-                    (bGleitet || bPushStep) ? TEnumAsByte<UnitData::EState>(UnitData::Run)
-                    : (bAnimStandFix && bStandingStill) ? TEnumAsByte<UnitData::EState>(UnitData::Idle) : RealState;
-
-                // [HoldAnimDiag] One line per change of the real state, the shown state or the
-                // hold flag, for the selected unit only: when does the idle pose follow a stop?
-                if (DiagWatch && CVarRTS_HoldAnimDiag.GetValueOnGameThread() != 0 && RTSDiagIstAusgewaehlt(UnitBase))
-                {
-                    const uint8 Real = static_cast<uint8>(RealState.GetValue());
-                    const uint8 Shown = static_cast<uint8>(CurrentState.GetValue());
-                    const bool bHold = UnitBase->bHoldPosition;
-                    if (Real != DiagWatch->DiagLastReal || Shown != DiagWatch->DiagLastShown || bHold != DiagWatch->bDiagLastHold)
-                    {
-                        const UWorld* DiagWorld = UnitBase->GetWorld();
-                        UE_LOG(LogTemp, Warning,
-                            TEXT("[HoldAnimDiag] %s %s t=%.3f hold=%d real=%d shown=%d glide=%d still=%d speed=%.0f netWin=%.0f visMoving=%d"),
-                            (DiagWorld && DiagWorld->GetNetMode() == NM_Client) ? TEXT("CLIENT") : TEXT("SERVER"),
-                            *GetNameSafe(UnitBase), CurrentWorldTime, bHold ? 1 : 0, (int32)Real, (int32)Shown,
-                            bGleitet ? 1 : 0, bStandingStill ? 1 : 0, MeasuredSpeed, DiagWatch->FensterNettoTempo,
-                            DiagWatch->bSichtbarUnterwegs ? 1 : 0);
-                        DiagWatch->DiagLastReal = Real;
-                        DiagWatch->DiagLastShown = Shown;
-                        DiagWatch->bDiagLastHold = bHold;
-                    }
-                }
-
-                // ---- end standing-still handling --------------------------------------------
-
-                // Zieht die Instanz auf eine ANDERE ISM um (der UUnitVisualManager holt sie von der
-                // eigenen Komponente der Einheit auf eine gepoolte), stehen dort noch Nullen. Das Material
-                // liest dann Frames 0..0 und die Einheit steht still, bis zufaellig ein Zustandswechsel
-                // neu schreibt - genau das Standbild direkt nach dem Spawnen. Also den Wechsel erneut
-                // anfordern, sobald sich Komponente oder Instanzindex geaendert haben.
-                if (!VisualFrag.bUseSkeletalMovement && AnimFrag.ISMAnimationDataTable
-                    && AnimFrag.LastWrittenInstanceIndex != INDEX_NONE
-                    && VisualFrag.VisualInstances.Num() > 0)
-                {
-                    UInstancedStaticMeshComponent* AktuellesZiel = VisualFrag.VisualInstances[0].TargetISM.Get();
-                    const int32 AktuellerIndex = VisualFrag.VisualInstances[0].InstanceIndex;
-
-                    if (AktuellesZiel && AktuellerIndex != INDEX_NONE
-                        && (AnimFrag.LastWrittenISM.Get() != AktuellesZiel
-                            || AnimFrag.LastWrittenInstanceIndex != AktuellerIndex))
-                    {
-
-                        AnimFrag.LastProcessedState = UnitData::None;
-                    }
-                }
-
-                // 1. Check for State Change and Update Targets
-                if (AnimFrag.LastProcessedState != CurrentState || AnimFrag.LastProcessedDirection != ShownDirection)
-                {
-                    // Only latch LastProcessedState once the change has actually been applied. The
-                    // skeletal and no-table paths always apply; the ISM path may defer (and retry next
-                    // frame) if its target instance isn't ready, so it never latches a state whose
-                    // custom data was never written.
-                    bool bCommitted = true;
-
-                    if (VisualFrag.bUseSkeletalMovement)
-                    {
-                        if (UUnitBaseAnimInstance* AnimInst = Cast<UUnitBaseAnimInstance>(UnitBase->GetMesh()->GetAnimInstance()))
-                        {
-                            // Exact row -> Idle fallback. Never leave the blend points on the previous
-                            // state's values (see FindAnimRowForStateOrIdle).
-                            bool bUsedIdleFallback = false;
-                            if (const FUnitAnimData* RowData = FindAnimRowForStateOrIdle(AnimInst->AnimDataTable, CurrentState, bUsedIdleFallback))
-                            {
-                                AnimFrag.TargetBlendPoint_1 = RowData->BlendPoint_1;
-                                AnimFrag.TargetBlendPoint_2 = RowData->BlendPoint_2;
-                                AnimFrag.TransitionRate_1 = RowData->TransitionRate_1;
-                                AnimFrag.TransitionRate_2 = RowData->TransitionRate_2;
-                                AnimFrag.Resolution_1 = RowData->Resolution_1;
-                                AnimFrag.Resolution_2 = RowData->Resolution_2;
-                                AnimFrag.Sound = RowData->Sound;
-
-                                if (bUsedIdleFallback)
-                                {
-                                }
-                            }
-                        }
-                    }
-                    else if (AnimFrag.ISMAnimationDataTable)
-                    {
-                        // Resolve the target instance first; we only commit the state change once we
-                        // can actually write to it.
-                        int32 InstanceIndex = INDEX_NONE;
-                        UInstancedStaticMeshComponent* TargetISM = nullptr;
-
-                        // 1. Attempt: Via VisualFragment
-                        if (VisualFrag.VisualInstances.Num() > 0)
-                        {
-                            InstanceIndex = VisualFrag.VisualInstances[0].InstanceIndex;
-                            TargetISM = VisualFrag.VisualInstances[0].TargetISM.Get();
-                        }
-
-                        // 2. Attempt: Fallback to UnitBase
-                        if (InstanceIndex == INDEX_NONE)
-                        {
-                            if (AMassUnitBase* MassUnit = Cast<AMassUnitBase>(UnitBase))
-                            {
-                                InstanceIndex = MassUnit->InstanceIndex;
-                                TargetISM = MassUnit->ISMComponent;
-                            }
-                        }
-
-                        // The ISM is pre-sized to RequiredCustomDataFloats at creation. We must NOT call
-                        // SetNumCustomDataFloats here: on a pooled/shared ISM it reallocates and zero-fills
-                        // EVERY instance's custom data, wiping other units' animation state mid-play. If the
-                        // target is missing or (defensively) still undersized, defer and retry next frame
-                        // instead of latching a state whose data never got written.
-                        if (TargetISM && InstanceIndex != INDEX_NONE && TargetISM->NumCustomDataFloats >= RequiredCustomDataFloats)
-                        {
-                            // Exact row -> Idle fallback -> safe static pose (never leaves stale/zero data).
-                            bool bIdleRuecktritt = false;
-                            const FISMAnimationData* RowData = RTSResolveISMRow(
-                                AnimFrag.ISMAnimationDataTable, CurrentState, ShownDirection, &bIdleRuecktritt);
-                            if (bIdleRuecktritt)
-                            {
-                            }
-
-                            // Mehrere Zustaende teilen sich denselben Clip: Run/Chase/Patrol laufen alle
-                            // ueber die Lauf-Frames, Idle/Pause/PatrolIdle ueber die Leerlauf-Frames. Wechselt
-                            // eine Einheit zwischen solchen Zustaenden, darf die Wiedergabe NICHT neu starten.
-                            // Sonst wandert der laufende Stand in den Prev-Slot, der Current-Slot beginnt mit
-                            // frischer Startzeit von vorn, und das Material blendet zwei phasenverschobene
-                            // Kopien DERSELBEN Animation gegeneinander - im Bild ein Stocken mit Zuruecksetzen.
-                            // Gleicher Clipwert und gleicher Bildbereich heisst: nur der Zustandsname hat sich
-                            // geaendert, also lediglich den Zustand nachziehen.
-                            // Abspielgeschwindigkeit des ANGRIFFSCLIPS aus der Angriffsdauer rechnen.
-                            //
-                            // Der Angriffszustand dauert AttackDuration Sekunden, danach schaltet der
-                            // AttackStateProcessor auf Pause. Der Clip aus der Tabelle ist damit fast nie
-                            // deckungsgleich: ist er kuerzer, haelt PlayOnce die letzte Frame und die Einheit
-                            // steht still (beim MonsterFly 63 % der Angriffsdauer, beim SiegeColossus 77 %);
-                            // ist er laenger, wird er mitten in der Bewegung abgeschnitten. Aus Bildzahl und
-                            // Dauer laesst sich die passende Geschwindigkeit direkt ausrechnen - und sie
-                            // bleibt richtig, wenn die Angriffsdauer spaeter geaendert wird.
-                            //
-                            // Nur fuer ISM/Vertex und nur fuer den Angriff: Leerlauf und Laufen loopen ohne
-                            // feste Dauer, und der Todesclip soll seine letzte Frame ausdruecklich behalten.
-                            // Der Skelettpfad macht dasselbe fuer ContinuousAttack schon weiter unten.
-                            float EffektivePlayRate = RowData
-                                ? RTSCoupledPlayRate(*RowData, CoupledGroundSpeed, RTSVisualMeshScale(VisualFrag, UnitBase))
-                                : 1.0f;
-                            if (RowData && AnimFrag.ClipDurationOverride > KINDA_SMALL_NUMBER)
-                            {
-                                // Mode clip with a fixed length (siege deploy = cast time of the ability).
-                                const float Frames = RowData->EndFrame - RowData->StartFrame;
-                                if (Frames > KINDA_SMALL_NUMBER)
-                                {
-                                    EffektivePlayRate = Frames / (VATBildrate * AnimFrag.ClipDurationOverride);
-                                }
-                            }
-                            else if (RowData
-                                && Stats.bPlayRateRunTimeCalculation
-                                && CurrentState == UnitData::Attack
-                                && Stats.AttackDuration > KINDA_SMALL_NUMBER)
-                            {
-                                const float Frames = RowData->EndFrame - RowData->StartFrame;
-                                if (Frames > KINDA_SMALL_NUMBER)
-                                {
-                                    EffektivePlayRate = Frames / (VATBildrate * Stats.AttackDuration);
-                                }
-                            }
-
-                            const bool bGleicherClip =
-                                RowData
-                                && AnimFrag.LastProcessedState != UnitData::None
-                                && FMath::IsNearlyEqual(RowData->StateCustomDataValue, AnimFrag.TargetStateCustomDataValue)
-                                && FMath::IsNearlyEqual(RowData->StartFrame, AnimFrag.CurrentStartFrame)
-                                && FMath::IsNearlyEqual(RowData->EndFrame, AnimFrag.CurrentEndFrame)
-                                && (RowData->NoSlideSpeed > KINDA_SMALL_NUMBER   // coupled: the rate follows below
-                                    || FMath::IsNearlyEqual(EffektivePlayRate, AnimFrag.CurrentPlayRate));
-
-                            if (bGleicherClip)
-                            {
-                                // Nur die Uebergangsrate nachziehen. Startzeit, Prev-Slot und BlendAlpha
-                                // bleiben unberuehrt, damit die laufende Animation ungestoert weiterlaeuft.
-                                AnimFrag.TransitionRate_1 = RowData->TransitionRate;
-                            }
-                            else
-                            {
-                                AnimFrag.PrevTargetStateCustomDataValue = AnimFrag.TargetStateCustomDataValue;
-                                AnimFrag.PrevStartTime = AnimFrag.CurrentStartTime;
-                                AnimFrag.PrevStartFrame = AnimFrag.CurrentStartFrame;
-                                AnimFrag.PrevEndFrame = AnimFrag.CurrentEndFrame;
-                                AnimFrag.PrevPlayRate = AnimFrag.CurrentPlayRate;
-
-                                if (RowData)
-                                {
-                                    AnimFrag.TargetStateCustomDataValue = RowData->StateCustomDataValue;
-                                    AnimFrag.TransitionRate_1 = RowData->TransitionRate;
-                                    AnimFrag.CurrentStartFrame = RowData->StartFrame;
-                                    AnimFrag.CurrentEndFrame = RowData->EndFrame;
-                                    AnimFrag.CurrentPlayRate = EffektivePlayRate;
-                                }
-                                else
-                                {
-                                    // No matching row and no Idle row: write an explicit, non-degenerate static
-                                    // pose so the unit stays visible/animated instead of freezing on zero data.
-                                    AnimFrag.TargetStateCustomDataValue = 0.0f;
-                                    AnimFrag.TransitionRate_1 = 0.5f;
-                                    AnimFrag.CurrentStartFrame = 0.0f;
-                                    AnimFrag.CurrentEndFrame = 1.0f;
-                                    AnimFrag.CurrentPlayRate = 1.0f;
-                                }
-                                AnimFrag.CurrentStartTime = CurrentWorldTime;
-                                AnimFrag.BlendAlpha = 0.0f;
-
-                                // Beim ALLERERSTEN Schreiben gibt es keine Vorgeschichte: die Prev-Werte
-                                // stuenden auf 0 und BlendAlpha auf 0, das Material zeigte also zu 100% den
-                                // Prev-Slot mit Frames 0..0 - ein Standbild. Ohne vorherige Animation gibt es
-                                // nichts zu blenden, also den aktuellen Clip gleich voll aufblenden.
-                                if (AnimFrag.LastProcessedState == UnitData::None)
-                                {
-                                    AnimFrag.PrevTargetStateCustomDataValue = AnimFrag.TargetStateCustomDataValue;
-                                    AnimFrag.PrevStartTime = AnimFrag.CurrentStartTime;
-                                    AnimFrag.PrevStartFrame = AnimFrag.CurrentStartFrame;
-                                    AnimFrag.PrevEndFrame = AnimFrag.CurrentEndFrame;
-                                    AnimFrag.PrevPlayRate = AnimFrag.CurrentPlayRate;
-                                    AnimFrag.BlendAlpha = 1.0f;
-                                }
-
-                                TargetISM->SetCustomDataValue(InstanceIndex, StateCustomDataIndex, AnimFrag.TargetStateCustomDataValue, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, TransitionRateCustomDataIndex, AnimFrag.TransitionRate_1, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, StartTimeCustomDataIndex, AnimFrag.CurrentStartTime, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, StartFrameCustomDataIndex, AnimFrag.CurrentStartFrame, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, EndFrameCustomDataIndex, AnimFrag.CurrentEndFrame, true);
-
-                                TargetISM->SetCustomDataValue(InstanceIndex, PrevStateCustomDataIndex, AnimFrag.PrevTargetStateCustomDataValue, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, PrevStartTimeCustomDataIndex, AnimFrag.PrevStartTime, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, PrevStartFrameCustomDataIndex, AnimFrag.PrevStartFrame, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, PrevEndFrameCustomDataIndex, AnimFrag.PrevEndFrame, true);
-
-                                TargetISM->SetCustomDataValue(InstanceIndex, BlendAlphaCustomDataIndex, AnimFrag.BlendAlpha, true);
-
-                                TargetISM->SetCustomDataValue(InstanceIndex, PlayRateCustomDataIndex, AnimFrag.CurrentPlayRate, true);
-                                TargetISM->SetCustomDataValue(InstanceIndex, PrevPlayRateCustomDataIndex, AnimFrag.PrevPlayRate, true);
-
-                                AnimFrag.LastWrittenISM = TargetISM;
-                                AnimFrag.LastWrittenInstanceIndex = InstanceIndex;
-                            }
-
-                            // Genau EINMAL je Einheit: der Uebergang von "noch nie geschrieben" auf den
-                            // ersten echten Zustand. Bleibt diese Zeile aus, obwohl die Einheit im Spiel
-                            // steht, wurden nie Instanzdaten geschrieben - die Einheit steht dann auf
-                            // Frame 0 still, statt ihre Animation zu zeigen.
-                            if (AnimFrag.LastProcessedState == UnitData::None)
-                            {
-                            }
-                        }
-                        else
-                        {
-                            // Target ISM not ready/undersized -> retry next frame (do not latch).
-                            bCommitted = false;
-                        }
-                    }
-                    else
-                    {
-                        // Die Animationstabelle haengt am Fragment erst nach der Mass-Registrierung
-                        // (UMassActorBindingComponent::InitializeMassEntityStatsFromOwner). Tickt dieser
-                        // Prozessor davor - beim Spawn und bei im Level platzierten Einheiten der Regelfall -,
-                        // greift KEINER der beiden Zweige. Ohne das Folgende galte der Wechsel trotzdem als
-                        // erledigt: der allererste Zustand (meist Idle) wuerde verschluckt, die Instanzdaten
-                        // blieben auf 0 und die Einheit stuende auf Frame 0 still, bis sie zufaellig den
-                        // Zustand wechselt. Deshalb die Tabelle hier nachholen und den Wechsel offen lassen.
-                        if (AMassUnitBase* MassUnit = Cast<AMassUnitBase>(UnitBase))
-                        {
-                            AnimFrag.ISMAnimationDataTable = MassUnit->ISMAnimationDataTable;
-                        }
-
-                        // Nur zurueckstellen, wenn es ueberhaupt etwas zu schreiben gibt - eine Einheit
-                        // ganz ohne Tabelle wuerde sonst in jedem Takt erneut in diesen Block laufen.
-                        bCommitted = (AnimFrag.ISMAnimationDataTable == nullptr);
-
-                        if (!bCommitted)
-                        {
-                        }
-                    }
-
-                    if (bCommitted)
-                    {
-                        AnimFrag.LastProcessedState = CurrentState;
-                        AnimFrag.LastProcessedDirection = ShownDirection;
-                    }
-                }
-
-                // 1b. Speed-coupled locomotion clip: the play rate follows the ground speed.
-                //
-                // The material plays frame = (Time - StartTime) * PlayRate * fps. Changing only the rate
-                // would jump the pose, so StartTime is moved such that the current frame stays where
-                // it is: (T - S_new) * R_new == (T - S_old) * R_old. Rewritten only when the rate changed
-                // by more than RTS.AnimSpeedCouplingStep - instance data updates are not free.
-                else if (!VisualFrag.bUseSkeletalMovement && AnimFrag.ISMAnimationDataTable
-                    && CoupledGroundSpeed >= 0.f && CVarRTS_AnimSpeedCoupling.GetValueOnGameThread() != 0
-                    && VisualFrag.VisualInstances.Num() > 0)
-                {
-                    const FISMAnimationData* Row = RTSResolveISMRow(AnimFrag.ISMAnimationDataTable, CurrentState, ShownDirection);
-                    UInstancedStaticMeshComponent* TargetISM = VisualFrag.VisualInstances[0].TargetISM.Get();
-                    const int32 InstanceIndex = VisualFrag.VisualInstances[0].InstanceIndex;
-                    if (Row && Row->NoSlideSpeed > KINDA_SMALL_NUMBER
-                        && FMath::IsNearlyEqual(Row->StartFrame, AnimFrag.CurrentStartFrame)
-                        && FMath::IsNearlyEqual(Row->EndFrame, AnimFrag.CurrentEndFrame)
-                        && TargetISM && InstanceIndex != INDEX_NONE
-                        && TargetISM->NumCustomDataFloats >= RequiredCustomDataFloats
-                        && AnimFrag.CurrentPlayRate > KINDA_SMALL_NUMBER)
-                    {
-                        const float MeshScale = RTSVisualMeshScale(VisualFrag, UnitBase);
-                        const float NewRate = RTSCoupledPlayRate(*Row, CoupledGroundSpeed, MeshScale);
-                        const float OldRate = AnimFrag.CurrentPlayRate;
-                        if (FMath::Abs(NewRate - OldRate) > OldRate * CVarRTS_AnimSpeedCouplingStep.GetValueOnGameThread())
-                        {
-                            const float Elapsed = CurrentWorldTime - AnimFrag.CurrentStartTime;
-                            AnimFrag.CurrentStartTime = CurrentWorldTime - Elapsed * OldRate / NewRate;
-                            AnimFrag.CurrentPlayRate = NewRate;
-                            TargetISM->SetCustomDataValue(InstanceIndex, StartTimeCustomDataIndex, AnimFrag.CurrentStartTime, true);
-                            TargetISM->SetCustomDataValue(InstanceIndex, PlayRateCustomDataIndex, AnimFrag.CurrentPlayRate, true);
-
-                            if (CVarRTS_AnimSpeedDiag.GetValueOnGameThread() != 0 && RTSDiagIstAusgewaehlt(UnitBase))
-                            {
-                                UE_LOG(LogTemp, Warning, TEXT("[AnimSpeed] %s state=%d speed=%.0f scale=%.3f noSlide=%.1f rate %.2f -> %.2f (table %.2f)"),
-                                    *GetNameSafe(UnitBase), (int32)CurrentState.GetValue(), CoupledGroundSpeed, MeshScale,
-                                    Row->NoSlideSpeed, OldRate, NewRate, Row->PlayRate);
-                            }
-                        }
-                    }
-                }
-
+                UpdateUnitAnimationTarget(UnitBase, VisualFrag, AnimFrag, Stats, TransformList, VelocityList, PredictionList,
+                	ChunkDeltaTime, CurrentWorldTime, ChunkContext, i, bStandsStill, bNetOnly);
             }
 
             // 2. Interpolate Current Values
@@ -1147,22 +389,22 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
                 AnimFrag.AnimationPosition = 0.f;
             }
 
-            // Steht die Einheit, wird NICHT geblendet, sondern sofort gesetzt.
+            // If the unit stands, there is NO blending; the value is set immediately.
             //
-            // Gemessen am 14.09.2026 auf dem Client:
+            // Measured on 14.09.2026 on the client:
             //   [AnimUebergabe] V3 Aktor=7 Anzeige=7 Tempo=0.0 | Ziel=(25.0,75.0) Jetzt=(50.1,75.0)
             //   [AnimUebergabe] V7 Aktor=7 Anzeige=7 Tempo=0.0 | Ziel=(25.0,75.0) Jetzt=(50.4,75.0)
             //
-            // In BS_Vector liegt (25,75) auf Idle_NonCombat und (75,75) auf Jog_Fwd. Der Wert 50
-            // ist damit exakt die Mitte - eine HALBE Laufpose. Genau so sieht "laeuft auf der
-            // Stelle" aus, und es ist kein Fehler der Zielwerte, sondern der Weg dorthin.
+            // In BS_Vector (25,75) is Idle_NonCombat and (75,75) is Jog_Fwd. The value 50
+            // is therefore exactly the middle - HALF a running pose. That is exactly what "walking in
+            // place" looks like, and it is no error in the target values but the way there.
             //
-            // Die Ueberblendung braucht bei TransitionRate 5 (PatrolIdle/PatrolRandom) spuerbar
-            // Zeit, und sie schnappt erst innerhalb von Resolution ein. Fuer einen Wechsel von
-            // Laufen auf Stehen ist das die falsche Wahl: eine stehende Einheit soll auf der
-            // Stelle stehend aussehen und nicht erst durch eine halbe Laufpose wandern. In die
-            // andere Richtung (Stehen -> Laufen) bleibt die Ueberblendung erhalten.
-            if (bStehtStill)
+            // At TransitionRate 5 (PatrolIdle/PatrolRandom) the blend needs noticeable
+            // time, and it only snaps within Resolution. For a switch from
+            // walking to standing that is the wrong choice: a standing unit should look standing
+            // on the spot and not wander through half a running pose first. In the
+            // other direction (standing -> walking) the blend is kept.
+            if (bStandsStill)
             {
                 AnimFrag.CurrentBlendPoint_1 = AnimFrag.TargetBlendPoint_1;
                 AnimFrag.CurrentBlendPoint_2 = AnimFrag.TargetBlendPoint_2;
@@ -1213,3 +455,743 @@ void UUnitAnimationProcessor::Execute(FMassEntityManager& EntityManager, FMassEx
     });
 
 }
+
+// Execute step (22.12.2026, moved out unchanged): per unit with an actor - pick the wanted animation state / blend
+// target from unit state, movement, prediction and replication. Writes bStandsStill / bNetOnly for the blend below.
+void UUnitAnimationProcessor::UpdateUnitAnimationTarget(AUnitBase* UnitBase, const FMassUnitVisualFragment& VisualFrag, FUnitAnimationFragment& AnimFrag, const FMassCombatStatsFragment& Stats,
+	const FTransformFragment* TransformList, const FMassVelocityFragment* VelocityList, const FMassClientPredictionFragment* PredictionList,
+	float ChunkDeltaTime, float CurrentWorldTime, FMassExecutionContext& ChunkContext, int32 i, bool& bStandsStill, bool& bNetOnly)
+{
+    const TEnumAsByte<UnitData::EState> RealState = UnitBase->GetUnitState();
+
+    // ---- Standing still while a movement state is active ------------------------
+    //
+    // Run/Chase/PatrolRandom and the GoTo states stay active while a unit does not
+    // move: the path search is running, the destination is reached, or the way is
+    // blocked. The animation then showed running on the spot.
+    //
+    // Deliberately decided HERE and not in UUnitBaseAnimInstance, where the same
+    // correction already existed: that one only ever ran for units the local camera
+    // could see (IsOnViewport) and it only rewrote CharAnimState - the blend points,
+    // which is what the ISM and vertex-animation path actually plays, kept the
+    // movement row. Doing it at the source covers every representation.
+    //
+    // Only movement states are listed. Standing still is the correct picture for
+    // Attack, Pause, Build, ResourceExtraction, Casting and Idle, so those keep their
+    // own row and are never touched.
+    //
+    // Measured from the ACTUAL displacement, not from the velocity fragment: the
+    // fragment carries what the movement WANTS, which is exactly the value in doubt.
+    const bool bMovementState =
+            RealState == UnitData::Run
+         || RealState == UnitData::Chase
+         || RealState == UnitData::Patrol
+         || RealState == UnitData::PatrolRandom
+         || RealState == UnitData::GoToBase
+         || RealState == UnitData::GoToBuild
+         || RealState == UnitData::GoToResourceExtraction;
+
+    bool bStandingStill = false;
+    bool bGlides = false;
+    bool bPushStep = false;
+    uint8 ShownDirection = static_cast<uint8>(EISMAnimDirection::Forward);
+    float MeasuredSpeed = -1.f;
+    float CoupledGroundSpeed = -1.f;
+    FAnimStandWatch* DiagWatch = nullptr;
+    {
+         const FMassEntityHandle Entity = ChunkContext.GetEntity(i);
+
+         // The watchdog runs for EVERY state, not only for movement states.
+         //
+         // Before, it was cleared on every non-movement state - and exactly that
+         // let the affected units slip through: at the waypoint they oscillate
+         // between PatrolRandom and PatrolIdle, and PatrolIdle is not in the
+         // list. Every switch cleared the watchdog, on the next
+         // PatrolRandom frame bHasLocation was false again, and SecondsStanding started
+         // from the beginning. If the unit oscillates faster than AnimStandMinSeconds (0.5 s),
+         // the threshold is NEVER reached and the run animation stays.
+         //
+         // So measurement always happens; evaluation only in the movement state. That
+         // costs nothing and keeps the accumulated standing time valid across a
+         // state change.
+         if (!TransformList)
+         {
+             AnimStandWatches.Remove(Entity);
+         }
+         else
+         {
+             const FVector Location = TransformList[i].GetTransform().GetLocation();
+             FAnimStandWatch& Watch = AnimStandWatches.FindOrAdd(Entity);
+
+             // ---- Start-up ----------------------------------------------------
+             //
+             // bWindowStill latches after half a second of standing and only
+             // releases after 60 uu of distance or at the end of a window with enough
+             // progress. A unit sent off after standing for a while
+             // first accelerates - that cost 0.5 to 1.2 s of idle pose while walking.
+             // A fresh command proves that it should walk: restart the measurement.
+             //
+             // Deliberately NOT on every switch into a movement state: at the waypoint
+             // units oscillate between PatrolRandom and PatrolIdle (see below),
+             // there the standing time has to survive the switch. Only
+             // a new command or leaving real Idle resets it.
+             const bool bOffIdle = Watch.LastState == UnitData::Idle;
+             const float CommandTime = PredictionList ? PredictionList[i].CommandPredictTime : -1000.f;
+             const bool bNewCommand = CommandTime > Watch.LastCommandTime + KINDA_SMALL_NUMBER;
+             if (Watch.bHasLocation && bMovementState && (bOffIdle || bNewCommand))
+             {
+                 Watch.SecondsStanding = 0.f;
+                 Watch.bWindowStill = false;
+                 Watch.WindowStart = TransformList[i].GetTransform().GetLocation();
+                 Watch.WindowTime = 0.f;
+                 Watch.WindowDesiredSum = 0.f;
+             }
+             // ---- Stop out of a movement state ------------------------------
+             //
+             // The mirror image of the start above. A unit that was running carries
+             // bVisibleWhileTraveling and a measuring window full of running distance
+             // into Idle. Hold Position (or any stop) then showed the run cycle until
+             // that window ran out and AnimGlideOutSeconds had passed WITHOUT a single
+             // frame of displacement - the client's reconcile nudges reset that clock,
+             // so the idle pose came late. Entering Idle from a movement state starts
+             // the measurement fresh: a unit that really keeps sliding is caught again
+             // after AnimIdleBreakoutDistance or one window.
+             // PatrolIdle is deliberately not included: at a waypoint units swing
+             // between PatrolRandom and PatrolIdle and must keep their accumulated state.
+             if (Watch.bHasLocation
+                 && CVarRTS_AnimStopResetsGlide.GetValueOnGameThread() != 0
+                 && RealState == UnitData::Idle
+                 && Watch.LastState != static_cast<uint8>(UnitData::Idle)
+                 && IsMovementStateForStopReset(Watch.LastState))
+             {
+                 Watch.bVisibleWhileTraveling = false;
+                 Watch.SecondsWithoutDisplacement = 0.f;
+                 Watch.WindowStart = Location;
+                 Watch.WindowTime = 0.f;
+                 Watch.WindowDesiredSum = 0.f;
+             }
+             Watch.LastState = static_cast<uint8>(RealState);
+             Watch.LastCommandTime = CommandTime;
+             DiagWatch = &Watch;
+
+             if (!Watch.bHasLocation)
+             {
+                 Watch.LastLocation = Location;
+                 Watch.WindowStart = Location;
+                 Watch.StepWindowStart = Location;
+                 Watch.bHasLocation = true;
+             }
+             else
+             {
+                 const float Moved = FVector::Dist2D(Watch.LastLocation, Location);
+                 MeasuredSpeed = ChunkDeltaTime > KINDA_SMALL_NUMBER
+                     ? Moved / ChunkDeltaTime : 0.f;
+                 Watch.LastLocation = Location;
+
+                 // Smoothed ground speed for speed-coupled clips. A single reconcile snap
+                 // reports several times the real speed, so a sample may at most double it.
+                 {
+                     const float Sample = FMath::Min(MeasuredSpeed, FMath::Max(Watch.SmoothedSpeed * 2.f, 300.f));
+                     const float Alpha = 1.f - FMath::Exp(-ChunkDeltaTime / 0.25f);
+                     Watch.SmoothedSpeed = FMath::Lerp(Watch.SmoothedSpeed, Sample, Alpha);
+                 }
+                 CoupledGroundSpeed = Watch.SmoothedSpeed;
+
+                 // Entering takes AnimStandMinSeconds, leaving takes a single moving
+                 // frame. Asymmetric on purpose: a unit that starts walking has to look
+                 // like it immediately, while a single blocked frame must not flip the
+                 // animation.
+                 // STANDING is whoever stands according to EITHER of the two measures.
+                 //
+                 // The measured displacement alone is not enough. At the waypoint
+                 // the units crowd each other, push each other and constantly
+                 // exceed 5 uu/s - SecondsStanding was reset all the time,
+                 // bStandsStill never true, and the blend points stopped halfway.
+                 // Measured on 15.09.2026 on seven Vectors:
+                 //   Aktor=7 Anzeige=7 Tempo=0.0 Ziel=25 Jetzt=56.2
+                 // The velocity fragment says 0, the unit is only being pushed.
+                 //
+                 // The two measures cover OPPOSITE failure directions:
+                 //   Displacement   catches "fragment wants to walk, unit stands" -
+                 //                  which is why it was chosen originally.
+                 //   Fragment       catches "fragment stands, unit is being pushed" -
+                 //                  being pushed is not locomotion.
+                 // Whoever stands according to either one, stands. Hence the minimum.
+                 const float FragmentTempo = VelocityList
+                     ? VelocityList[i].Value.Size2D() : MeasuredSpeed;
+                 const float EffectiveSpeed = FMath::Min(MeasuredSpeed, FragmentTempo);
+
+                 if (EffectiveSpeed <= AnimStandSpeedThreshold)
+                 {
+                     Watch.SecondsStanding += ChunkDeltaTime;
+                 }
+                 else
+                 {
+                     Watch.SecondsStanding = 0.f;
+                 }
+
+                 // ---- Net distance over a time window ------------------------------
+                 //
+                 // Both measures above look at ONE frame. At the waypoint that is not enough:
+                 // the client extrapolates forward for eight frames and is thrown back in one
+                 // frame by the next server state (measured 16.09.2026 on
+                 // a selected Vector: 8 x ~250 uu/s forward, then one frame
+                 // with 1700 uu/s backwards). Each single frame reports full
+                 // walking speed - but the unit does not get anywhere.
+                 //
+                 // The server is right: the unit is blocked there. The diagnostic
+                 // [Blockiert] names it in the same log ("1 von 9 laufwilligen Einheiten
+                 // kommen nicht vom Fleck"). Only the client keeps believing it walks.
+                 //
+                 // Hence the distance over AnimStandMinSeconds instead of the
+                 // per-frame velocity. A real walker covers about 125 uu in 0.5 s,
+                 // the jittering one gets below 5.
+                 Watch.WindowTime += ChunkDeltaTime;
+                 Watch.WindowDesiredSum += FragmentTempo * ChunkDeltaTime;
+                 const float WindowDistance = FVector::Dist2D(Watch.WindowStart, Location);
+
+                 if (WindowDistance >= AnimIdleBreakoutDistance)
+                 {
+                     // Really started walking - do not wait until the window ends, otherwise
+                     // a starting unit stands in the standstill pose for half a
+                     // second.
+                     Watch.bWindowStill = false;
+                     Watch.WindowNetSpeed = Watch.WindowTime > KINDA_SMALL_NUMBER
+                         ? WindowDistance / Watch.WindowTime : 0.f;
+                     Watch.WindowDesiredSpeed = Watch.WindowTime > KINDA_SMALL_NUMBER
+                         ? Watch.WindowDesiredSum / Watch.WindowTime : 0.f;
+                     Watch.bVisibleWhileTraveling = Watch.WindowNetSpeed >= AnimGlideSpeed;
+                     Watch.WindowStart = Location;
+                     Watch.WindowTime = 0.f;
+                     Watch.WindowDesiredSum = 0.f;
+                 }
+                 else if (Watch.WindowTime >= AnimStandMinSeconds)
+                 {
+                     Watch.WindowNetSpeed = WindowDistance / Watch.WindowTime;
+                     Watch.WindowDesiredSpeed = Watch.WindowDesiredSum / Watch.WindowTime;
+
+                     // TWO conditions, and the second one is decisive.
+                     //
+                     // The first catches the unit that really stands. It is not enough:
+                     // measured on 16.09.2026 the Vector crawled forward at a net 14 to 37 uu/s
+                     // while it wanted 300. In absolute terms that is not a
+                     // standstill - relative to the run animation showing 300
+                     // it very much is. That is exactly what running in place looks like:
+                     // a crawl under a full running pose.
+                     //
+                     // Hence the fraction. A real walker reaches almost 100 percent of the desired
+                     // speed over a half-second window, the Vector got
+                     // to 5 to 12.
+                     const bool bAbsolutStill =
+                         (Watch.WindowNetSpeed <= AnimStandSpeedThreshold);
+                     const bool bNoProgress =
+                         (Watch.WindowDesiredSpeed > AnimStandSpeedThreshold)
+                         && (Watch.WindowNetSpeed
+                             < AnimStatusProgressShare * Watch.WindowDesiredSpeed);
+
+                     Watch.bWindowStill = bAbsolutStill || bNoProgress;
+                     Watch.bVisibleWhileTraveling = Watch.WindowNetSpeed >= AnimGlideSpeed;
+                     Watch.WindowStart = Location;
+                     Watch.WindowTime = 0.f;
+                     Watch.WindowDesiredSum = 0.f;
+                 }
+
+                 // Evaluate only in the movement state - in a standstill state the
+                 // standing display is correct anyway, there is nothing to
+                 // correct there.
+                 // Whoever stands by EITHER of the two ways, stands. The measures cover
+                 // different failure patterns: SecondsStanding catches the really
+                 // frozen unit immediately, the net window the jittering one where
+                 // every single frame reports full speed.
+                 // Visibly moving = net above AnimGlideSpeed in the last window and
+                 // not standing right now. Ends after AnimGlideOutSeconds without
+                 // displacement.
+                 if (MeasuredSpeed <= AnimStandSpeedThreshold)
+                 {
+                     Watch.SecondsWithoutDisplacement += ChunkDeltaTime;
+                 }
+                 else
+                 {
+                     Watch.SecondsWithoutDisplacement = 0.f;
+                 }
+                 if (Watch.SecondsWithoutDisplacement >= AnimGlideOutSeconds)
+                 {
+                     Watch.bVisibleWhileTraveling = false;
+                 }
+
+                 // SecondsStanding counts by the MINIMUM of displacement and fragment.
+                 // On the client, however, the fragment is at zero even when the
+                 // unit is pulled by the server position - it then kept walking in the
+                 // standstill pose after 0.5 s (reported 04.11.2026, "sliding"). Whoever makes
+                 // visible net progress is not standing. Jitter in place is still
+                 // caught: it never reaches AnimGlideSpeed net (bWindowStill).
+                 const bool bMeasuredStill =
+                     (Watch.SecondsStanding >= AnimStandMinSeconds && !Watch.bVisibleWhileTraveling)
+                     || Watch.bWindowStill;
+                 bNetOnly = Watch.bWindowStill
+                     && (Watch.SecondsStanding < AnimStandMinSeconds);
+
+                 // The DISPLAY is only pulled to Idle in the movement state - in a
+                 // standstill state the standing display is correct anyway.
+                 bStandingStill = bMovementState && bMeasuredStill;
+
+                 // [StandDiag] - every intermediate value of the watchdog for ONE unit.
+                 //
+                 // So far the log only showed the result (target and current of the
+                 // blend points). Why the snap did not happen was never in it.
+                 // This line lists all quantities the decision is made from
+                 // and by default only runs for the SELECTED unit - at the
+                 // waypoint twenty of them crowd together, and which one the user sees
+                 // walking cannot be told from names alone.
+                 //
+                 // Switches: RTS.StandDiag 0 turns it off, RTS.StandDiagNurAuswahl 0
+                 // writes for all units.
+                 if (CVarRTS_StandDiag.GetValueOnGameThread() != 0
+                     && (CVarRTS_StatusDiagSelectionOnly.GetValueOnGameThread() == 0
+                         || RTSDiagIsSelected(UnitBase)))
+                 {
+                     const UWorld* DiagnosticWorld = UnitBase->GetWorld();
+                     const TCHAR* Side = (DiagnosticWorld && DiagnosticWorld->GetNetMode() == NM_Client)
+                         ? TEXT("CLIENT") : TEXT("SERVER");
+                 }
+
+                 // The SNAPPING of the blend points, however, does NOT depend on the state.
+                 //
+                 // Measured on 14.09.2026, after CL 456 had been too narrow:
+                 //   [AnimUebergabe] V0 Aktor=7 Anzeige=7 Tempo=0.0 | Jetzt=(54.1,75.0)
+                 //   [AnimUebergabe] V4 Aktor=7 Anzeige=7 Tempo=0.0 | Jetzt=(42.3,75.0)
+                 // Aktor=7 is PatrolIdle, and PatrolIdle is not in bMovementState.
+                 // So bStandingStill stayed false there, the snap did not apply,
+                 // and the value kept creeping through the middle between Idle (25) and
+                 // Jog_Fwd (75) - i.e. through half a running pose.
+                 //
+                 // Whoever STANDS should look standing immediately. From which state
+                 // does not matter.
+                 bStandsStill = bMeasuredStill;
+
+                 // ---- Gliding in the standstill state -----------------------------
+                 //
+                 // The reverse of the case above: state Idle, but the unit moves
+                 // visibly - it glides without a run animation. Only the real
+                 // displacement is measured (the fragment is often zero in Idle
+                 // while the unit is pulled by the server or an old march target).
+                 // Ends as soon as the unit really stands.
+                 const bool bStandstillState =
+                     RealState == UnitData::Idle || RealState == UnitData::PatrolIdle;
+                 // A unit on Hold Position does not walk anywhere by itself. Whatever still moves it
+                 // there is a correction (the client pulled onto the server position: measured up to
+                 // 4 s after the hold) or a push - showing the run cycle for that was the "idle starts
+                 // late after Hold" of 21.11.2026.
+                 const bool bHoldKeepsIdlePose = UnitBase->bHoldPosition
+                     && CVarRTS_AnimStopResetsGlide.GetValueOnGameThread() != 0;
+                 if (bAnimStandFix && bStandstillState && Watch.bVisibleWhileTraveling && !bHoldKeepsIdlePose)
+                 {
+                     bGlides = true;
+                     bStandsStill = false;
+                 }
+
+                 // ---- Push step -------------------------------------------------------
+                 //
+                 // The separation pass shoves standing units (Pause and Attack hold their
+                 // ground but still yield to each other, PatrolIdle is pushed like a runner),
+                 // usually by 20-60 uu/s - far below AnimGlideSpeed. They slid across the
+                 // ground in their standing pose. Now: net displacement over a short window
+                 // above PushStepMinSpeed shows the locomotion clip, and the direction of the
+                 // shove relative to the body picks the Left/Right/Backward step row.
+                 const bool bAttacking = RealState == UnitData::Attack;
+                 const bool bPushStepState = bStandstillState || RealState == UnitData::Pause || bAttacking;
+                 if (CVarRTS_PushStep.GetValueOnGameThread() != 0 && bAnimStandFix && bPushStepState && !bHoldKeepsIdlePose)
+                 {
+                     Watch.StepWindowTime += ChunkDeltaTime;
+                     if (Watch.StepWindowTime >= PushStepWindowSeconds)
+                     {
+                         FVector Disp = Location - Watch.StepWindowStart;
+                         Disp.Z = 0.f;
+                         const float NetSpeed = Disp.Size2D() / Watch.StepWindowTime;
+                         const float MinSpeed = bAttacking ? PushStepMinSpeedAttacking : PushStepMinSpeed;
+                         if (NetSpeed >= MinSpeed)
+                         {
+                             if (!Watch.bPushStepping)
+                             {
+                                 Watch.PushStepShownSeconds = 0.f;
+                             }
+                             Watch.bPushStepping = true;
+                             Watch.PushStepStillSeconds = 0.f;
+                             Watch.StepDisplacement = Disp;
+                         }
+                         Watch.StepWindowStart = Location;
+                         Watch.StepWindowTime = 0.f;
+                     }
+                     if (Watch.bPushStepping)
+                     {
+                         Watch.PushStepShownSeconds += ChunkDeltaTime;
+                         Watch.PushStepStillSeconds = (MeasuredSpeed <= AnimStandSpeedThreshold)
+                             ? Watch.PushStepStillSeconds + ChunkDeltaTime : 0.f;
+                         if (Watch.PushStepStillSeconds >= PushStepOffSeconds
+                             && Watch.PushStepShownSeconds >= PushStepMinShowSeconds)
+                         {
+                             Watch.bPushStepping = false;
+                         }
+                     }
+                     bPushStep = Watch.bPushStepping;
+                 }
+                 else
+                 {
+                     Watch.bPushStepping = false;
+                     Watch.StepWindowStart = Location;
+                     Watch.StepWindowTime = 0.f;
+                 }
+
+                 // Direction of the shove (or glide) seen from the body. Hysteresis of 10
+                 // degrees so a push along a sector border does not flip the clip.
+                 if (bPushStep || bGlides)
+                 {
+                     const FVector Shove = bPushStep ? Watch.StepDisplacement : (Location - Watch.WindowStart);
+                     if (Shove.SizeSquared2D() > 1.f)
+                     {
+                         const FVector Local = TransformList[i].GetTransform().GetRotation().UnrotateVector(Shove);
+                         const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)); // + = right
+                         const float AbsAngle = FMath::Abs(Angle);
+                         auto SectorOf = [this](float A, float Abs, float Bias, uint8 Current) -> uint8
+                         {
+                             const float Fwd = PushStepForwardHalfAngle;
+                             const float Bwd = 180.f - PushStepForwardHalfAngle;
+                             const uint8 F = static_cast<uint8>(EISMAnimDirection::Forward);
+                             const uint8 B = static_cast<uint8>(EISMAnimDirection::Backward);
+                             const uint8 S = static_cast<uint8>(A >= 0.f ? EISMAnimDirection::Right : EISMAnimDirection::Left);
+                             // Keep the current sector while the angle is within Bias of it.
+                             if (Current == F && Abs <= Fwd + Bias) return F;
+                             if (Current == B && Abs >= Bwd - Bias) return B;
+                             if (Current == S && Abs > Fwd - Bias && Abs < Bwd + Bias) return S;
+                             return Abs <= Fwd ? F : (Abs >= Bwd ? B : S);
+                         };
+                         Watch.StepDirection = SectorOf(Angle, AbsAngle, 10.f, Watch.StepDirection);
+                     }
+                     ShownDirection = Watch.StepDirection;
+                 }
+
+                 if ((bPushStep || Watch.DiagLastStepDir != 0xFF)
+                     && CVarRTS_PushStepDiag.GetValueOnGameThread() != 0
+                     && (CVarRTS_PushStepDiag.GetValueOnGameThread() == 2 || RTSDiagIsSelected(UnitBase)))
+                 {
+                     const uint8 DiagDir = bPushStep ? ShownDirection : 0xFF;
+                     if (DiagDir != Watch.DiagLastStepDir)
+                     {
+                         const UWorld* DiagWorld = UnitBase->GetWorld();
+                         Watch.DiagLastStepDir = DiagDir;
+                     }
+                 }
+             }
+         }
+    }
+
+    const TEnumAsByte<UnitData::EState> CurrentState =
+         (bGlides || bPushStep) ? TEnumAsByte<UnitData::EState>(UnitData::Run)
+         : (bAnimStandFix && bStandingStill) ? TEnumAsByte<UnitData::EState>(UnitData::Idle) : RealState;
+
+    // [HoldAnimDiag] One line per change of the real state, the shown state or the
+    // hold flag, for the selected unit only: when does the idle pose follow a stop?
+    if (DiagWatch && CVarRTS_HoldAnimDiag.GetValueOnGameThread() != 0 && RTSDiagIsSelected(UnitBase))
+    {
+         const uint8 Real = static_cast<uint8>(RealState.GetValue());
+         const uint8 Shown = static_cast<uint8>(CurrentState.GetValue());
+         const bool bHold = UnitBase->bHoldPosition;
+         if (Real != DiagWatch->DiagLastReal || Shown != DiagWatch->DiagLastShown || bHold != DiagWatch->bDiagLastHold)
+         {
+             const UWorld* DiagWorld = UnitBase->GetWorld();
+             DiagWatch->DiagLastReal = Real;
+             DiagWatch->DiagLastShown = Shown;
+             DiagWatch->bDiagLastHold = bHold;
+         }
+    }
+
+    // ---- end standing-still handling --------------------------------------------
+
+    // If the instance moves to a DIFFERENT ISM (the UUnitVisualManager takes it from the
+    // unit's own component to a pooled one), there are still zeros there. The material
+    // then reads frames 0..0 and the unit stands still until a state change happens to
+    // write again - exactly the still image right after spawning. So request the switch again
+    // as soon as component or instance index have changed.
+    if (!VisualFrag.bUseSkeletalMovement && AnimFrag.ISMAnimationDataTable
+         && AnimFrag.LastWrittenInstanceIndex != INDEX_NONE
+         && VisualFrag.VisualInstances.Num() > 0)
+    {
+         UInstancedStaticMeshComponent* CurrentTarget = VisualFrag.VisualInstances[0].TargetISM.Get();
+         const int32 CurrentIndex = VisualFrag.VisualInstances[0].InstanceIndex;
+
+         if (CurrentTarget && CurrentIndex != INDEX_NONE
+             && (AnimFrag.LastWrittenISM.Get() != CurrentTarget
+                 || AnimFrag.LastWrittenInstanceIndex != CurrentIndex))
+         {
+
+             AnimFrag.LastProcessedState = UnitData::None;
+         }
+    }
+
+    // 1. Check for State Change and Update Targets
+    if (AnimFrag.LastProcessedState != CurrentState || AnimFrag.LastProcessedDirection != ShownDirection)
+    {
+         // Only latch LastProcessedState once the change has actually been applied. The
+         // skeletal and no-table paths always apply; the ISM path may defer (and retry next
+         // frame) if its target instance isn't ready, so it never latches a state whose
+         // custom data was never written.
+         bool bCommitted = true;
+
+         if (VisualFrag.bUseSkeletalMovement)
+         {
+             if (UUnitBaseAnimInstance* AnimInst = Cast<UUnitBaseAnimInstance>(UnitBase->GetMesh()->GetAnimInstance()))
+             {
+                 // Exact row -> Idle fallback. Never leave the blend points on the previous
+                 // state's values (see FindAnimRowForStateOrIdle).
+                 bool bUsedIdleFallback = false;
+                 if (const FUnitAnimData* RowData = FindAnimRowForStateOrIdle(AnimInst->AnimDataTable, CurrentState, bUsedIdleFallback))
+                 {
+                     AnimFrag.TargetBlendPoint_1 = RowData->BlendPoint_1;
+                     AnimFrag.TargetBlendPoint_2 = RowData->BlendPoint_2;
+                     AnimFrag.TransitionRate_1 = RowData->TransitionRate_1;
+                     AnimFrag.TransitionRate_2 = RowData->TransitionRate_2;
+                     AnimFrag.Resolution_1 = RowData->Resolution_1;
+                     AnimFrag.Resolution_2 = RowData->Resolution_2;
+                     AnimFrag.Sound = RowData->Sound;
+
+                 }
+             }
+         }
+         else if (AnimFrag.ISMAnimationDataTable)
+         {
+             // Resolve the target instance first; we only commit the state change once we
+             // can actually write to it.
+             int32 InstanceIndex = INDEX_NONE;
+             UInstancedStaticMeshComponent* TargetISM = nullptr;
+
+             // 1. Attempt: Via VisualFragment
+             if (VisualFrag.VisualInstances.Num() > 0)
+             {
+                 InstanceIndex = VisualFrag.VisualInstances[0].InstanceIndex;
+                 TargetISM = VisualFrag.VisualInstances[0].TargetISM.Get();
+             }
+
+             // 2. Attempt: Fallback to UnitBase
+             if (InstanceIndex == INDEX_NONE)
+             {
+                 if (AMassUnitBase* MassUnit = Cast<AMassUnitBase>(UnitBase))
+                 {
+                     InstanceIndex = MassUnit->InstanceIndex;
+                     TargetISM = MassUnit->ISMComponent;
+                 }
+             }
+
+             // The ISM is pre-sized to RequiredCustomDataFloats at creation. We must NOT call
+             // SetNumCustomDataFloats here: on a pooled/shared ISM it reallocates and zero-fills
+             // EVERY instance's custom data, wiping other units' animation state mid-play. If the
+             // target is missing or (defensively) still undersized, defer and retry next frame
+             // instead of latching a state whose data never got written.
+             if (TargetISM && InstanceIndex != INDEX_NONE && TargetISM->NumCustomDataFloats >= RequiredCustomDataFloats)
+             {
+                 // Exact row -> Idle fallback -> safe static pose (never leaves stale/zero data).
+                 bool bIdleRetreat = false;
+                 const FISMAnimationData* RowData = RTSResolveISMRow(
+                     AnimFrag.ISMAnimationDataTable, CurrentState, ShownDirection, &bIdleRetreat);
+
+                 // Several states share the same clip: Run/Chase/Patrol all use
+                 // the run frames, Idle/Pause/PatrolIdle the idle frames. When a unit switches
+                 // between such states, playback must NOT restart.
+                 // Otherwise the running state moves into the Prev slot, the Current slot starts over
+                 // with a fresh start time, and the material blends two phase-shifted
+                 // copies of the SAME animation against each other - visible as a stutter with a reset.
+                 // Same clip value and same frame range means: only the state name has
+                 // changed, so just update the state.
+                 // Compute the playback speed of the ATTACK CLIP from the attack duration.
+                 //
+                 // The attack state lasts AttackDuration seconds, then the
+                 // AttackStateProcessor switches to Pause. The clip from the table therefore almost never
+                 // matches: if it is shorter, PlayOnce holds the last frame and the unit
+                 // stands still (63 % of the attack duration for MonsterFly, 77 % for SiegeColossus);
+                 // if it is longer, it is cut off mid-motion. The matching speed can be computed directly
+                 // from frame count and duration - and it
+                 // stays correct when the attack duration is changed later.
+                 //
+                 // Only for ISM/Vertex and only for the attack: idle and walk loop without
+                 // a fixed duration, and the death clip is explicitly meant to hold its last frame.
+                 // The skeletal path already does the same for ContinuousAttack further below.
+                 float EffectivePlayRate = RowData
+                     ? RTSCoupledPlayRate(*RowData, CoupledGroundSpeed, RTSVisualMeshScale(VisualFrag, UnitBase))
+                     : 1.0f;
+                 if (RowData && AnimFrag.ClipDurationOverride > KINDA_SMALL_NUMBER)
+                 {
+                     // Mode clip with a fixed length (siege deploy = cast time of the ability).
+                     const float Frames = RowData->EndFrame - RowData->StartFrame;
+                     if (Frames > KINDA_SMALL_NUMBER)
+                     {
+                         EffectivePlayRate = Frames / (VATFrameRate * AnimFrag.ClipDurationOverride);
+                     }
+                 }
+                 else if (RowData
+                     && Stats.bPlayRateRunTimeCalculation
+                     && CurrentState == UnitData::Attack
+                     && Stats.AttackDuration > KINDA_SMALL_NUMBER)
+                 {
+                     const float Frames = RowData->EndFrame - RowData->StartFrame;
+                     if (Frames > KINDA_SMALL_NUMBER)
+                     {
+                         EffectivePlayRate = Frames / (VATFrameRate * Stats.AttackDuration);
+                     }
+                 }
+
+                 const bool bSameClip =
+                     RowData
+                     && AnimFrag.LastProcessedState != UnitData::None
+                     && FMath::IsNearlyEqual(RowData->StateCustomDataValue, AnimFrag.TargetStateCustomDataValue)
+                     && FMath::IsNearlyEqual(RowData->StartFrame, AnimFrag.CurrentStartFrame)
+                     && FMath::IsNearlyEqual(RowData->EndFrame, AnimFrag.CurrentEndFrame)
+                     && (RowData->NoSlideSpeed > KINDA_SMALL_NUMBER   // coupled: the rate follows below
+                         || FMath::IsNearlyEqual(EffectivePlayRate, AnimFrag.CurrentPlayRate));
+
+                 if (bSameClip)
+                 {
+                     // Only update the transition rate. Start time, Prev slot and BlendAlpha
+                     // stay untouched so the running animation continues undisturbed.
+                     AnimFrag.TransitionRate_1 = RowData->TransitionRate;
+                 }
+                 else
+                 {
+                     AnimFrag.PrevTargetStateCustomDataValue = AnimFrag.TargetStateCustomDataValue;
+                     AnimFrag.PrevStartTime = AnimFrag.CurrentStartTime;
+                     AnimFrag.PrevStartFrame = AnimFrag.CurrentStartFrame;
+                     AnimFrag.PrevEndFrame = AnimFrag.CurrentEndFrame;
+                     AnimFrag.PrevPlayRate = AnimFrag.CurrentPlayRate;
+
+                     if (RowData)
+                     {
+                         AnimFrag.TargetStateCustomDataValue = RowData->StateCustomDataValue;
+                         AnimFrag.TransitionRate_1 = RowData->TransitionRate;
+                         AnimFrag.CurrentStartFrame = RowData->StartFrame;
+                         AnimFrag.CurrentEndFrame = RowData->EndFrame;
+                         AnimFrag.CurrentPlayRate = EffectivePlayRate;
+                     }
+                     else
+                     {
+                         // No matching row and no Idle row: write an explicit, non-degenerate static
+                         // pose so the unit stays visible/animated instead of freezing on zero data.
+                         AnimFrag.TargetStateCustomDataValue = 0.0f;
+                         AnimFrag.TransitionRate_1 = 0.5f;
+                         AnimFrag.CurrentStartFrame = 0.0f;
+                         AnimFrag.CurrentEndFrame = 1.0f;
+                         AnimFrag.CurrentPlayRate = 1.0f;
+                     }
+                     AnimFrag.CurrentStartTime = CurrentWorldTime;
+                     AnimFrag.BlendAlpha = 0.0f;
+
+                     // On the VERY FIRST write there is no history: the Prev values
+                     // would be 0 and BlendAlpha 0, so the material would show 100% the
+                     // Prev slot with frames 0..0 - a still image. Without a previous animation there is
+                     // nothing to blend, so fade the current clip in fully right away.
+                     if (AnimFrag.LastProcessedState == UnitData::None)
+                     {
+                         AnimFrag.PrevTargetStateCustomDataValue = AnimFrag.TargetStateCustomDataValue;
+                         AnimFrag.PrevStartTime = AnimFrag.CurrentStartTime;
+                         AnimFrag.PrevStartFrame = AnimFrag.CurrentStartFrame;
+                         AnimFrag.PrevEndFrame = AnimFrag.CurrentEndFrame;
+                         AnimFrag.PrevPlayRate = AnimFrag.CurrentPlayRate;
+                         AnimFrag.BlendAlpha = 1.0f;
+                     }
+
+                     TargetISM->SetCustomDataValue(InstanceIndex, StateCustomDataIndex, AnimFrag.TargetStateCustomDataValue, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, TransitionRateCustomDataIndex, AnimFrag.TransitionRate_1, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, StartTimeCustomDataIndex, AnimFrag.CurrentStartTime, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, StartFrameCustomDataIndex, AnimFrag.CurrentStartFrame, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, EndFrameCustomDataIndex, AnimFrag.CurrentEndFrame, true);
+
+                     TargetISM->SetCustomDataValue(InstanceIndex, PrevStateCustomDataIndex, AnimFrag.PrevTargetStateCustomDataValue, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, PrevStartTimeCustomDataIndex, AnimFrag.PrevStartTime, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, PrevStartFrameCustomDataIndex, AnimFrag.PrevStartFrame, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, PrevEndFrameCustomDataIndex, AnimFrag.PrevEndFrame, true);
+
+                     TargetISM->SetCustomDataValue(InstanceIndex, BlendAlphaCustomDataIndex, AnimFrag.BlendAlpha, true);
+
+                     TargetISM->SetCustomDataValue(InstanceIndex, PlayRateCustomDataIndex, AnimFrag.CurrentPlayRate, true);
+                     TargetISM->SetCustomDataValue(InstanceIndex, PrevPlayRateCustomDataIndex, AnimFrag.PrevPlayRate, true);
+
+                     AnimFrag.LastWrittenISM = TargetISM;
+                     AnimFrag.LastWrittenInstanceIndex = InstanceIndex;
+                 }
+
+                 // Exactly ONCE per unit: the transition from "never written" to the
+                 // first real state. If this line is missing although the unit is in the
+                 // game, instance data was never written - the unit then stands on
+                 // frame 0 instead of showing its animation.
+             }
+             else
+             {
+                 // Target ISM not ready/undersized -> retry next frame (do not latch).
+                 bCommitted = false;
+             }
+         }
+         else
+         {
+             // The animation table is only attached to the fragment after Mass registration
+             // (UMassActorBindingComponent::InitializeMassEntityStatsFromOwner). If this
+             // processor ticks before that - on spawn and for units placed in the level the normal case -
+             // NEITHER branch applies. Without the following, the switch would still count as
+             // done: the very first state (usually Idle) would be swallowed, the instance data
+             // would stay 0 and the unit would stand on frame 0 until it happened to change
+             // state. So fetch the table here and leave the switch pending.
+             if (AMassUnitBase* MassUnit = Cast<AMassUnitBase>(UnitBase))
+             {
+                 AnimFrag.ISMAnimationDataTable = MassUnit->ISMAnimationDataTable;
+             }
+
+             // Only defer if there is anything to write at all - a unit
+             // with no table at all would otherwise run into this block every tick.
+             bCommitted = (AnimFrag.ISMAnimationDataTable == nullptr);
+
+         }
+
+         if (bCommitted)
+         {
+             AnimFrag.LastProcessedState = CurrentState;
+             AnimFrag.LastProcessedDirection = ShownDirection;
+         }
+    }
+
+    // 1b. Speed-coupled locomotion clip: the play rate follows the ground speed.
+    //
+    // The material plays frame = (Time - StartTime) * PlayRate * fps. Changing only the rate
+    // would jump the pose, so StartTime is moved such that the current frame stays where
+    // it is: (T - S_new) * R_new == (T - S_old) * R_old. Rewritten only when the rate changed
+    // by more than RTS.AnimSpeedCouplingStep - instance data updates are not free.
+    else if (!VisualFrag.bUseSkeletalMovement && AnimFrag.ISMAnimationDataTable
+         && CoupledGroundSpeed >= 0.f && CVarRTS_AnimSpeedCoupling.GetValueOnGameThread() != 0
+         && VisualFrag.VisualInstances.Num() > 0)
+    {
+         const FISMAnimationData* Row = RTSResolveISMRow(AnimFrag.ISMAnimationDataTable, CurrentState, ShownDirection);
+         UInstancedStaticMeshComponent* TargetISM = VisualFrag.VisualInstances[0].TargetISM.Get();
+         const int32 InstanceIndex = VisualFrag.VisualInstances[0].InstanceIndex;
+         if (Row && Row->NoSlideSpeed > KINDA_SMALL_NUMBER
+             && FMath::IsNearlyEqual(Row->StartFrame, AnimFrag.CurrentStartFrame)
+             && FMath::IsNearlyEqual(Row->EndFrame, AnimFrag.CurrentEndFrame)
+             && TargetISM && InstanceIndex != INDEX_NONE
+             && TargetISM->NumCustomDataFloats >= RequiredCustomDataFloats
+             && AnimFrag.CurrentPlayRate > KINDA_SMALL_NUMBER)
+         {
+             const float MeshScale = RTSVisualMeshScale(VisualFrag, UnitBase);
+             const float NewRate = RTSCoupledPlayRate(*Row, CoupledGroundSpeed, MeshScale);
+             const float OldRate = AnimFrag.CurrentPlayRate;
+             if (FMath::Abs(NewRate - OldRate) > OldRate * CVarRTS_AnimSpeedCouplingStep.GetValueOnGameThread())
+             {
+                 const float Elapsed = CurrentWorldTime - AnimFrag.CurrentStartTime;
+                 AnimFrag.CurrentStartTime = CurrentWorldTime - Elapsed * OldRate / NewRate;
+                 AnimFrag.CurrentPlayRate = NewRate;
+                 TargetISM->SetCustomDataValue(InstanceIndex, StartTimeCustomDataIndex, AnimFrag.CurrentStartTime, true);
+                 TargetISM->SetCustomDataValue(InstanceIndex, PlayRateCustomDataIndex, AnimFrag.CurrentPlayRate, true);
+
+                 if (CVarRTS_AnimSpeedDiag.GetValueOnGameThread() != 0 && RTSDiagIsSelected(UnitBase))
+                 {
+                 }
+             }
+         }
+    }
+
+            
+}
+

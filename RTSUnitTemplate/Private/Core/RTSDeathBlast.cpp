@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Core/RTSDeathBlast.h"
+#include "Core/RTSLog.h"
 
 #include "Characters/Unit/UnitBase.h"
 #include "Characters/Unit/BuildingBase.h"
@@ -245,18 +246,10 @@ void URTSDeathBlastSubsystem::Detonate(const FPendingBlast& Blast)
 		}
 
 		++Hits;
-		if (bDebug)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[DeathBlast]   hit %s team %d dist %.0f falloff %.2f damage %.1f weight %.1f"),
-				*Unit->GetName(), Unit->TeamId, Dist, Falloff, Damage, Weight);
-		}
 	}
 
 	if (bDebug)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[DeathBlast] %s at (%.0f,%.0f,%.0f) size %.2f radius %.0f (+%.0f footprint, half height %.0f) damage %.0f push %.0f -> %d hit, %.0f damage"),
-			Blast.Source.IsValid() ? *Blast.Source->GetName() : TEXT("(gone)"), Center.X, Center.Y, Center.Z, Blast.Size,
-			Radius, Blast.SourceRadius, Blast.SourceHalfHeight, CenterDamage, CenterPush, Hits, DamageSum);
 		DrawDebugCircle(World, Center + FVector(0.f, 0.f, 20.f - Blast.SourceHalfHeight), Radius + Blast.SourceRadius, 48, FColor::Orange, false, 3.f, 0, 8.f,
 			FVector(1.f, 0.f, 0.f), FVector(0.f, 1.f, 0.f), false);
 	}

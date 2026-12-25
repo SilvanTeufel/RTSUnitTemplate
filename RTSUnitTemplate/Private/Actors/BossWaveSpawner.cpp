@@ -1,6 +1,7 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "Actors/BossWaveSpawner.h"
+#include "Core/RTSLog.h"
 
 #include "Characters/Unit/UnitBase.h"
 #include "GameModes/RTSGameModeBase.h"
@@ -14,15 +15,15 @@ ABossWaveSpawner::ABossWaveSpawner()
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
 
-	// Ohne Wurzelkomponente hat der Aktor keine Position, und AActor::IsNetRelevantFor kann
-	// die Entfernung zum Betrachter nicht bestimmen. Das Netzwerk warnte deshalb in JEDEM
-	// Relevanztakt ("has no root component in AActor::IsNetRelevantFor") und flutete das Log.
-	// Der Spawner steht ohnehin fest an einem Punkt der Karte - eine leere Szenenkomponente
-	// als Wurzel genuegt und kostet nichts.
+	// Without a root component the actor has no position, and AActor::IsNetRelevantFor cannot
+	// determine the distance to the viewer. The network therefore warned in EVERY
+	// relevancy tick ("has no root component in AActor::IsNetRelevantFor") and flooded the log.
+	// The spawner stands at a fixed point of the map anyway - an empty scene component
+	// as root is enough and costs nothing.
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Wurzel"));
 
-	// Er spawnt Wellen fuer die ganze Karte, ist also fuer jeden Spieler relevant, unabhaengig
-	// davon wo seine Wurzel steht.
+	// It spawns waves for the whole map, so it is relevant for every player, regardless of
+	// where its root is.
 	bAlwaysRelevant = true;
 }
 
@@ -38,8 +39,6 @@ void ABossWaveSpawner::BeginPlay()
 
 	if (!HasAuthority() || !bEnabled || BossClasses.Num() == 0)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[BossWelle] inaktiv (Authority=%d Enabled=%d Klassen=%d)"),
-			HasAuthority() ? 1 : 0, bEnabled ? 1 : 0, BossClasses.Num());
 		return;
 	}
 
@@ -48,8 +47,6 @@ void ABossWaveSpawner::BeginPlay()
 	// A dead boss may be cleaned up long before its class comes again - note its level while it is there.
 	GetWorldTimerManager().SetTimer(LevelTimer, this, &ABossWaveSpawner::RememberEarnedLevels, 5.f, true);
 
-	UE_LOG(LogTemp, Log, TEXT("[BossWelle] bereit: erster Boss nach %.0f s, danach alle %.0f s, Stufe %d (+%d je Welle)"),
-		FirstWaveDelay, IntervalSeconds, StartLevel, LevelPerWave);
 }
 
 int32 ABossWaveSpawner::GetNextWaveLevel() const
@@ -72,26 +69,25 @@ void ABossWaveSpawner::SpawnWave()
 	ARTSGameModeBase* GameMode = Cast<ARTSGameModeBase>(GetWorld()->GetAuthGameMode());
 	if (!GameMode)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[BossWelle] kein RTSGameModeBase - Welle faellt aus"));
 		return;
 	}
 
-	const int32 Stufe = GetNextWaveLevel();
-	int32 Gesetzt = 0;
+	const int32 UnitLevel = GetNextWaveLevel();
+	int32 Set = 0;
 	RememberEarnedLevels();
 
 	for (int32 i = 0; i < FMath::Max(1, BossesPerWave); ++i)
 	{
-		TSubclassOf<AUnitBase> Klasse = BossClasses[NextBossIndex(i)];
-		if (!Klasse)
+		TSubclassOf<AUnitBase> Class = BossClasses[NextBossIndex(i)];
+		if (!Class)
 		{
 			continue;
 		}
 
-		// Ueber den GameMode spawnen, damit die Einheit in AllUnits landet - sonst sehen
-		// weder die Siegpruefung noch die Auswahl den Boss.
+		// Spawn via the GameMode so the unit ends up in AllUnits - otherwise
+		// neither the victory check nor the selection sees the boss.
 		FUnitSpawnParameter Parameter;
-		Parameter.UnitBaseClass = Klasse;
+		Parameter.UnitBaseClass = Class;
 		Parameter.UnitCount = 1;
 		Parameter.State = UnitData::PatrolRandom;
 		Parameter.StatePlaceholder = UnitData::PatrolRandom;
@@ -99,38 +95,38 @@ void ABossWaveSpawner::SpawnWave()
 		Parameter.TeamId = TeamId;
 		Parameter.CanBeSelected = false;
 
-		const FVector Streuung(FMath::FRandRange(-SpawnRadius, SpawnRadius),
+		const FVector Spread(FMath::FRandRange(-SpawnRadius, SpawnRadius),
 		                       FMath::FRandRange(-SpawnRadius, SpawnRadius), 0.f);
-		AUnitBase* Boss = GameMode->SpawnSingleUnit(Parameter, GetActorLocation() + Streuung,
+		AUnitBase* Boss = GameMode->SpawnSingleUnit(Parameter, GetActorLocation() + Spread,
 			nullptr, TeamId, nullptr);
 
 		if (Boss)
 		{
-			const int32* Earned = bKeepEarnedLevel ? EarnedLevels.Find(Klasse.Get()) : nullptr;
-			HebeAufStufe(Boss, FMath::Max(Stufe, Earned ? *Earned : 0));
+			const int32* Earned = bKeepEarnedLevel ? EarnedLevels.Find(Class.Get()) : nullptr;
+			RaiseToLevel(Boss, FMath::Max(UnitLevel, Earned ? *Earned : 0));
 			SpawnedBosses.Add(Boss);
-			++Gesetzt;
+			++Set;
 		}
 	}
 
-	// Begleiter derselben Welle - siehe EscortClasses. Sie bekommen die Stufe des Bosses, damit
-	// die Welle als Ganzes mitwaechst und nicht nur ihr Anfuehrer.
-	int32 Begleiter = 0;
+	// Companions of the same wave - see EscortClasses. They get the boss's level, so that
+	// the wave grows as a whole and not only its leader.
+	int32 Companion = 0;
 	if (EscortClasses.Num() > 0 && EscortsPerWave > 0)
 	{
-		const int32 Anzahl = FMath::Clamp(EscortsPerWave + WaveIndex * EscortsAddedPerWave,
+		const int32 ItemAmount = FMath::Clamp(EscortsPerWave + WaveIndex * EscortsAddedPerWave,
 			0, FMath::Max(0, MaxEscortsPerWave));
 
-		for (int32 i = 0; i < Anzahl; ++i)
+		for (int32 i = 0; i < ItemAmount; ++i)
 		{
-			TSubclassOf<AUnitBase> Klasse = EscortClasses[(WaveIndex + i) % EscortClasses.Num()];
-			if (!Klasse)
+			TSubclassOf<AUnitBase> Class = EscortClasses[(WaveIndex + i) % EscortClasses.Num()];
+			if (!Class)
 			{
 				continue;
 			}
 
 			FUnitSpawnParameter Parameter;
-			Parameter.UnitBaseClass = Klasse;
+			Parameter.UnitBaseClass = Class;
 			Parameter.UnitCount = 1;
 			Parameter.State = UnitData::PatrolRandom;
 			Parameter.StatePlaceholder = UnitData::PatrolRandom;
@@ -138,22 +134,20 @@ void ABossWaveSpawner::SpawnWave()
 			Parameter.TeamId = TeamId;
 			Parameter.CanBeSelected = false;
 
-			const FVector Streuung(FMath::FRandRange(-SpawnRadius, SpawnRadius),
+			const FVector Spread(FMath::FRandRange(-SpawnRadius, SpawnRadius),
 			                       FMath::FRandRange(-SpawnRadius, SpawnRadius), 0.f);
-			AUnitBase* Einheit = GameMode->SpawnSingleUnit(Parameter, GetActorLocation() + Streuung,
+			AUnitBase* UnitActor = GameMode->SpawnSingleUnit(Parameter, GetActorLocation() + Spread,
 				nullptr, TeamId, nullptr);
 
-			if (Einheit)
+			if (UnitActor)
 			{
-				HebeAufStufe(Einheit, Stufe);
-				++Begleiter;
+				RaiseToLevel(UnitActor, UnitLevel);
+				++Companion;
 			}
 		}
 	}
 
 	++WaveIndex;
-	UE_LOG(LogTemp, Warning, TEXT("[BossWelle] Welle %d: %d Boss(e) und %d Begleiter auf Stufe %d gesetzt (naechste Stufe %d)"),
-		WaveIndex, Gesetzt, Begleiter, Stufe, GetNextWaveLevel());
 }
 
 int32 ABossWaveSpawner::NextBossIndex(int32 Slot)
@@ -162,8 +156,8 @@ int32 ABossWaveSpawner::NextBossIndex(int32 Slot)
 	{
 		return (WaveIndex + Slot) % BossClasses.Num();
 	}
-	// Mischbeutel: jeder Boss genau einmal pro Durchgang - und an der Durchgangsgrenze nicht
-	// derselbe zweimal hintereinander.
+	// Shuffle bag: each boss exactly once per pass - and at the pass boundary not the
+	// same one twice in a row.
 	if (BossOrder.Num() == 0)
 	{
 		for (int32 Idx = 0; Idx < BossClasses.Num(); ++Idx)
@@ -199,31 +193,29 @@ void ABossWaveSpawner::RememberEarnedLevels()
 	}
 }
 
-void ABossWaveSpawner::HebeAufStufe(AUnitBase* Einheit, int32 Zielstufe) const
+void ABossWaveSpawner::RaiseToLevel(AUnitBase* UnitActor, int32 TargetLevel) const
 {
-	if (!Einheit)
+	if (!UnitActor)
 	{
 		return;
 	}
 
-	// LevelUp() steigt nur, wenn genug Erfahrung da ist, und zieht sie danach wieder ab.
-	// Deshalb vor jedem Schritt auffuellen; AutoLevelUp investiert die Talentpunkte gleich mit,
-	// sonst waere der Boss zwar hochstufig, aber nicht staerker.
-	int32 Schritte = 0;
-	while (Einheit->LevelData.CharacterLevel < Zielstufe && Schritte < 500)
+	// LevelUp() only advances if there is enough experience, and subtracts it afterwards.
+	// Therefore refill before every step; AutoLevelUp also invests the talent points,
+	// otherwise the boss would be high level but not stronger.
+	int32 Steps = 0;
+	while (UnitActor->LevelData.CharacterLevel < TargetLevel && Steps < 500)
 	{
-		Einheit->LevelData.Experience =
-			Einheit->LevelUpData.ExperiencePerLevel * (Einheit->LevelData.CharacterLevel + 1) + 1;
-		const int32 Vorher = Einheit->LevelData.CharacterLevel;
-		Einheit->AutoLevelUp();
-		if (Einheit->LevelData.CharacterLevel == Vorher)
+		UnitActor->LevelData.Experience =
+			UnitActor->LevelUpData.ExperiencePerLevel * (UnitActor->LevelData.CharacterLevel + 1) + 1;
+		const int32 PreviousValue = UnitActor->LevelData.CharacterLevel;
+		UnitActor->AutoLevelUp();
+		if (UnitActor->LevelData.CharacterLevel == PreviousValue)
 		{
-			// MaxCharacterLevel erreicht - weitere Versuche wuerden nur laufen.
+			// MaxCharacterLevel reached - further attempts would only spin.
 			break;
 		}
-		++Schritte;
+		++Steps;
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("[BossWelle] %s auf Stufe %d (Ziel %d)"),
-		*Einheit->GetName(), Einheit->LevelData.CharacterLevel, Zielstufe);
 }

@@ -94,35 +94,35 @@ public:
 	void SetAttributeHealth(float NewHealth);
 
 	/**
-	 * Meldet das Ueberschreiten der 25-%- und 50-%-Schwelle an die Einheit.
+	 * Reports crossing the 25 % and 50 % thresholds to the unit.
 	 *
-	 * Sitzt bewusst HIER und nicht an den einzelnen Aufrufern: gemessen am 20.09.2026 lief die
-	 * Erkennung nur in AUnitBase::SetHealth und in PostGameplayEffectExecute, waehrend die
-	 * Regeneration (ALevelUnit::Tick) den Wert direkt ueber SetAttributeHealth anhebt. Dadurch
-	 * feuerte der Weg nach OBEN praktisch nie - im Log ueberschritt derselbe WallTower die
-	 * 50 % neunzehnmal nach unten und kein einziges Mal nach oben. Sichtbare Folge: der
-	 * Schadensrauch ging an und nie wieder aus.
+	 * Deliberately sits HERE and not at the individual callers: measured on 20.09.2026 the
+	 * detection ran only in AUnitBase::SetHealth and in PostGameplayEffectExecute, while
+	 * regeneration (ALevelUnit::Tick) raises the value directly via SetAttributeHealth. As a result
+	 * the UPWARD path practically never fired - in the log the same WallTower crossed the
+	 * 50 % downward nineteen times and not once upward. Visible consequence: the
+	 * damage smoke turned on and never off again.
 	 */
 	void FireHealthThresholdEvents(float OldHealth, float NewHealth);
 
 	/**
-	 * Faengt ALLE Aenderungen des Attributwerts ab, auch die aus der GAS-Aggregation.
+	 * Intercepts ALL changes of the attribute value, including those from GAS aggregation.
 	 *
-	 * Noetig, weil `SetAttributeHealth` nur EIN Weg ist. Gameplay-Effekte mit Modifikatoren
-	 * rechnen `CurrentValue` neu, ohne den Setter zu rufen - das Schwellenereignis blieb dann
-	 * aus, und genau das ist die Erklaerung fuer "der Rauch geht MANCHMAL nicht aus".
+	 * Needed because `SetAttributeHealth` is only ONE path. Gameplay effects with modifiers
+	 * recompute `CurrentValue` without calling the setter - the threshold event then did not
+	 * happen, and exactly that is the explanation for "the smoke SOMETIMES does not go out".
 	 *
-	 * Doppelte Meldungen sind unschaedlich: FireHealthThresholdEvents rechnet vom gemerkten
-	 * Vorwert aus, ein zweiter Aufruf sieht deshalb keine Aenderung mehr.
+	 * Duplicate reports are harmless: FireHealthThresholdEvents computes from the remembered
+	 * previous value, so a second call sees no change anymore.
 	 */
 	virtual void PostAttributeChange(const FGameplayAttribute& Attribute, float OldValue, float NewValue) override;
 
 private:
 	/**
-	 * Zuletzt gemeldeter Gesundheitswert. Negativ = noch nie gemeldet.
+	 * Last reported health value. Negative = never reported yet.
 	 *
-	 * Der Bezugspunkt der Schwellenpruefung. Wuerde stattdessen der jeweils uebergebene
-	 * Vorwert benutzt, meldeten zwei Pfade dieselbe Ueberschreitung doppelt.
+	 * The reference point of the threshold check. If the previous value passed in each time
+	 * were used instead, two paths would report the same crossing twice.
 	 */
 	float LastThresholdHealth = -1.f;
 
