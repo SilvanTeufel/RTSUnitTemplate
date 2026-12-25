@@ -149,21 +149,21 @@ private:
 	TMap<FSoftObjectPath, FRandomRowDeck> RandomRowDecks;
 
 	/**
-	 * Alle Quellen, die seit der letzten Ruhephase eine Story eingereiht haben.
-	 *
-	 * OnStoryFinished ging bisher NUR an CurrentItem.TriggeringSource. Wer die Musik beim
-	 * Ausloesen leiser dreht (BP_StoryTriggerActor_AH ruft SaveAndLowerVolume) und auf
-	 * OnStoryFinished wartet, um sie zurueckzudrehen, blieb damit stumm, sobald zwischendurch
-	 * eine andere Quelle die aktive wurde - die Musik blieb bis zum Levelwechsel leise.
-	 *
-	 * Deshalb wird jede einreihende Quelle gemerkt und beim Leerlaufen der Warteschlange
-	 * benachrichtigt. RestoreVolume ist idempotent (bVolumeLowered), doppelte Meldungen
-	 * schaden also nicht.
-	 */
-	TArray<TWeakObjectPtr<UObject>> QuellenSeitRuhe;
+	  * All sources that have queued a story since the last idle phase.
+	  *
+	  * OnStoryFinished previously went ONLY to CurrentItem.TriggeringSource. Whoever turns the
+	  * music down on triggering (BP_StoryTriggerActor_AH calls SaveAndLowerVolume) and waits for
+	  * OnStoryFinished to turn it back up was left without it as soon as another source became
+	  * active in between - the music stayed quiet until the level change.
+	  *
+	  * Therefore every queueing source is remembered and notified when the queue runs
+	  * empty. RestoreVolume is idempotent (bVolumeLowered), so duplicate notifications
+	  * do no harm.
+	  */
+	TArray<TWeakObjectPtr<UObject>> SourcesSinceIdle;
 
-	/** Meldet allen gemerkten Quellen das Ende und leert die Liste. */
-	void StoryEndeAnAlleMelden();
+	/** Reports the end to all remembered sources and empties the list. */
+	void ReportStoryEndToAll();
 
 	float GlobalSoundMultiplier = 1.0f;
 	float DefaultSoundVolume = 1.0f;
@@ -202,7 +202,7 @@ private:
 	void TryPlayNext();
 	/** Popups turned off: drops what is waiting and, unless a story is still showing, reports the end next tick. */
 	void SkipDisabledStories();
-	/** Ende der Pause zwischen zwei Storys: gibt den Pausen-Timer frei, dann TryPlayNext. */
+	/** End of the pause between two stories: releases the pause timer, then TryPlayNext. */
 	void OnNextStoryDelayFinished();
 	void OnActiveLifetimeFinished();
 };

@@ -6,7 +6,7 @@
 #include "GameFramework/SaveGame.h"
 #include "SurvivalScoreSubsystem.generated.h"
 
-/** Ein Eintrag der Bestenliste. */
+/** One entry of the leaderboard. */
 USTRUCT(BlueprintType)
 struct FSurvivalScoreEntry
 {
@@ -15,20 +15,20 @@ struct FSurvivalScoreEntry
 	UPROPERTY(BlueprintReadWrite, Category = "RTSUnitTemplate|Survival")
 	FString PlayerName;
 
-	/** Ueberlebte Zeit in Sekunden. */
+	/** Survived time in seconds. */
 	UPROPERTY(BlueprintReadWrite, Category = "RTSUnitTemplate|Survival")
 	float Seconds = 0.f;
 
-	/** Erreichte Bosswelle. */
+	/** Boss wave reached. */
 	UPROPERTY(BlueprintReadWrite, Category = "RTSUnitTemplate|Survival")
 	int32 Waves = 0;
 
-	/** Unixzeit des Laufs. */
+	/** Unix time of the run. */
 	UPROPERTY(BlueprintReadWrite, Category = "RTSUnitTemplate|Survival")
 	int64 UnixTime = 0;
 };
 
-/** Speicherobjekt der Bestenliste - je Karte eine Liste. */
+/** Save object of the leaderboard - one list per map. */
 UCLASS()
 class RTSUNITTEMPLATE_API USurvivalScoreSave : public USaveGame
 {
@@ -40,11 +40,11 @@ public:
 };
 
 /**
- * Haelt die Bestzeiten des Endlos-Survival fest.
+ * Keeps track of the best times of endless survival.
  *
- * Lokal wird immer gespeichert, damit die Liste ohne Netz funktioniert. Zusaetzlich laesst
- * sich die Zeit als EOS-Statistik melden; die eigentliche Rangliste entsteht dann im
- * Epic-Portal aus dieser Statistik (dort muss ein Leaderboard auf denselben Namen zeigen).
+ * Always saved locally so the list works without network. Additionally the
+ * time can be reported as an EOS stat; the actual ranking then arises in the
+ * Epic portal from this stat (a leaderboard there has to point to the same name).
  */
 UCLASS()
 class RTSUNITTEMPLATE_API USurvivalScoreSubsystem : public UGameInstanceSubsystem
@@ -53,44 +53,44 @@ class RTSUNITTEMPLATE_API USurvivalScoreSubsystem : public UGameInstanceSubsyste
 
 public:
 	/**
-	 * Merkt sich einen Lauf, der NICHT in die Bestenliste gehoert (leichter Schwierigkeitsgrad).
-	 * Der Endbildschirm zeigt dann nur diese Zeit statt der Liste (GetScoreboardText).
+	 * Remembers a run that does NOT belong in the leaderboard (easy difficulty).
+	 * The end screen then shows only this time instead of the list (GetScoreboardText).
 	 */
 	void SetUnrankedRun(const FString& MapName, float Seconds, int32 Waves, const FText& Difficulty);
 
-	/** Traegt einen Lauf ein und gibt zurueck, ob es eine neue Bestzeit war. */
+	/** Enters a run and returns whether it was a new best time. */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Survival")
 	bool SubmitScore(const FString& MapName, const FString& PlayerName, float Seconds, int32 Waves);
 
 	/**
-	 * Der letzte gewertete Lauf auf der Karte dieser Welt war eine neue Bestzeit (SubmitScore). Der Endbildschirm
-	 * feiert ihn (UWinLoseWidget). OutPreviousBest = 0, wenn es der erste Lauf auf der Karte war.
+	 * The last ranked run on this world's map was a new best time (SubmitScore). The end screen
+	 * celebrates it (UWinLoseWidget). OutPreviousBest = 0 if it was the first run on the map.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Survival", meta = (WorldContext = "WorldContextObject"))
 	static bool WasNewHighscore(const UObject* WorldContextObject, float& OutSeconds, float& OutPreviousBest, int32& OutWaves);
 
-	/** Liefert die Bestenliste einer Karte, absteigend nach Zeit. */
+	/** Returns the leaderboard of a map, descending by time. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "RTSUnitTemplate|Survival")
 	TArray<FSurvivalScoreEntry> GetScores(const FString& MapName, int32 MaxEntries = 10) const;
 
-	/** Beste Zeit einer Karte in Sekunden (0, wenn noch nichts eingetragen ist). */
+	/** Best time of a map in seconds (0 if nothing has been entered yet). */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "RTSUnitTemplate|Survival")
 	float GetBestSeconds(const FString& MapName) const;
 
-	/** "1h 23m 45s" - fuer die Anzeige im HUD. */
+	/** "1h 23m 45s" - for display in the HUD. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "RTSUnitTemplate|Survival")
 	static FString FormatSeconds(float Seconds);
 
 	/**
-	 * Fertiger Anzeigetext der Bestenliste ("1. Name - 1h 02m 30s (Welle 12)").
-	 * Statisch mit WorldContext, damit ein Widget ihn in einem Knoten holen kann; der
-	 * Kartenname wird selbst ermittelt und um das PIE-Praefix bereinigt.
+	 * Ready-made display text of the leaderboard ("1. Name - 1h 02m 30s (Welle 12)").
+	 * Static with WorldContext so a widget can get it in one node; the
+	 * map name is determined itself and stripped of the PIE prefix.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Survival",
 		meta = (WorldContext = "WorldContextObject"))
 	static FString GetScoreboardText(const UObject* WorldContextObject, int32 MaxEntries = 5);
 
-	/** Name der EOS-Statistik, unter der die Zeit gemeldet wird. */
+	/** Name of the EOS stat under which the time is reported. */
 	UPROPERTY(BlueprintReadWrite, Category = "RTSUnitTemplate|Survival")
 	FString EosStatName = TEXT("SurvivalSeconds");
 
@@ -100,29 +100,29 @@ public:
 	 */
 	bool GetLastRun(FString& OutMap, float& OutSeconds, int32& OutWaves, bool& bOutRanked) const;
 
-	/** Wie viele Eintraege je Karte aufgehoben werden. */
+	/** How many entries are kept per map. */
 	UPROPERTY(BlueprintReadWrite, Category = "RTSUnitTemplate|Survival")
 	int32 MaxStoredPerMap = 25;
 
 private:
 	static const TCHAR* SlotName() { return TEXT("SurvivalScores"); }
 
-	// Der letzte nicht gewertete Lauf (Karte leer = der letzte Lauf war gewertet).
+	// The last unranked run (map empty = the last run was ranked).
 	FString UnrankedMap;
 	float UnrankedSeconds = 0.f;
 	int32 UnrankedWaves = 0;
 	FText UnrankedDifficulty;
-	// Der letzte beendete Lauf ueberhaupt (fuer GetLastRun).
+	// The last finished run at all (for GetLastRun).
 	FString LastRunMap;
 	float LastRunSeconds = 0.f;
 	int32 LastRunWaves = 0;
 	bool bLastRunRanked = false;
-	// Die letzte neue Bestzeit (Karte leer = der letzte Lauf war keine).
+	// The last new best time (map empty = the last run was none).
 	FString HighscoreMap;
 	float HighscoreSeconds = 0.f;
 	float HighscorePrevious = 0.f;
 	int32 HighscoreWaves = 0;
 
-	TArray<FSurvivalScoreEntry> LadeListe(const FString& MapName) const;
-	void SpeichereListe(const FString& MapName, const TArray<FSurvivalScoreEntry>& Liste) const;
+	TArray<FSurvivalScoreEntry> LoadList(const FString& MapName) const;
+	void SaveList(const FString& MapName, const TArray<FSurvivalScoreEntry>& List) const;
 };

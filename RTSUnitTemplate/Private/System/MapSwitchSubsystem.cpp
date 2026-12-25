@@ -10,16 +10,16 @@ FString UMapSwitchSubsystem::NormalizeMapKey(const FString& MapIdentifier) const
         return FString();
     }
 
-    // 1) Versuche, aus einem Long-Package-Namen den Asset-Namen zu gewinnen
+    // 1) Try to get the asset name from a long package name
     FString AssetName = FPackageName::GetLongPackageAssetName(MapIdentifier);
 
-    // 2) Fallback: nutze Basename (funktioniert auch für Pfade und einfache Namen)
+    // 2) Fallback: use the basename (also works for paths and simple names)
     if (AssetName.IsEmpty())
     {
         AssetName = FPaths::GetBaseFilename(MapIdentifier);
     }
 
-    // 3) Entferne PIE-Präfix "UEDPIE_<n>_" falls vorhanden
+    // 3) Remove the PIE prefix "UEDPIE_<n>_" if present
     if (AssetName.StartsWith(TEXT("UEDPIE_")))
     {
         const int32 FirstUnderscore = AssetName.Find(TEXT("_"));

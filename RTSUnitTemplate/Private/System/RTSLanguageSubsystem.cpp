@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "System/RTSLanguageSubsystem.h"
+#include "Core/RTSLog.h"
 #include "Internationalization/Internationalization.h"
 #include "Internationalization/TextLocalizationManager.h"
 #include "Misc/ConfigCacheIni.h"
@@ -24,7 +25,6 @@ static FAutoConsoleCommand GRTSFontFallbackCmd(
 		UFontFace* Face = Args.Num() >= 2 ? LoadObject<UFontFace>(nullptr, *Args[1]) : nullptr;
 		if (!Font || !Face)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("[Language] SetFontFallback: font or face not found"));
 			return;
 		}
 		Font->Modify();
@@ -37,7 +37,6 @@ static FAutoConsoleCommand GRTSFontFallbackCmd(
 		{
 			FSlateApplication::Get().GetRenderer()->FlushFontCache(TEXT("rts.Language.SetFontFallback"));
 		}
-		UE_LOG(LogTemp, Log, TEXT("[Language] %s: fallback typeface = %s"), *Font->GetPathName(), *Face->GetPathName());
 	}));
 #endif
 
@@ -102,7 +101,6 @@ void URTSLanguageSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	CurrentCulture = GetSavedLanguage();
 	ApplyCulture(CurrentCulture);
-	UE_LOG(LogTemp, Log, TEXT("[Language] %s"), *CurrentCulture);
 }
 
 void URTSLanguageSubsystem::Deinitialize()
@@ -125,7 +123,6 @@ void URTSLanguageSubsystem::SetLanguage(const FString& Culture)
 	}
 	if (!bKnown)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Language] unknown language '%s'"), *Culture);
 		return;
 	}
 	CurrentCulture = Culture;
@@ -135,5 +132,4 @@ void URTSLanguageSubsystem::SetLanguage(const FString& Culture)
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 	ApplyCulture(Culture);
-	UE_LOG(LogTemp, Log, TEXT("[Language] switched to %s"), *Culture);
 }

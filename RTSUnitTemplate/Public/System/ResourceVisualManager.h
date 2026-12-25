@@ -23,8 +23,8 @@ struct FMeshMaterialKey
     UPROPERTY()
     bool bCastShadow = true;
 
-    // Teil des Schluessels, weil zwei Vorlagen mit gleichem Mesh und Material sich hierin
-    // unterscheiden duerfen - sonst erbte die zweite stillschweigend die Einstellung der ersten.
+    // Part of the key, because two templates with the same mesh and material may differ
+    // here - otherwise the second would silently inherit the first one's setting.
     UPROPERTY()
     bool bReceivesDecals = true;
 
@@ -54,9 +54,9 @@ public:
     UFUNCTION(Category = "RTS|Resources")
     void RemoveResource(FMassEntityHandle Entity);
 
-    // Ressourcen werfen KEINEN echten Schatten mehr: Schatten kommen ueber
-    // MaterialDrivenShadows (ein Draw-Call fuer alles). Ein echter Schlagschatten nur an der
-    // getragenen Ressource sah aus, als wuerfe die Ressource Schatten und die Einheit nicht.
+    // Resources no longer cast a real shadow: shadows come via
+    // MaterialDrivenShadows (one draw call for everything). A real cast shadow only on the
+    // carried resource looked as if the resource cast a shadow and the unit did not.
     UInstancedStaticMeshComponent* GetOrCreateISM(UStaticMesh* Mesh, UMaterialInterface* Material = nullptr, bool bCastShadow = false);
 
 protected:

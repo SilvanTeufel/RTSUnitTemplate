@@ -1,5 +1,5 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Subsystems/ResourceVisualManager.h"
+#include "System/ResourceVisualManager.h"
 #include "MassActorSubsystem.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
@@ -152,7 +152,7 @@ void UResourceVisualManager::AssignResource(FMassEntityHandle Entity, EResourceT
     FMeshMaterialKey Key;
     Key.Mesh = SelectedMesh;
     Key.Material = SelectedMaterial;
-    Key.bCastShadow = false; // muss zum Vorgabewert von GetOrCreateISM passen, sonst greift der FreeIndexPool nicht
+    Key.bCastShadow = false; // must match the default of GetOrCreateISM, otherwise the FreeIndexPool does not apply
 
     int32 NewIndex = INDEX_NONE;
     if (FreeIndexPool.Contains(Key) && FreeIndexPool[Key].Num() > 0)

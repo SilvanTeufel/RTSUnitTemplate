@@ -1,11 +1,12 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "System/AutoAbilitySubsystem.h"
+#include "Core/RTSLog.h"
 #include "Characters/Unit/UnitBase.h"
 #include "GAS/AttributeSetBase.h"
 #include "GameStates/UpgradeGameState.h"
 #include "GameModes/RTSGameModeBase.h"
-#include "GameModes/StartLoadoutComponent.h"
+#include "Components/StartLoadoutComponent.h"
 #include "Engine/DataTable.h"
 #include "EngineUtils.h"
 #include "TimerManager.h"
@@ -212,8 +213,6 @@ bool UAutoAbilitySubsystem::TryFire(AUnitBase* Unit, FUnitEntry& Entry, FAbility
 	}
 	State.ReadyAt = Now + CDO->Cooldown * State.CooldownMultiplier;
 	PublishStatus(Unit, Entry);
-	UE_LOG(LogTemp, Log, TEXT("[AutoAbility] %s (team %d) -> %s, next in %.1f s%s."), *Unit->GetName(), Unit->TeamId, *CDO->GetClass()->GetName(),
-		CDO->Cooldown * State.CooldownMultiplier, State.CooldownMultiplier < 0.999f ? TEXT(" (halved)") : TEXT(""));
 	return true;
 }
 
@@ -307,8 +306,6 @@ bool UAutoAbilitySubsystem::SyncLevelAbilities(AUnitBase* Unit, int32 Milestones
 		State.Ability = Fresh[FMath::RandRange(0, Fresh.Num() - 1)];
 		State.bFromLevel = true;
 		State.CooldownMultiplier = GameState ? GameState->GetAutoAbilityCooldownMultiplier(Unit->TeamId, State.Ability) : 1.f;
-		UE_LOG(LogTemp, Log, TEXT("[AutoAbility] %s (team %d) level %d: new auto ability %s."), *Unit->GetName(), Unit->TeamId,
-			Unit->LevelData.CharacterLevel, *State.Ability->GetName());
 	}
 	PublishStatus(Unit, *Entry);
 	return true;

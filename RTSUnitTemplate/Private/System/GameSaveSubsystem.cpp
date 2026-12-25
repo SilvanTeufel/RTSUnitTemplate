@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "System/GameSaveSubsystem.h"
+#include "Core/RTSLog.h"
 #include "GameStates/UpgradeGameState.h"
 #include "HAL/FileManager.h"
 #include "Save/RTSSaveGame.h"
@@ -39,12 +40,12 @@ void UGameSaveSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
 
-    // Die Freischaltungen erst holen, wenn die erste Karte steht.
+    // Only fetch the unlocks once the first map is up.
     //
-    // Hier direkt geht es nicht: waehrend Initialize() laufen die uebrigen
-    // GameInstance-Subsysteme unter Umstaenden noch gar nicht, und ohne UMapSwitchSubsystem
-    // gaebe es nichts, wohin der Zustand geschrieben werden koennte. PostLoadMapWithWorld
-    // feuert dagegen sicher danach - und das Menue ist die erste Karte, die geladen wird.
+    // It cannot be done directly here: during Initialize() the other
+    // GameInstance subsystems may not be running yet, and without UMapSwitchSubsystem
+    // there would be nowhere to write the state to. PostLoadMapWithWorld,
+    // however, reliably fires afterwards - and the menu is the first map loaded.
     FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UGameSaveSubsystem::OnPostLoadMapWithWorld);
 }
 
@@ -74,10 +75,10 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
     // Map
     Save->SavedMapLongPackageName = World->GetOutermost()->GetName();
 
-    // Zeitstempel
+    // Timestamp
     Save->SavedUnixTimeSeconds = FDateTime::UtcNow().ToUnixTimestamp();
 
-    // Kamera (Spieler 0)
+    // Camera (player 0)
     if (APlayerController* PC = UGameplayStatics::GetPlayerController(World, 0))
     {
         if (APawn* Pawn = PC->GetPawn())
@@ -87,7 +88,7 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
         }
     }
 
-    // MapSwitch-Status exportieren
+    // Export MapSwitch state
     if (UGameInstance* GI = GetGameInstance())
     {
         if (UMapSwitchSubsystem* MapSub = GI->GetSubsystem<UMapSwitchSubsystem>())
@@ -107,7 +108,7 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
         }
     }
 
-    // Einheiten sammeln
+    // Gather units
     for (TActorIterator<AUnitBase> It(World); It; ++It)
     {
         AUnitBase* Unit = *It;
@@ -115,12 +116,12 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
 
         FUnitSaveData Data;
         Data.ActorName = Unit->GetName();
-        // Klasse der Einheit speichern
+        // Save the unit's class
         Data.UnitClassPath = FSoftClassPath(Unit->GetClass());
-        // Team und Selektierbarkeit speichern
+        // Save team and selectability
         Data.TeamId = Unit->TeamId;
         Data.bIsSelectable = Unit->CanBeSelected;
-        // Zustand speichern
+        // Save state
         Data.UnitState = Unit->GetUnitState();
         Data.UnitStatePlaceholder = Unit->UnitStatePlaceholder;
         Data.Location = Unit->GetMassActorLocation();
@@ -160,15 +161,15 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
             Entry.SpawnParameter = Summoned.SpawnParameter;
         }
 
-        // Wenn ALevelUnit: UnitIndex, Level- und Attributsdaten direkt mitspeichern
+        // If ALevelUnit: save UnitIndex, level and attribute data directly as well
         if (ALevelUnit* LevelUnit = Cast<ALevelUnit>(Unit))
         {
             Data.UnitIndex = LevelUnit->UnitIndex;
-            // Level-Daten
+            // Level data
             Data.LevelData = LevelUnit->LevelData;
             Data.LevelUpData = LevelUnit->LevelUpData;
 
-            // Attribute-Daten auslesen
+            // Read attribute data
             if (LevelUnit->Attributes)
             {
                 UAttributeSetBase* Attr = LevelUnit->Attributes;
@@ -212,7 +213,7 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
                 Data.AttributeTreeNodes.Add(NodeSave);
             }
 
-            // Der Vorrat steht nicht mehr hier, sondern einmal je Team weiter unten.
+            // The stock is no longer stored here but once per team further down.
         }
 
         // Ability states (owner-level toggles) for this unit
@@ -255,7 +256,7 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
         Save->Units.Add(MoveTemp(Data));
     }
 
-    // WorkAreas sammeln
+    // Gather WorkAreas
     Save->WorkAreas.Empty();
     for (TActorIterator<AWorkArea> ItWA(World); ItWA; ++ItWA)
     {
@@ -298,8 +299,8 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
         Save->TeamResources = ResourceGM->TeamResources;
     }
 
-    // Fortschritt der Siegbedingungen (02.09.2026). Fehlte bisher komplett: nach dem Laden
-    // stand wieder der erste Abschnitt an und alle Zaehler auf null.
+    // Progress of the win conditions (02.09.2026). Was completely missing: after loading,
+    // the first stage was up again and all counters at zero.
     for (TActorIterator<AWinLoseConfigActor> It(World); It; ++It)
     {
         AWinLoseConfigActor* Config = *It;
@@ -313,9 +314,9 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
         Save->WinLoseStates.Add(MoveTemp(S));
     }
 
-    // Attributbaum je Team mitschreiben. Seit dem 20.09.2026 liegt der Vorrat dort und nicht
-    // mehr bei den Einheiten; ohne diesen Block waere der gesamte Baumfortschritt nach dem
-    // Laden verloren.
+    // Also write the attribute tree per team. Since 20.09.2026 the stock lives there and no
+    // longer on the units; without this block the whole tree progress would be lost
+    // after loading.
     if (const AUpgradeGameState* UpgradeState = World->GetGameState<AUpgradeGameState>())
     {
         for (int32 TeamIndex = 0; TeamIndex < UpgradeState->TeamAttributeTrees.Num(); ++TeamIndex)
@@ -323,7 +324,7 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
             const FTeamAttributeTree& Tree = UpgradeState->TeamAttributeTrees[TeamIndex];
 
             FTeamAttributeTreeSaveData TreeSave;
-            TreeSave.TeamId = TeamIndex + 1;  // Indizierung wie im GameState: TeamIndex = TeamId - 1
+            TreeSave.TeamId = TeamIndex + 1;  // Indexing as in the GameState: TeamIndex = TeamId - 1
             TreeSave.AvailablePoints = Tree.AvailablePoints;
             TreeSave.UsedPoints = Tree.UsedPoints;
             for (const FAttributeTreeNodeState& Node : Tree.Nodes)
@@ -335,8 +336,8 @@ void UGameSaveSubsystem::SaveCurrentGame(const FString& SlotName)
         }
     }
 
-    // Verstrichene Spielzeit mitschreiben, damit Zeitziele und der Talentpunkt-Takt nach dem
-    // Laden nicht von vorn beginnen.
+    // Also write the elapsed game time, so time goals and the talent point tick do not
+    // start over after loading.
     Save->SavedGameTimeSeconds = World->GetTimeSeconds();
 
     UGameplayStatics::SaveGameToSlot(Save, SlotName, 0);
@@ -362,13 +363,13 @@ void UGameSaveSubsystem::LoadGameFromSlot(const FString& SlotName)
     const FString CurrentLongName = World->GetOutermost()->GetName();
     if (!Save->SavedMapLongPackageName.IsEmpty() && Save->SavedMapLongPackageName != CurrentLongName)
     {
-        // Zu gespeicherter Map reisen; danach wird OnPostLoadMapWithWorld aufgerufen.
+        // Travel to the saved map; OnPostLoadMapWithWorld is called afterwards.
         FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UGameSaveSubsystem::OnPostLoadMapWithWorld);
         UGameplayStatics::OpenLevel(World, FName(*Save->SavedMapLongPackageName));
     }
     else
     {
-        // Gleiche Map, direkt anwenden
+        // Same map, apply directly
         ApplyLoadedData(World, Save);
         PendingLoadedSave = nullptr;
         PendingSlotName.Reset();
@@ -400,9 +401,9 @@ void UGameSaveSubsystem::OnPostLoadMapWithWorld(UWorld* LoadedWorld)
     }
     else
     {
-        // Kein angefordertes Laden - also der ganz normale Programmstart ins Menue.
-        // Nur die Freischaltungen holen, sonst nichts. Bei einem echten Ladevorgang oben
-        // waere das doppelt: ApplyLoadedData bringt sie ohnehin mit.
+        // No load requested - i.e. the perfectly normal program start into the menu.
+        // Only fetch the unlocks, nothing else. For a real load above
+        // this would be redundant: ApplyLoadedData brings them along anyway.
         RestoreUnlocksFromLatestSave();
     }
 
@@ -434,7 +435,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
 {
     if (!LoadedWorld || !SaveData) return;
 
-    // MapSwitch-Status importieren
+    // Import MapSwitch state
     if (UGameInstance* GI = GetGameInstance())
     {
         if (UMapSwitchSubsystem* MapSub = GI->GetSubsystem<UMapSwitchSubsystem>())
@@ -463,8 +464,8 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
         }
     }
 
-    // Attributbaum je Team zurueckspielen. Leer bei Spielstaenden von vor dem 20.09.2026 -
-    // dann bleibt der Baum leer, statt mit halben Daten zu starten.
+    // Replay the attribute tree per team. Empty for savegames from before 20.09.2026 -
+    // then the tree stays empty instead of starting with half data.
     if (SaveData->TeamAttributeTrees.Num() > 0)
     {
         if (AUpgradeGameState* UpgradeState = LoadedWorld->GetGameState<AUpgradeGameState>())
@@ -474,8 +475,8 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
                 UpgradeState->ResetTeamAttributeTree(TreeSave.TeamId);
                 UpgradeState->GrantTeamAttributeTreePoints(TreeSave.TeamId, TreeSave.AvailablePoints + TreeSave.UsedPoints);
 
-                // Ueber denselben Weg wie im Spiel buchen, damit Vorrat und Ausgegebenes
-                // zueinander passen; die Wirkung auf den Einheiten holt danach die Nachvergabe.
+                // Book it the same way as in game, so stock and spent amount
+                // match; the re-grant then fetches the effect on the units.
                 const int32 Count = FMath::Min(TreeSave.NodeIds.Num(), TreeSave.NodePoints.Num());
                 for (int32 i = 0; i < Count; ++i)
                 {
@@ -486,8 +487,8 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
                 }
             }
 
-            // Die Einheiten holen sich den wiederhergestellten Stand selbst - dieselbe
-            // Nachvergabe, die auch neu gespawnte Einheiten bedient.
+            // The units fetch the restored state themselves - the same
+            // re-grant that also serves newly spawned units.
             for (TActorIterator<ALevelUnit> It(LoadedWorld); It; ++It)
             {
                 if (ALevelUnit* Unit = *It)
@@ -498,9 +499,9 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
         }
     }
 
-    // Fortschritt der Siegbedingungen zurueckspielen (02.09.2026). Zuordnung ueber den
-    // Actornamen, ersatzweise ueber die Team-Id - eine Karte kann mehrere Konfigurationen
-    // haben, und die Reihenfolge der Actor-Iteration ist nicht garantiert.
+    // Replay the progress of the win conditions (02.09.2026). Matched by the
+    // actor name, otherwise by the team id - a map can have several configurations,
+    // and the order of actor iteration is not guaranteed.
     if (SaveData->WinLoseStates.Num() > 0)
     {
         for (TActorIterator<AWinLoseConfigActor> It(LoadedWorld); It; ++It)
@@ -508,21 +509,21 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             AWinLoseConfigActor* Config = *It;
             if (!IsValid(Config)) continue;
 
-            const FWinLoseSaveData* Passend = SaveData->WinLoseStates.FindByPredicate(
+            const FWinLoseSaveData* Matching = SaveData->WinLoseStates.FindByPredicate(
                 [Config](const FWinLoseSaveData& S){ return S.ActorName == Config->GetName(); });
-            if (!Passend)
+            if (!Matching)
             {
-                Passend = SaveData->WinLoseStates.FindByPredicate(
+                Matching = SaveData->WinLoseStates.FindByPredicate(
                     [Config](const FWinLoseSaveData& S){ return S.TeamId == Config->TeamId; });
             }
-            if (!Passend) continue;
+            if (!Matching) continue;
 
-            Config->CurrentWinConditionIndex = Passend->CurrentWinConditionIndex;
-            Config->TagProgress = Passend->TagProgress;
+            Config->CurrentWinConditionIndex = Matching->CurrentWinConditionIndex;
+            Config->TagProgress = Matching->TagProgress;
         }
     }
 
-    // Einheiten abgleichen: per UnitIndex bevorzugt, sonst per Name
+    // Match units: preferably by UnitIndex, otherwise by name
     TMap<int32, AUnitBase*> UnitsByIndex;
     TMap<FString, AUnitBase*> UnitsByName;
     TSet<AUnitBase*>          MatchedUnits;
@@ -563,7 +564,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
 
         if (!Unit)
         {
-            // Einheit existiert nicht -> spawnen (bevorzugt gespeicherte Klasse)
+            // Unit does not exist -> spawn (preferably the saved class)
             UClass* SpawnClass = nullptr;
 
             if (SavedUnit.UnitClassPath.IsValid())
@@ -576,7 +577,6 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             }
             if (!SpawnClass)
             {
-                UE_LOG(LogTemp, Warning, TEXT("ApplyLoadedData: No valid spawn class for '%s'."), *SavedUnit.ActorName);
                 continue;
             }
 
@@ -585,11 +585,10 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             Unit = LoadedWorld->SpawnActor<AUnitBase>(SpawnClass, SavedUnit.Location, SavedUnit.Rotation, Params);
             if (!Unit)
             {
-                UE_LOG(LogTemp, Warning, TEXT("ApplyLoadedData: Failed to spawn unit '%s'."), *SavedUnit.ActorName);
                 continue;
             }
 
-            // In Maps registrieren
+            // Register in maps
             UnitsByName.Add(Unit->GetName(), Unit);
             if (ALevelUnit* SpawnedLevel = Cast<ALevelUnit>(Unit))
             {
@@ -601,7 +600,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             }
         }
 
-        // Prüfen, ob wir respawnen müssen: gespeicherter Dead-State oder aktueller Dead-Tag/State
+        // Check whether we need to respawn: saved dead state or current dead tag/state
         bool bRespawn = (SavedUnit.UnitState == UnitData::Dead) || (Unit->GetUnitState() == UnitData::Dead);
         if (AMassUnitBase* ExistingMass = Cast<AMassUnitBase>(Unit))
         {
@@ -614,7 +613,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
 
                 if (EM.IsEntityValid(Handle))
                 {
-                    // DeadTag prüfen
+                    // Check DeadTag
                     if (DoesEntityHaveTag(EM, Handle, FMassStateDeadTag::StaticStruct()))
                     {
                         bRespawn = true;
@@ -625,7 +624,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
 
         if (bRespawn)
         {
-            // Einheit vollständig respawnen (Klasse aus Save bevorzugt)
+            // Fully respawn the unit (class from save preferred)
             UClass* SpawnClass = nullptr;
             if (SavedUnit.UnitClassPath.IsValid())
             {
@@ -645,11 +644,11 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             AUnitBase* NewUnit = LoadedWorld->SpawnActor<AUnitBase>(SpawnClass, SavedUnit.Location, SavedUnit.Rotation, Params);
             if (NewUnit)
             {
-                // alte Instanz entfernen und Referenzen aktualisieren
+                // remove old instance and update references
                 Unit->Destroy();
                 Unit = NewUnit;
 
-                // Maps aktualisieren
+                // Update maps
                 UnitsByName.Add(Unit->GetName(), Unit);
                 if (SavedUnit.UnitIndex != INDEX_NONE)
                 {
@@ -662,15 +661,15 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             }
         }
 
-        // Transform anwenden
+        // Apply transform
         Unit->SetActorLocation(SavedUnit.Location);
         Unit->SetActorRotation(SavedUnit.Rotation);
 
-        // Team/Selektierbarkeit anwenden
+        // Apply team/selectability
         Unit->TeamId = SavedUnit.TeamId;
         Unit->CanBeSelected = SavedUnit.bIsSelectable;
 
-        // Zustand anwenden
+        // Apply state
         Unit->UnitStatePlaceholder = SavedUnit.UnitStatePlaceholder;
         Unit->SetUnitState(SavedUnit.UnitState);
 
@@ -705,7 +704,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             Unit->LogisticsCargo.SetNumZeroed(static_cast<int32>(EResourceType::MAX));
         }
 
-        // Level-Daten anwenden (Attribute folgen danach)
+        // Apply level data (attributes follow afterwards)
         if (ALevelUnit* LevelUnit = Cast<ALevelUnit>(Unit))
         {
             LevelUnit->LevelData = SavedUnit.LevelData;
@@ -725,10 +724,10 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
                 LevelUnit->AttributeTreeNodes.Add(NodeState);
             }
 
-            // Der Vorrat wird einmal je Team wiederhergestellt, nicht je Einheit.
+            // The stock is restored once per team, not per unit.
         }
 
-        // Mass-Entität auf die neue Actor-Position synchronisieren, Targets anpassen und Tags setzen
+        // Synchronise the Mass entity to the new actor position, adjust targets and set tags
         if (AMassUnitBase* MassUnit = Cast<AMassUnitBase>(Unit))
         {
             MassUnit->SetTranslationLocation(SavedUnit.Location);
@@ -753,11 +752,11 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
                 }
             }
             
-            // Korrekte Mass-Tags gemäß gespeichertem Zustand setzen
+            // Set the correct Mass tags according to the saved state
             MassUnit->SwitchEntityTagByState(SavedUnit.UnitState, SavedUnit.UnitStatePlaceholder);
         }
 
-        // Jetzt alle gespeicherten Attribute anwenden
+        // Now apply all saved attributes
         if (ALevelUnit* LevelUnitForAttr = Cast<ALevelUnit>(Unit))
         {
             if (LevelUnitForAttr->Attributes)
@@ -886,7 +885,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
         }
     }
 
-    // Überzählige Einheiten entfernen (nicht im Save vorhanden)
+    // Remove surplus units (not present in the save)
     for (TActorIterator<AUnitBase> ItRemove(LoadedWorld); ItRemove; ++ItRemove)
     {
         AUnitBase* Existing = *ItRemove;
@@ -920,9 +919,9 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
         RTSGM->HighestUnitIndex = MaxUnitIndex;
     }
 
-    // WorkAreas abgleichen
+    // Match WorkAreas
     TArray<AWorkArea*> ExistingAreas;
-    TMap<FString, TArray<AWorkArea*>> ExistingByTag; // mehrere pro Tag zulassen
+    TMap<FString, TArray<AWorkArea*>> ExistingByTag; // allow several per tag
     for (TActorIterator<AWorkArea> ItWA(LoadedWorld); ItWA; ++ItWA)
     {
         AWorkArea* WA = *ItWA;
@@ -933,7 +932,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
 
     TSet<AWorkArea*> MatchedAreas;
 
-    // Hilfsfunktion: wähle erstes nicht gematchtes aus Liste
+    // Helper: pick the first unmatched one from the list
     auto TakeUnusedWithSameTag = [&MatchedAreas](const TArray<AWorkArea*>& List) -> AWorkArea*
     {
         for (AWorkArea* Candidate : List)
@@ -950,7 +949,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
     {
         AWorkArea* WA = nullptr;
 
-        // 1) Tag-Matching (nur wenn nicht leer)
+        // 1) Tag matching (only if not empty)
         if (!SavedWA.Tag.IsEmpty())
         {
             if (TArray<AWorkArea*>* FoundList = ExistingByTag.Find(SavedWA.Tag))
@@ -959,11 +958,11 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             }
         }
 
-        // 2) Fallback: per Distanz und (wenn möglich) Klasse matchen
+        // 2) Fallback: match by distance and (if possible) class
         if (!WA)
         {
             UClass* SavedClass = SavedWA.WorkAreaClass.IsValid() ? SavedWA.WorkAreaClass.TryLoadClass<AWorkArea>() : nullptr;
-            const float MaxDistSq = FMath::Square(200.f); // Toleranz
+            const float MaxDistSq = FMath::Square(200.f); // Tolerance
 
             float BestDistSq = TNumericLimits<float>::Max();
             AWorkArea* Best = nullptr;
@@ -974,7 +973,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
                 const float DistSq = FVector::DistSquared(Candidate->GetActorLocation(), SavedWA.Location);
                 if (DistSq > MaxDistSq) continue;
 
-                // Wenn Klasseninfo vorhanden, bevorzugt gleiche Klasse
+                // If class info is available, prefer the same class
                 const bool ClassOk = (!SavedClass) || Candidate->GetClass() == SavedClass;
                 if (!ClassOk) continue;
 
@@ -988,7 +987,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             WA = Best;
         }
 
-        // 3) Spawnen falls kein Match gefunden
+        // 3) Spawn if no match was found
         if (!WA)
         {
             UClass* WAClass = SavedWA.WorkAreaClass.IsValid() ? SavedWA.WorkAreaClass.TryLoadClass<AWorkArea>() : nullptr;
@@ -1002,14 +1001,13 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
             WA = LoadedWorld->SpawnActor<AWorkArea>(WAClass, SavedWA.Location, SavedWA.Rotation, Params);
             if (!WA)
             {
-                UE_LOG(LogTemp, Warning, TEXT("ApplyLoadedData: Failed to spawn WorkArea with tag '%s'."), *SavedWA.Tag);
                 continue;
             }
             ExistingAreas.Add(WA);
             ExistingByTag.FindOrAdd(SavedWA.Tag).Add(WA);
         }
 
-        // Transform anwenden
+        // Apply transform
         WA->SetActorLocation(SavedWA.Location);
         WA->SetActorRotation(SavedWA.Rotation);
         WA->SetActorScale3D(SavedWA.Scale3D);
@@ -1050,7 +1048,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
         MatchedAreas.Add(WA);
     }
 
-    // Nicht gespeicherte WorkAreas entfernen
+    // Remove WorkAreas that were not saved
     for (AWorkArea* WA : ExistingAreas)
     {
         if (WA && !MatchedAreas.Contains(WA))
@@ -1090,7 +1088,7 @@ void UGameSaveSubsystem::ApplyLoadedData(UWorld* LoadedWorld, URTSSaveGame* Save
         }
     }
 
-    // Kamera (Spieler 0)
+    // Camera (player 0)
     if (APlayerController* PC = UGameplayStatics::GetPlayerController(LoadedWorld, 0))
     {
         if (APawn* Pawn = PC->GetPawn())
@@ -1130,107 +1128,100 @@ bool UGameSaveSubsystem::RestoreUnlocksFromLatestSave()
         return false;
     }
 
-    // Den juengsten Spielstand suchen - groesster Zeitstempel, nicht weitester Fortschritt.
+    // Find the most recent savegame - largest timestamp, not furthest progress.
     //
-    // ACHTUNG, daran ist der erste Entwurf gescheitert: im Speicherordner liegen NICHT nur
-    // Spielstaende. Gemessen am 16.09.2026 waren es 7860 Dateien, fast alle davon
-    // Faehigkeitsdateien je Einheit, dazu Replays von ueber 30 MB. Jede davon anzufassen
-    // kostet beim Betreten des Menues spuerbar Zeit - genau daran hing frueher schon die
-    // lange Wartezeit des SaveGame-Widgets.
+    // CAUTION, the first draft failed on this: the save folder does NOT contain only
+    // savegames. Measured on 16.09.2026 there were 7860 files, almost all of them
+    // ability files per unit, plus replays of over 30 MB. Touching each of them
+    // noticeably costs time when entering the menu - that is exactly what caused the
+    // long wait of the SaveGame widget earlier.
     //
-    // Deshalb zuerst nach Aenderungsdatum der DATEI vorsortieren und nur die neuesten
-    // MaxKandidaten oeffnen. Das Aenderungsdatum ist nur die Vorauswahl; entschieden wird
-    // danach weiter ueber den im Spielstand gespeicherten Zeitstempel. Eine zurueckkopierte
-    // Datei mit frischem Dateidatum kann also hoechstens in die Vorauswahl rutschen, nicht
-    // faelschlich gewinnen.
-    int64 BesteZeit = -1;
-    int32 Geprueft = 0;
-    int32 Kandidaten = 0;
-    const FString BesterSlot = FindeJuengstenSpielstand(BesteZeit, Geprueft, Kandidaten);
+    // Therefore first presort by the FILE's modification date and open only the newest
+    // MaxCandidates. The modification date is only the preselection; the decision is still
+    // made afterwards via the timestamp stored in the savegame. A file copied back
+    // with a fresh file date can at most slip into the preselection, not
+    // win wrongly.
+    int64 BestTime = -1;
+    int32 Checked = 0;
+    int32 Candidates = 0;
+    const FString BestSlot = FindNewestSaveGame(BestTime, Checked, Candidates);
 
-    if (BesterSlot.IsEmpty())
+    if (BestSlot.IsEmpty())
     {
-        bUnlocksRestored = true;   // Kein Spielstand da - nicht bei jedem Kartenwechsel erneut suchen.
+        bUnlocksRestored = true;   // No savegame there - do not search again on every map change.
         return false;
     }
 
-    URTSSaveGame* Save = Cast<URTSSaveGame>(UGameplayStatics::LoadGameFromSlot(BesterSlot, 0));
+    URTSSaveGame* Save = Cast<URTSSaveGame>(UGameplayStatics::LoadGameFromSlot(BestSlot, 0));
     if (!Save)
     {
         bUnlocksRestored = true;
         return false;
     }
 
-    TMap<FString, TArray<FName>> Freigeschaltet;
-    int32 AnzahlTags = 0;
-    for (const FMapSwitchTagsForMap& Eintrag : Save->MapEnabledSwitchTags)
+    TMap<FString, TArray<FName>> Unlocked;
+    int32 TagCount = 0;
+    for (const FMapSwitchTagsForMap& ListEntry : Save->MapEnabledSwitchTags)
     {
-        Freigeschaltet.Add(Eintrag.MapKey, Eintrag.Tags);
-        AnzahlTags += Eintrag.Tags.Num();
+        Unlocked.Add(ListEntry.MapKey, ListEntry.Tags);
+        TagCount += ListEntry.Tags.Num();
     }
-    MapSub->ImportStateFromSave(Freigeschaltet);
+    MapSub->ImportStateFromSave(Unlocked);
     bUnlocksRestored = true;
 
-    UE_LOG(LogTemp, Log,
-        TEXT("[Spielstand] Freischaltungen aus '%s' uebernommen (%d Karten, %d Ziele, gespeichert %s). "
-             "Karte und Einheiten wurden NICHT geladen."),
-        *BesterSlot, Freigeschaltet.Num(), AnzahlTags,
-        *FDateTime::FromUnixTimestamp(BesteZeit).ToString());
-    UE_LOG(LogTemp, Log, TEXT("[Spielstand] Dafuer %d von %d Dateien geoeffnet."),
-        Geprueft, Kandidaten);
     return true;
 }
 
-FString UGameSaveSubsystem::FindeJuengstenSpielstand(int64& OutZeitstempel, int32& OutGeprueft,
-                                                     int32& OutKandidaten) const
+FString UGameSaveSubsystem::FindNewestSaveGame(int64& OutTimestamp, int32& OutChecked,
+                                                     int32& OutCandidates) const
 {
-    OutZeitstempel = -1;
-    OutGeprueft = 0;
+    OutTimestamp = -1;
+    OutChecked = 0;
 
-    // Vorauswahl ueber das DATEIdatum: im Speicherordner liegen weit mehr Dateien als
-    // Spielstaende (gemessen 7860, fast alle Faehigkeitsdateien je Einheit, dazu Replays von
-    // ueber 30 MB). Jede davon zu oeffnen kostet beim Betreten des Menues spuerbar Zeit.
+    // Preselection by the FILE date: the save folder holds far more files than
+    // savegames (measured 7860, almost all ability files per unit, plus replays of
+    // over 30 MB). Opening each of them noticeably costs time when entering the menu.
     //
-    // Das Dateidatum entscheidet NICHTS - es waehlt nur aus, in welche Dateien hineingesehen
-    // wird. Eine zurueckkopierte Datei mit frischem Dateidatum rutscht damit hoechstens in die
-    // Vorauswahl, gewinnen kann sie nur ueber ihren gespeicherten Zeitstempel.
-    const FString SpeicherOrdner = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"));
-    constexpr int32 MaxKandidaten = 50;
+    // The file date decides NOTHING - it only selects which files get looked
+    // into. A file copied back with a fresh file date thus at most slips into the
+    // preselection; it can only win via its stored timestamp.
+    const FString SaveFolder = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"));
+    constexpr int32 MaxCandidates = 50;
 
-    TArray<TPair<FDateTime, FString>> NachDatum;
+    TArray<TPair<FDateTime, FString>> AfterDate;
     for (const FString& Slot : GetAllSaveSlots())
     {
-        const FString Pfad = FPaths::Combine(SpeicherOrdner, Slot + TEXT(".sav"));
-        NachDatum.Emplace(IFileManager::Get().GetTimeStamp(*Pfad), Slot);
+        const FString Path = FPaths::Combine(SaveFolder, Slot + TEXT(".sav"));
+        AfterDate.Emplace(IFileManager::Get().GetTimeStamp(*Path), Slot);
     }
-    NachDatum.Sort([](const TPair<FDateTime, FString>& A, const TPair<FDateTime, FString>& B)
+    AfterDate.Sort([](const TPair<FDateTime, FString>& A, const TPair<FDateTime, FString>& B)
     {
         return A.Key > B.Key;
     });
-    OutKandidaten = NachDatum.Num();
+    OutCandidates = AfterDate.Num();
 
-    FString BesterSlot;
-    for (const TPair<FDateTime, FString>& Eintrag : NachDatum)
+    FString BestSlot;
+    for (const TPair<FDateTime, FString>& ListEntry : AfterDate)
     {
-        if (OutGeprueft >= MaxKandidaten)
+        if (OutChecked >= MaxCandidates)
         {
             break;
         }
-        if (!IstSpielstandDatei(Eintrag.Value))
+        if (!IsSaveGameFile(ListEntry.Value))
         {
-            continue;   // Kostet nur den Dateikopf, nicht die ganze Datei.
+            continue;   // Costs only the file header, not the whole file.
         }
-        ++OutGeprueft;
+        ++OutChecked;
 
         FString MapAsset, LongName;
-        int64 Zeit = 0;
-        if (LoadSaveSummary(Eintrag.Value, MapAsset, LongName, Zeit) && Zeit > OutZeitstempel)
+        int64 Time = 0;
+        if (LoadSaveSummary(ListEntry.Value, MapAsset, LongName, Time) && Time > OutTimestamp)
         {
-            OutZeitstempel = Zeit;
-            BesterSlot = Eintrag.Value;
+            OutTimestamp = Time;
+            BestSlot = ListEntry.Value;
         }
     }
-    return BesterSlot;
+    return BestSlot;
 }
 
 bool UGameSaveSubsystem::PersistUnlocksToLatestSave()
@@ -1238,7 +1229,7 @@ bool UGameSaveSubsystem::PersistUnlocksToLatestSave()
     UWorld* World = GetWorld();
     if (!World || World->GetNetMode() == NM_Client)
     {
-        // Wie bei SaveCurrentGame: ein Client schreibt keinen massgeblichen Spielstand.
+        // As with SaveCurrentGame: a client writes no authoritative savegame.
         return false;
     }
 
@@ -1249,24 +1240,24 @@ bool UGameSaveSubsystem::PersistUnlocksToLatestSave()
         return false;
     }
 
-    TMap<FString, TArray<FName>> Exportiert;
-    MapSub->ExportStateForSave(Exportiert);
+    TMap<FString, TArray<FName>> ExportedCount;
+    MapSub->ExportStateForSave(ExportedCount);
 
-    int64 BesteZeit = -1;
-    int32 Geprueft = 0;
-    int32 Kandidaten = 0;
-    FString Ziel = FindeJuengstenSpielstand(BesteZeit, Geprueft, Kandidaten);
+    int64 BestTime = -1;
+    int32 Checked = 0;
+    int32 Candidates = 0;
+    FString GoalLocation = FindNewestSaveGame(BestTime, Checked, Candidates);
 
     URTSSaveGame* Save = nullptr;
-    if (!Ziel.IsEmpty())
+    if (!GoalLocation.IsEmpty())
     {
-        Save = Cast<URTSSaveGame>(UGameplayStatics::LoadGameFromSlot(Ziel, 0));
+        Save = Cast<URTSSaveGame>(UGameplayStatics::LoadGameFromSlot(GoalLocation, 0));
     }
 
     if (!Save)
     {
-        // Noch kein Spielstand da - einen anlegen, der NUR die Freischaltungen traegt.
-        // Ohne das waere die erste Freischaltung einer frischen Installation verloren.
+        // No savegame yet - create one that carries ONLY the unlocks.
+        // Without this the first unlock of a fresh installation would be lost.
         Save = Cast<URTSSaveGame>(UGameplayStatics::CreateSaveGameObject(URTSSaveGame::StaticClass()));
         if (!Save)
         {
@@ -1274,55 +1265,51 @@ bool UGameSaveSubsystem::PersistUnlocksToLatestSave()
         }
         Save->SavedMapLongPackageName = World->GetOutermost()->GetName();
         Save->SavedUnixTimeSeconds = FDateTime::UtcNow().ToUnixTimestamp();
-        Ziel = GetUniqueSaveSlotName(TEXT("Unlocks"));
+        GoalLocation = GetUniqueSaveSlotName(TEXT("Unlocks"));
     }
 
-    // VEREINIGEN, nicht ersetzen.
+    // UNITE, do not replace.
     //
-    // Der erste Entwurf schrieb die Menge der laufenden Sitzung einfach hinein. Das kann eine
-    // Freischaltung LOESCHEN: haette der Spielstand einen Tag, den die laufende Sitzung nicht
-    // kennt - etwa weil ein aelterer Stand geladen wurde -, waere er danach weg. Eine
-    // Freischaltung wird nie zurueckgenommen, also ist die Vereinigung die richtige Rechnung.
-    TMap<FString, TSet<FName>> Vereinigt;
-    for (const FMapSwitchTagsForMap& Vorhanden : Save->MapEnabledSwitchTags)
+    // The first draft simply wrote the set of the running session into it. That can
+    // DELETE an unlock: if the savegame had a tag the running session does not
+    // know - e.g. because an older state was loaded -, it would be gone afterwards. An
+    // unlock is never taken back, so the union is the right computation.
+    TMap<FString, TSet<FName>> Merged;
+    for (const FMapSwitchTagsForMap& Present : Save->MapEnabledSwitchTags)
     {
-        Vereinigt.FindOrAdd(Vorhanden.MapKey).Append(TSet<FName>(Vorhanden.Tags));
+        Merged.FindOrAdd(Present.MapKey).Append(TSet<FName>(Present.Tags));
     }
-    for (const TPair<FString, TArray<FName>>& Paar : Exportiert)
+    for (const TPair<FString, TArray<FName>>& PairEntry : ExportedCount)
     {
-        Vereinigt.FindOrAdd(Paar.Key).Append(TSet<FName>(Paar.Value));
+        Merged.FindOrAdd(PairEntry.Key).Append(TSet<FName>(PairEntry.Value));
     }
 
-    // NUR dieses eine Feld anfassen. Karte, Einheiten und Ressourcen des Spielstands bleiben
-    // stehen - deshalb geht das hier und nicht ueber SaveCurrentGame.
+    // Touch ONLY this one field. Map, units and resources of the savegame stay
+    // as they are - that is why it works here and not via SaveCurrentGame.
     Save->MapEnabledSwitchTags.Empty();
-    Save->MapEnabledSwitchTags.Reserve(Vereinigt.Num());
-    int32 AnzahlTags = 0;
-    TMap<FString, TArray<FName>> Zurueck;
-    for (TPair<FString, TSet<FName>>& Paar : Vereinigt)
+    Save->MapEnabledSwitchTags.Reserve(Merged.Num());
+    int32 TagCount = 0;
+    TMap<FString, TArray<FName>> Back;
+    for (TPair<FString, TSet<FName>>& PairEntry : Merged)
     {
-        FMapSwitchTagsForMap Eintrag;
-        Eintrag.MapKey = Paar.Key;
-        Eintrag.Tags = Paar.Value.Array();
-        AnzahlTags += Eintrag.Tags.Num();
-        Zurueck.Add(Paar.Key, Eintrag.Tags);
-        Save->MapEnabledSwitchTags.Add(MoveTemp(Eintrag));
+        FMapSwitchTagsForMap ListEntry;
+        ListEntry.MapKey = PairEntry.Key;
+        ListEntry.Tags = PairEntry.Value.Array();
+        TagCount += ListEntry.Tags.Num();
+        Back.Add(PairEntry.Key, ListEntry.Tags);
+        Save->MapEnabledSwitchTags.Add(MoveTemp(ListEntry));
     }
 
-    if (!UGameplayStatics::SaveGameToSlot(Save, Ziel, 0))
+    if (!UGameplayStatics::SaveGameToSlot(Save, GoalLocation, 0))
     {
-        UE_LOG(LogTemp, Warning, TEXT("[Spielstand] Freischaltungen konnten nicht nach '%s' geschrieben werden."), *Ziel);
         return false;
     }
 
-    // Die vereinigte Menge auch in den laufenden Zustand zuruecknehmen, sonst kennt das Spiel
-    // weniger als seine eigene Datei - und beim naechsten Schreiben faellt der Unterschied
-    // wieder an und wieder auf.
-    MapSub->ImportStateFromSave(Zurueck);
+    // Also take the united set back into the running state, otherwise the game knows
+    // less than its own file - and on the next write the difference
+    // shows up again and again.
+    MapSub->ImportStateFromSave(Back);
 
-    UE_LOG(LogTemp, Log,
-        TEXT("[Spielstand] Freischaltungen gesichert: %d Karten, %d Ziele -> Slot '%s'."),
-        Save->MapEnabledSwitchTags.Num(), AnzahlTags, *Ziel);
     return true;
 }
 
@@ -1340,21 +1327,21 @@ FString UGameSaveSubsystem::StartNewGame(const FString& SlotName)
         return FString();
     }
 
-    // Absichtlich ein LEERER Spielstand: kein Einheitenbestand, keine Ressourcen, keine
-    // Freischaltungen. Nur Karte und Zeitstempel, damit er in der Liste auftaucht und der
-    // juengste ist.
+    // Deliberately an EMPTY savegame: no units, no resources, no
+    // unlocks. Only map and timestamp, so it shows up in the list and is the
+    // most recent one.
     Save->SavedMapLongPackageName = World->GetOutermost()->GetName();
     Save->SavedUnixTimeSeconds = FDateTime::UtcNow().ToUnixTimestamp();
     Save->MapEnabledSwitchTags.Empty();
 
-    const FString Ziel = SlotName.IsEmpty() ? GetUniqueSaveSlotName(TEXT("NewGame")) : SlotName;
-    if (!UGameplayStatics::SaveGameToSlot(Save, Ziel, 0))
+    const FString GoalLocation = SlotName.IsEmpty() ? GetUniqueSaveSlotName(TEXT("NewGame")) : SlotName;
+    if (!UGameplayStatics::SaveGameToSlot(Save, GoalLocation, 0))
     {
         return FString();
     }
 
-    // Auch den laufenden Zustand leeren, sonst bleiben die Portale bis zum naechsten
-    // Programmstart offen - der Spieler klickt "New Game" und sieht keinen Unterschied.
+    // Also clear the running state, otherwise the portals stay open until the next
+    // program start - the player clicks "New Game" and sees no difference.
     if (UGameInstance* GI = GetGameInstance())
     {
         if (UMapSwitchSubsystem* MapSub = GI->GetSubsystem<UMapSwitchSubsystem>())
@@ -1362,39 +1349,37 @@ FString UGameSaveSubsystem::StartNewGame(const FString& SlotName)
             MapSub->ImportStateFromSave(TMap<FString, TArray<FName>>());
         }
     }
-    // Nichts mehr nachladen: sonst holte der naechste Kartenwechsel die Freischaltungen aus
-    // einem AELTEREN Spielstand zurueck, und das neue Spiel waere sofort wieder durchgespielt.
+    // Load nothing more: otherwise the next map change would fetch the unlocks back from
+    // an OLDER savegame, and the new game would be completed again immediately.
     bUnlocksRestored = true;
 
-    UE_LOG(LogTemp, Log, TEXT("[Spielstand] Neues Spiel '%s' angelegt. Bisherige Spielstaende bleiben erhalten."),
-        *Ziel);
-    return Ziel;
+    return GoalLocation;
 }
 
 int32 UGameSaveSubsystem::ResetAllProgress()
 {
-    const FString Ordner = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"));
-    int32 Geloescht = 0;
+    const FString Folder = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"));
+    int32 Deleted = 0;
     for (const FString& Slot : GetAllSaveSlots())
     {
-        // Nur was wirklich ein Spielstand ist. Im selben Ordner liegen Replays und
-        // Faehigkeitsdateien; die haette ein pauschales Loeschen mitgenommen.
-        if (!IstSpielstandDatei(Slot))
+        // Only what really is a savegame. The same folder holds replays and
+        // ability files; a blanket delete would have taken them along.
+        if (!IsSaveGameFile(Slot))
         {
             continue;
         }
         if (UGameplayStatics::DeleteGameInSlot(Slot, 0))
         {
-            ++Geloescht;
+            ++Deleted;
         }
-        else if (IFileManager::Get().Delete(*FPaths::Combine(Ordner, Slot + TEXT(".sav"))))
+        else if (IFileManager::Get().Delete(*FPaths::Combine(Folder, Slot + TEXT(".sav"))))
         {
-            ++Geloescht;
+            ++Deleted;
         }
     }
 
-    // Auch den laufenden Zustand leeren, sonst bleiben die Portale bis zum naechsten
-    // Programmstart offen, obwohl die Dateien weg sind.
+    // Also clear the running state, otherwise the portals stay open until the next
+    // program start, although the files are gone.
     if (UGameInstance* GI = GetGameInstance())
     {
         if (UMapSwitchSubsystem* MapSub = GI->GetSubsystem<UMapSwitchSubsystem>())
@@ -1405,83 +1390,81 @@ int32 UGameSaveSubsystem::ResetAllProgress()
     PendingLoadedSave = nullptr;
     PendingSlotName.Reset();
     bPendingQuickSave = false;
-    // Nach dem Zuruecksetzen darf nichts mehr nachgeladen werden - sonst holte der naechste
-    // Kartenwechsel die eben geloeschten Freischaltungen aus einem Spielstand zurueck, den es
-    // nicht mehr gibt.
+    // After the reset nothing may be loaded any more - otherwise the next
+    // map change would fetch the just-deleted unlocks back from a savegame that
+    // no longer exists.
     bUnlocksRestored = true;
 
-    UE_LOG(LogTemp, Warning, TEXT("[Spielstand] %d Spielstaende geloescht, Freischaltungen zurueckgesetzt."),
-        Geloescht);
-    return Geloescht;
+    return Deleted;
 }
 
-bool UGameSaveSubsystem::IstSpielstandDatei(const FString& SlotName) const
+bool UGameSaveSubsystem::IsSaveGameFile(const FString& SlotName) const
 {
-    // Nur in den KOPF der Datei sehen, statt sie ganz zu laden.
+    // Only look into the HEADER of the file instead of loading all of it.
     //
-    // Der Ordner Saved/SaveGames enthaelt weit mehr als Spielstaende: Faehigkeiten je Einheit,
-    // Replays, Indexdateien. Gemessen am 10.09.2026 lagen dort 7884 Dateien mit zusammen 267 MB,
-    // darunter Replays von ueber 30 MB. LoadSaveSummary lud jede einzelne davon vollstaendig,
-    // nur um danach festzustellen, dass es kein URTSSaveGame ist - daher brauchte das
-    // SaveGame-Widget so lange zum Oeffnen.
+    // The folder Saved/SaveGames contains far more than savegames: abilities per unit,
+    // replays, index files. Measured on 10.09.2026 it held 7884 files totalling 267 MB,
+    // including replays of over 30 MB. LoadSaveSummary loaded every single one completely,
+    // only to find afterwards that it is no URTSSaveGame - which is why the
+    // SaveGame widget took so long to open.
     //
-    // Unreal schreibt den Klassennamen des Spielstands weit vorn in die Datei. Ihn dort zu suchen
-    // kostet ein paar Kilobyte statt Dutzender Megabyte. Findet sich der Kopf nicht wie erwartet,
-    // wird NICHT ausgeschlossen - dann entscheidet wie bisher das vollstaendige Laden, damit ein
-    // geaendertes Dateiformat keine Spielstaende verschwinden laesst.
-    const FString Pfad = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"),
+    // Unreal writes the savegame's class name far to the front of the file. Searching for it there
+    // costs a few kilobytes instead of dozens of megabytes. If the header is not found as expected,
+    // nothing is excluded - the full load then decides as before, so that a
+    // changed file format does not make savegames disappear.
+    const FString Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"),
         SlotName + TEXT(".sav"));
 
-    TUniquePtr<FArchive> Datei(IFileManager::Get().CreateFileReader(*Pfad));
-    if (!Datei)
+    TUniquePtr<FArchive> SaveFile(IFileManager::Get().CreateFileReader(*Path));
+    if (!SaveFile)
     {
-        return true; // Nicht lesbar - die alte Entscheidung uebernehmen.
+        return true; // Not readable - take over the old decision.
     }
 
-    const int64 Groesse = Datei->TotalSize();
-    const int64 Menge = FMath::Min<int64>(Groesse, 4096);
-    if (Menge <= 0)
+    const int64 Size = SaveFile->TotalSize();
+    const int64 Amount = FMath::Min<int64>(Size, 4096);
+    if (Amount <= 0)
     {
         return false;
     }
 
-    TArray<uint8> Kopf;
-    Kopf.SetNumUninitialized(static_cast<int32>(Menge));
-    Datei->Serialize(Kopf.GetData(), Menge);
-    Datei->Close();
+    TArray<uint8> Head;
+    Head.SetNumUninitialized(static_cast<int32>(Amount));
+    SaveFile->Serialize(Head.GetData(), Amount);
+    SaveFile->Close();
 
-    // Der Klassenname steht als schlichter Text im Kopf. Beide Schreibweisen pruefen, weil Unreal
-    // FString je nach Inhalt einbytig oder zweibytig ablegt.
-    auto Enthaelt = [&Kopf](const ANSICHAR* Suche) -> bool
+    // The class name is in the header as plain text. Check both encodings, because Unreal
+    // stores FString single-byte or two-byte depending on content.
+    auto ContainsResult = [&Head](const ANSICHAR* Search) -> bool
     {
-        const int32 Laenge = FCStringAnsi::Strlen(Suche);
-        if (Laenge <= 0 || Kopf.Num() < Laenge)
+        const int32 Length = FCStringAnsi::Strlen(Search);
+        if (Length <= 0 || Head.Num() < Length)
         {
             return false;
         }
 
-        // Einbytig.
-        for (int32 i = 0; i + Laenge <= Kopf.Num(); ++i)
+        // Single-byte.
+        for (int32 i = 0; i + Length <= Head.Num(); ++i)
         {
-            if (FMemory::Memcmp(Kopf.GetData() + i, Suche, Laenge) == 0)
+            if (FMemory::Memcmp(Head.GetData() + i, Search, Length) == 0)
             {
                 return true;
             }
         }
 
-        // Zweibytig: jedes Zeichen gefolgt von einer Null.
-        for (int32 i = 0; i + Laenge * 2 <= Kopf.Num(); ++i)
+        // Two-byte: each character followed by a zero.
+        for (int32 i = 0; i + Length * 2 <= Head.Num(); ++i)
         {
-            bool bPasst = true;
-            for (int32 j = 0; j < Laenge; ++j)
+            bool bFits = true;
+            for (int32 j = 0; j < Length; ++j)
             {
-                if (Kopf[i + j * 2] != static_cast<uint8>(Suche[j]) || Kopf[i + j * 2 + 1] != 0)
+                if (Head[i + j * 2] != static_cast<uint8>(Search[j]) || Head[i + j * 2 + 1] != 0)
                 {
-                    bPasst = false;
+                    bFits = false;
                     break;
                 }
             }
-            if (bPasst)
+            if (bFits)
             {
                 return true;
             }
@@ -1490,18 +1473,18 @@ bool UGameSaveSubsystem::IstSpielstandDatei(const FString& SlotName) const
         return false;
     };
 
-    if (Enthaelt("RTSSaveGame"))
+    if (ContainsResult("RTSSaveGame"))
     {
         return true;
     }
 
-    // Eindeutig etwas anderes? Dann sicher aussortieren.
-    if (Enthaelt("ReplaySaveGame") || Enthaelt("ReplayIndexSaveGame") || Enthaelt("TalentSaveGame"))
+    // Clearly something else? Then safely sort it out.
+    if (ContainsResult("ReplaySaveGame") || ContainsResult("ReplayIndexSaveGame") || ContainsResult("TalentSaveGame"))
     {
         return false;
     }
 
-    // Unbekannt: nicht raten, sondern wie bisher vollstaendig laden.
+    // Unknown: do not guess, load completely as before.
     return true;
 }
 
@@ -1511,7 +1494,7 @@ bool UGameSaveSubsystem::LoadSaveSummary(const FString& SlotName, FString& OutMa
     OutLongPackageName.Reset();
     OutUnixTime = 0;
 
-    if (!IstSpielstandDatei(SlotName))
+    if (!IsSaveGameFile(SlotName))
     {
         return false;
     }
@@ -1523,7 +1506,7 @@ bool UGameSaveSubsystem::LoadSaveSummary(const FString& SlotName, FString& OutMa
     OutLongPackageName = RTS->SavedMapLongPackageName;
     OutUnixTime = RTS->SavedUnixTimeSeconds;
 
-    // Asset-Name aus Long-Package ableiten
+    // Derive asset name from the long package
     OutMapAssetName = FPackageName::GetLongPackageAssetName(OutLongPackageName);
     if (OutMapAssetName.IsEmpty())
     {

@@ -1,5 +1,5 @@
 ﻿// Copyright 2025 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
-#include "Subsystems/UnitVisualManager.h"
+#include "System/UnitVisualManager.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
 #include "Mass/MassUnitVisualFragments.h"
@@ -148,7 +148,7 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 			Existing.BaseOffset = TemplateISM->GetRelativeTransform();
 			Existing.CurrentRelativeTransform = Existing.BaseOffset;
 
-			// Suche nach ProjectileSpawn Child unter dem TemplateISM
+			// Search for ProjectileSpawn child under the TemplateISM
 			const FName ProjectileSpawnTag = TEXT("ProjectileSpawn");
 			TArray<USceneComponent*> Children;
 			TemplateISM->GetChildrenComponents(true, Children);
@@ -176,16 +176,16 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 		return;
 	}
 
-	// Der Pool schluesselt nur ueber Material 0. Bei einem Mesh mit MEHREREN Materialslots behielten
-	// alle weiteren Slots bisher das Material des Mesh-Assets - bei Vertex-Animation heisst das: dieser
-	// Teil traegt kein World Position Offset und steht bewegungslos, waehrend der Rest sich bewegt.
-	// Beim DuneTyrant (zwei Slots) trug ausgerechnet der zweite die Koerpertextur, deshalb sah die
-	// ganze Einheit unanimiert aus. Also alle Slots der Vorlage uebernehmen.
-	// Ein Konflikt ist ausgeschlossen: der Pool teilt sich nur bei GLEICHEM Mesh, und gleiches Mesh
-	// heisst gleicher Einheitentyp und damit dieselbe Materialbelegung.
+	// The pool keys only on material 0. With a mesh with SEVERAL material slots, all other slots so far
+	// kept the material of the mesh asset - with vertex animation that means: that
+	// part carries no World Position Offset and stands motionless while the rest moves.
+	// On the DuneTyrant (two slots) it was the second one that carried the body texture, so the
+	// whole unit looked unanimated. So take over all slots of the template.
+	// A conflict is ruled out: the pool is only shared for the SAME mesh, and the same mesh
+	// means the same unit type and thus the same material assignment.
 	{
-		const int32 SlotAnzahl = TemplateISM->GetNumMaterials();
-		for (int32 Slot = 1; Slot < SlotAnzahl; ++Slot)
+		const int32 SlotCount = TemplateISM->GetNumMaterials();
+		for (int32 Slot = 1; Slot < SlotCount; ++Slot)
 		{
 			UMaterialInterface* SlotMaterial = TemplateISM->GetMaterial(Slot);
 			if (SlotMaterial && ISM->GetMaterial(Slot) != SlotMaterial)
@@ -214,14 +214,14 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 		ISM->UpdateInstanceTransform(NewIndex, FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector::ZeroVector), true, true, true);
 	}
 
-	// Aufloesewert der VORIGEN Belegung loeschen.
+	// Clear the dissolve value of the PREVIOUS assignment.
 	//
-	// Eine freigegebene Instanz behaelt ihre Custom Data. Seit die Aufloesung nicht mehr ueber
-	// einen zweiten Materialpool laeuft, sondern ueber Index 13 DERSELBEN Instanz, erbt die
-	// naechste Einheit den Wert 1.0 - und ist damit vollstaendig aufgeloest, also unsichtbar.
-	// Im Spiel gemessen: eine laufende Einheit (Clipwert 1, Laufframes) mit Dissolve 1.0.
-	// Die Indizes 1..12 schreibt der UnitAnimationProcessor beim ersten Zustand ohnehin neu,
-	// nur die 13 hat bisher niemand zurueckgesetzt.
+	// A released instance keeps its custom data. Since the dissolve no longer runs via
+	// a second material pool but via index 13 of the SAME instance, the
+	// next unit inherits the value 1.0 - and is thus completely dissolved, i.e. invisible.
+	// Measured in game: a walking unit (clip value 1, walk frames) with dissolve 1.0.
+	// The indices 1..12 are rewritten by the UnitAnimationProcessor at the first state anyway,
+	// only 13 has so far not been reset by anyone.
 	if (ISM->NumCustomDataFloats > GDissolveCustomDataIndex)
 	{
 		ISM->SetCustomDataValue(NewIndex, GDissolveCustomDataIndex, 0.0f, true);
@@ -321,7 +321,7 @@ void UUnitVisualManager::AssignUnitVisual(FMassEntityHandle Entity, UInstancedSt
 	NewInstance.CurrentRelativeTransform = NewInstance.BaseOffset;
 	NewInstance.bWasVisible = false;
 
-	// Suche nach ProjectileSpawn Child unter dem TemplateISM
+	// Search for ProjectileSpawn child under the TemplateISM
 	const FName ProjectileSpawnTag = TEXT("ProjectileSpawn");
 	TArray<USceneComponent*> Children;
 	TemplateISM->GetChildrenComponents(true, Children);
@@ -765,14 +765,14 @@ void UUnitVisualManager::SwapUnitVisualToRuin(FMassEntityHandle Entity, AMassUni
 	UInstancedStaticMeshComponent* RuinISM = GetOrCreateISM(RuinMesh, RuinMaterial, bCastShadow);
 	if (!RuinISM) return;
 
-	// Wie in AssignUnitVisual: der Pool schluesselt nur ueber Material 0. Bei einem Mesh mit MEHREREN
-	// Materialslots (DuneTyrant, SiegeColossus, Needle-Wing) behielten die weiteren Slots das Material des
-	// Mesh-Assets - die Leiche loeste sich dann nur teilweise auf, der Rest blieb als solides, unbewegtes
-	// Stueck stehen. Ein Ruin-Mesh ohne eigenes Material (RuinMaterial == null) bleibt unberuehrt.
+	// As in AssignUnitVisual: the pool keys only on material 0. With a mesh with SEVERAL
+	// material slots (DuneTyrant, SiegeColossus, Needle-Wing) the other slots kept the material of the
+	// mesh asset - the corpse then dissolved only partially, the rest remained as a solid, unmoving
+	// piece. A ruin mesh without its own material (RuinMaterial == null) stays untouched.
 	if (RuinMaterial)
 	{
-		const int32 SlotAnzahl = RuinISM->GetNumMaterials();
-		for (int32 Slot = 1; Slot < SlotAnzahl; ++Slot)
+		const int32 SlotCount = RuinISM->GetNumMaterials();
+		for (int32 Slot = 1; Slot < SlotCount; ++Slot)
 		{
 			if (RuinISM->GetMaterial(Slot) != RuinMaterial)
 			{
@@ -800,7 +800,7 @@ void UUnitVisualManager::SwapUnitVisualToRuin(FMassEntityHandle Entity, AMassUni
 		NewIndex = RuinISM->AddInstance(FTransform::Identity);
 	}
 
-	// Wie oben: die geerbte Aufloesung der Vorbelegung wuerde die Ruine unsichtbar machen.
+	// As above: the inherited dissolve of the previous assignment would make the ruin invisible.
 	if (RuinISM->NumCustomDataFloats > GDissolveCustomDataIndex)
 	{
 		RuinISM->SetCustomDataValue(NewIndex, GDissolveCustomDataIndex, 0.0f, true);

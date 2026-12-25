@@ -5,7 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "MassEntityTypes.h"
-#include "Subsystems/ResourceVisualManager.h" // For FMeshMaterialKey
+#include "System/ResourceVisualManager.h" // For FMeshMaterialKey
 #include "Engine/DataTable.h"
 #include "UnitVisualManager.generated.h"
 

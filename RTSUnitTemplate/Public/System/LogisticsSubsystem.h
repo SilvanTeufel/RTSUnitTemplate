@@ -171,6 +171,13 @@ public:
 	/** Footprint radius of a base (capsule or colliding bounds, whichever is larger). */
 	static float GetBaseRadius(const ABuildingBase* Base);
 
+	/**
+	 * Dock slot geometry (pure, tested): EdgePoint if no claimed spot is closer than Spacing (2D), else the next
+	 * point on the ring round Center through EdgePoint, alternating left and right, at most 0.6 pi away.
+	 * All taken: EdgePoint (the shuttle queues there).
+	 */
+	static FVector FindFreeRingSlot(const FVector& Center, const FVector& EdgePoint, float Spacing, TConstArrayView<FVector> Claimed);
+
 private:
 	void RefreshRoads(AResourceGameMode* GameMode);
 	void RefreshSupplyRoads(AResourceGameMode* GameMode);
@@ -203,6 +210,8 @@ private:
 
 	/** Where Unit stands while it loads / unloads at Base: on the edge facing Toward, plus its own radius and LogisticsDockGap. */
 	FVector GetDockPoint(const ABuildingBase* Base, const AUnitBase* Unit, const FVector& Toward) const;
+	/** EdgePoint, or the next spot along the base's edge that no other shuttle heading for / standing at Base has claimed. */
+	FVector FindFreeDockSlot(const ABuildingBase* Base, const AUnitBase* Unit, const FVector& EdgePoint) const;
 	/** Distance from Base's centre at which Unit touches it (base radius + unit radius + LogisticsDockGap). */
 	float GetDockDistance(const ABuildingBase* Base, const AUnitBase* Unit) const;
 

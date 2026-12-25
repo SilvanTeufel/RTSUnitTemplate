@@ -9,8 +9,8 @@
 #include "AbilityTemplateSubsystem.generated.h"
 
 /**
- * Die vier Faehigkeits-Slots einer Tierklasse, so wie der Spieler sie im AbilityChooser
- * gesetzt hat. None heisst "nicht vergeben".
+ * The four ability slots of a unit class, as the player set them in the AbilityChooser.
+ * None means "not assigned".
  */
 USTRUCT()
 struct FTierAbilityTemplate
@@ -25,7 +25,7 @@ struct FTierAbilityTemplate
 
 	EGASAbilityInputID Throw = EGASAbilityInputID::None;
 
-	/** Slot 0 Offensive, 1 Defensive, 2 Attack, 3 Throw - dieselbe Reihenfolge wie in
+	/** Slot 0 Offensive, 1 Defensive, 2 Attack, 3 Throw - the same order as in
 	 *  AAbilityUnit::SpendAbilityPoints. */
 	EGASAbilityInputID Hole(int32 Slot) const
 	{
@@ -38,28 +38,28 @@ struct FTierAbilityTemplate
 		}
 	}
 
-	void Setze(int32 Slot, EGASAbilityInputID Wert)
+	void Set(int32 Slot, EGASAbilityInputID RawValue)
 	{
 		switch (Slot)
 		{
-		case 0:  Offensive = Wert; break;
-		case 1:  Defensive = Wert; break;
-		case 2:  Attack    = Wert; break;
-		default: Throw     = Wert; break;
+		case 0:  Offensive = RawValue; break;
+		case 1:  Defensive = RawValue; break;
+		case 2:  Attack    = RawValue; break;
+		default: Throw     = RawValue; break;
 		}
 	}
 };
 
 /**
- * Merkt sich je Team und Tierklasse, welche Faehigkeiten der Spieler gewaehlt hat.
+ * Remembers per team and unit class which abilities the player chose.
  *
- * Hintergrund: der AbilityChooser vergab bisher nur an die Einheiten, die im Moment des
- * Klicks existierten. Jede spaeter gebaute Einheit stand wieder ohne da und musste einzeln
- * angeklickt werden. Die Vorlage hier wird von UAbilityTemplateProcessor alle paar Sekunden
- * auf neue Einheiten angewandt.
+ * Background: the AbilityChooser so far only assigned to the units that existed at the moment of the
+ * click. Every unit built later was again without them and had to be clicked individually.
+ * The template here is applied by UAbilityTemplateProcessor to new units every few
+ * seconds.
  *
- * Bewusst ein WorldSubsystem und kein Feld am Controller: der Prozessor laeuft ueber Mass und
- * hat keinen Controller zur Hand, und die Vorlage soll eine Partie lang gelten - nicht laenger.
+ * Deliberately a WorldSubsystem and not a field on the controller: the processor runs over Mass and
+ * has no controller at hand, and the template should last for one match - no longer.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API UAbilityTemplateSubsystem : public UWorldSubsystem
@@ -67,16 +67,16 @@ class RTSUNITTEMPLATE_API UAbilityTemplateSubsystem : public UWorldSubsystem
 	GENERATED_BODY()
 
 public:
-	/** Haelt eine Wahl fest. Slot wie in SpendAbilityPoints (0-3). */
-	void Merken(int32 TeamId, FGameplayTag TierTag, int32 Slot, EGASAbilityInputID AbilityID);
+	/** Records a choice. Slot as in SpendAbilityPoints (0-3). */
+	void Remember(int32 TeamId, FGameplayTag TierTag, int32 Slot, EGASAbilityInputID AbilityID);
 
-	/** Die Vorlage der Tierklasse, oder nullptr wenn der Spieler dort noch nichts gewaehlt hat. */
+	/** The template of the unit class, or nullptr if the player has not chosen anything there yet. */
 	const FTierAbilityTemplate* Hole(int32 TeamId, FGameplayTag TierTag) const;
 
-	/** Alle bekannten Tags eines Teams - der Prozessor prueft damit die Tags einer Einheit. */
-	void SammleTags(int32 TeamId, TArray<FGameplayTag>& OutTags) const;
+	/** All known tags of a team - the processor checks a unit's tags against them. */
+	void GatherTags(int32 TeamId, TArray<FGameplayTag>& OutTags) const;
 
 private:
-	/** Team -> Tierklassen-Tag -> Vorlage. */
-	TMap<int32, TMap<FGameplayTag, FTierAbilityTemplate>> Vorlagen;
+	/** Team -> unit class tag -> template. */
+	TMap<int32, TMap<FGameplayTag, FTierAbilityTemplate>> Templates;
 };

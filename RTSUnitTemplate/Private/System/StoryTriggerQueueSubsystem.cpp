@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "System/StoryTriggerQueueSubsystem.h"
+#include "Core/RTSLog.h"
 #include "Widgets/StoryWidgetBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"
@@ -97,7 +98,6 @@ bool UStoryTriggerQueueSubsystem::AreStoryWidgetsEnabled()
 
 void UStoryTriggerQueueSubsystem::SkipDisabledStories()
 {
-	UE_LOG(LogTemp, Verbose, TEXT("[StoryQueue] Story-Popups aus: %d wartende uebersprungen"), Pending.Num());
 	Pending.Empty();
 	if (ActiveWidget)
 	{
@@ -110,7 +110,7 @@ void UStoryTriggerQueueSubsystem::SkipDisabledStories()
 		{
 			if (!ActiveWidget && Pending.Num() == 0)
 			{
-				StoryEndeAnAlleMelden();
+				ReportStoryEndToAll();
 			}
 		}));
 	}
@@ -141,43 +141,40 @@ float UStoryTriggerQueueSubsystem::GetMasterVolume() const
 void UStoryTriggerQueueSubsystem::EnqueueStory(const FStoryQueueItem& Item)
 {
 	Pending.Add(Item);
-	UE_LOG(LogTemp, Verbose, TEXT("[StoryQueue] Eingereiht von %s (Ton %s), wartend %d, aktiv %d"), *GetNameSafe(Item.TriggeringSource.Get()),
-		*GetNameSafe(Item.Sound), Pending.Num(), ActiveWidget ? 1 : 0);
 
-	// Quelle merken - siehe QuellenSeitRuhe im Header. Wer beim Ausloesen die Musik leiser
-	// dreht, muss das Ende auch dann erfahren, wenn zwischendurch eine andere Quelle die
-	// aktive geworden ist.
+	// Remember the source - see SourcesSinceIdle in the header. Whoever turns down the music
+	// when triggering has to learn about the end even if another source has become
+	// the active one in between.
 	if (Item.TriggeringSource.IsValid())
 	{
-		QuellenSeitRuhe.AddUnique(Item.TriggeringSource);
+		SourcesSinceIdle.AddUnique(Item.TriggeringSource);
 	}
 
 	TryPlayNext();
 }
 
-void UStoryTriggerQueueSubsystem::StoryEndeAnAlleMelden()
+void UStoryTriggerQueueSubsystem::ReportStoryEndToAll()
 {
-	UE_LOG(LogTemp, Verbose, TEXT("[StoryQueue] Ende an alle melden, %d Quellen seit Ruhe"), QuellenSeitRuhe.Num());
-	TSet<UObject*> Gemeldet;
-	for (const TWeakObjectPtr<UObject>& Quelle : QuellenSeitRuhe)
+	TSet<UObject*> Reported;
+	for (const TWeakObjectPtr<UObject>& SupplySource : SourcesSinceIdle)
 	{
-		if (!Quelle.IsValid())
+		if (!SupplySource.IsValid())
 		{
 			continue;
 		}
 
-		if (AStoryTriggerActor* Actor = Cast<AStoryTriggerActor>(Quelle.Get()))
+		if (AStoryTriggerActor* Actor = Cast<AStoryTriggerActor>(SupplySource.Get()))
 		{
 			Actor->OnStoryFinished.Broadcast();
 		}
-		else if (UStoryTriggerComponent* Comp = Cast<UStoryTriggerComponent>(Quelle.Get()))
+		else if (UStoryTriggerComponent* Comp = Cast<UStoryTriggerComponent>(SupplySource.Get()))
 		{
 			Comp->OnStoryFinished.Broadcast();
 		}
-		Gemeldet.Add(Quelle.Get());
+		Reported.Add(SupplySource.Get());
 	}
 
-	QuellenSeitRuhe.Empty();
+	SourcesSinceIdle.Empty();
 
 	// A source that lowered the music can be gone by now (a boss with its trigger, a destroyed
 	// actor) - then nobody restored it and the music stayed quiet until the level changed.
@@ -187,7 +184,7 @@ void UStoryTriggerQueueSubsystem::StoryEndeAnAlleMelden()
 	{
 		for (TActorIterator<AStoryTriggerActor> It(World); It; ++It)
 		{
-			if (IsValid(*It) && !Gemeldet.Contains(*It))
+			if (IsValid(*It) && !Reported.Contains(*It))
 			{
 				It->OnStoryFinished.Broadcast();
 			}
@@ -197,7 +194,6 @@ void UStoryTriggerQueueSubsystem::StoryEndeAnAlleMelden()
 
 void UStoryTriggerQueueSubsystem::ClearActive()
 {
-	UE_LOG(LogTemp, Verbose, TEXT("[StoryQueue] ClearActive, wartend %d"), Pending.Num());
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(ActiveTimerHandle);
@@ -220,12 +216,12 @@ void UStoryTriggerQueueSubsystem::ClearActive()
 		ActiveWidget = nullptr;
 	}
 
-	// Ist nichts mehr in der Warteschlange, hat die Erzaehlung wirklich geendet: dann bekommen
-	// ALLE Quellen ihr OnStoryFinished, nicht nur die zuletzt aktive. Ohne das blieb die von
-	// einer frueheren Quelle abgesenkte Musik leise (siehe QuellenSeitRuhe im Header).
+	// If nothing is left in the queue, the narration has really ended: then ALL
+	// sources get their OnStoryFinished, not only the last active one. Without that the music
+	// lowered by an earlier source stayed quiet (see SourcesSinceIdle in the header).
 	if (Pending.Num() == 0)
 	{
-		StoryEndeAnAlleMelden();
+		ReportStoryEndToAll();
 	}
 }
 
@@ -269,24 +265,24 @@ void UStoryTriggerQueueSubsystem::TryPlayNext()
 		Item.WidgetClass = UStoryWidgetBase::StaticClass();
 	}
 
-	// BEHEBUNG (22.08.2026): Absenken der Lautstaerke erst setzen, wenn die Story auch
-	// wirklich laeuft.
+	// FIX (22.08.2026): only lower the volume once the story
+	// really runs.
 	//
-	// Frueher standen bIsStoryActive = true und GlobalSoundMultiplier = LowerVolume schon hier,
-	// also VOR zwei Ausstiegen: dem fehlenden PlayerController direkt darunter und dem Fall,
-	// dass kein Widget zustande kommt. Wurde einer davon genommen, blieb die Lautstaerke auf
-	// 0.4 stehen und es war weder ein Widget noch ein Schliess-Timer da, der sie je wieder
-	// hochgesetzt haette - ClearActive() wird nur ueber diesen Timer erreicht. Die Musik blieb
-	// dann bis zum Levelwechsel leise.
+	// Before, bIsStoryActive = true and GlobalSoundMultiplier = LowerVolume were already here,
+	// i.e. BEFORE two exits: the missing PlayerController directly below and the case
+	// that no widget comes about. If one of them was taken, the volume stayed at
+	// 0.4 and there was neither a widget nor a close timer that would ever have raised it
+	// again - ClearActive() is only reached via this timer. The music then stayed
+	// quiet until the level change.
 	//
-	// Beides wird deshalb erst unten gesetzt, direkt beim Bewaffnen des Timers, der es auch
-	// wieder abbaut. Zustand und sein Abbau gehoeren zusammen.
+	// Both are therefore only set further below, right when arming the timer that also
+	// removes it again. State and its teardown belong together.
 
-	// Ein Story-Widget gehoert in einen LOKALEN Viewport. GetPlayerController(World, 0) liefert
-	// auf einem Dedicated Server aber den Controller des ENTFERNTEN Spielers - dort ist kein
-	// Controller lokal. CreateWidget lehnt den dann ab ("Only Local Player Controllers can be
-	// assigned to widgets") und die Story bleibt trotzdem als laufend vermerkt. Deshalb gezielt
-	// den ersten lokalen Controller holen und ohne einen solchen gar nicht erst anfangen.
+	// A story widget belongs in a LOCAL viewport. On a dedicated server, however,
+	// GetPlayerController(World, 0) returns the controller of the REMOTE player - no
+	// controller there is local. CreateWidget then rejects it ("Only Local Player Controllers can be
+	// assigned to widgets") and the story is still noted as running. So explicitly
+	// fetch the first local controller and do not even start without one.
 	APlayerController* PC = GEngine ? GEngine->GetFirstLocalPlayerController(World) : nullptr;
 	if (!PC)
 	{
@@ -372,8 +368,8 @@ void UStoryTriggerQueueSubsystem::TryPlayNext()
 
 	ActiveWidget = Widget;
 
-	// Ab hier ist die Story sicher sichtbar und der Schliess-Timer wird unten bewaffnet -
-	// erst jetzt darf die uebrige Tonkulisse leiser werden (siehe Hinweis oben).
+	// From here on the story is certainly visible and the close timer is armed below -
+	// only now may the rest of the soundscape get quieter (see note above).
 	bIsStoryActive = true;
 	if (!Item.Sound)
 	{
@@ -424,8 +420,6 @@ void UStoryTriggerQueueSubsystem::TryPlayNext()
 		DisplayTime = FallbackDisplaySeconds;
 	}
 	World->GetTimerManager().SetTimer(ActiveTimerHandle, this, &UStoryTriggerQueueSubsystem::OnActiveLifetimeFinished, DisplayTime, false);
-	UE_LOG(LogTemp, Verbose, TEXT("[StoryQueue] Zeige von %s (Ton %s) fuer %.1f s, wartend %d"), *GetNameSafe(Item.TriggeringSource.Get()),
-		*GetNameSafe(Item.Sound), DisplayTime, Pending.Num());
 }
 
 void UStoryTriggerQueueSubsystem::PlayVoice(USoundBase* Sound)
@@ -501,17 +495,17 @@ void UStoryTriggerQueueSubsystem::OnMusicRestoreDue()
 	// ClearActive later notifies again; RestoreVolume ignores the repeat.
 	if (Pending.Num() == 0)
 	{
-		StoryEndeAnAlleMelden();
+		ReportStoryEndToAll();
 	}
 }
 
 void UStoryTriggerQueueSubsystem::OnNextStoryDelayFinished()
 {
-	// 19.10.2026: Der Pausen-Timer rief TryPlayNext direkt auf. Waehrend seines eigenen Rueckrufs
-	// meldet IsTimerActive ihn aber noch als aktiv (Status Executing) - TryPlayNext stieg an der
-	// Pausen-Pruefung aus, und die naechste Story blieb fuer immer liegen. Mit nicht leerer
-	// Warteschlange kam auch StoryEndeAnAlleMelden nie: die Musik blieb leise (gesehen bei der
-	// WinCondition-Ansage von Cmdr. Vael direkt nach einem Philosophy-Spruch).
+	// 19.10.2026: the pause timer called TryPlayNext directly. During its own callback,
+	// however, IsTimerActive still reports it as active (status Executing) - TryPlayNext bailed out at the
+	// pause check, and the next story stayed put forever. With a non-empty
+	// queue ReportStoryEndToAll never came either: the music stayed quiet (seen with the
+	// WinCondition announcement of Cmdr. Vael right after a Philosophy line).
 	NextStoryTimerHandle.Invalidate();
 	TryPlayNext();
 }

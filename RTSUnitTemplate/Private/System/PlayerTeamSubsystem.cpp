@@ -1,5 +1,6 @@
 ﻿// Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "System/PlayerTeamSubsystem.h"
+#include "Core/RTSLog.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Engine/Engine.h"
@@ -12,26 +13,24 @@ void UPlayerTeamSubsystem::SetTeamForPlayer(APlayerController* PlayerController,
 {
 	if (PlayerController && PlayerController->PlayerState)
 	{
-		// 1) PlayerId (kann sich über Travel ändern, aber wir speichern es trotzdem)
+		// 1) PlayerId (can change across travel, but we store it anyway)
 		const int32 PlayerId = PlayerController->PlayerState->GetPlayerId();
 		PendingTeams.FindOrAdd(PlayerId) = TeamId;
 
-		// 2) Spielername als stabilerer Schlüssel über Travel (sofern der Name gleich bleibt)
+		// 2) Player name as a more stable key across travel (as long as the name stays the same)
 		const FString PlayerName = PlayerController->PlayerState->GetPlayerName();
 		if (!PlayerName.IsEmpty())
 		{
 			PendingTeamsByName.FindOrAdd(PlayerName) = TeamId;
 		}
 
-		// 3) Netzwerkadresse als letzter Fallback (Seamless behält Connection)
+		// 3) Network address as last fallback (seamless keeps the connection)
 		const FString NetAddr = PlayerController->GetPlayerNetworkAddress();
 		if (!NetAddr.IsEmpty())
 		{
 			PendingTeamsByNetworkAddress.FindOrAdd(NetAddr) = TeamId;
 		}
 
-		UE_LOG(LogTemp, Log, TEXT("Team set for Player (Id:%d, Name:%s, Addr:%s) -> %d"),
-			PlayerId, *PlayerName, *NetAddr, TeamId);
 	}
 }
 
@@ -43,7 +42,7 @@ bool UPlayerTeamSubsystem::GetTeamForPlayer(APlayerController* PlayerController,
 		const FString PlayerName = PlayerController->PlayerState->GetPlayerName();
 		const FString NetAddr = PlayerController->GetPlayerNetworkAddress();
 
-		// 1) Versuch per PlayerId
+		// 1) Attempt via PlayerId
 		if (int32* FoundTeam = PendingTeams.Find(PlayerId))
 		{
 			OutTeamId = *FoundTeam;
@@ -56,7 +55,7 @@ bool UPlayerTeamSubsystem::GetTeamForPlayer(APlayerController* PlayerController,
 			return true;
 		}
 
-		// 2) Versuch per Spielername
+		// 2) Attempt via player name
 		if (!PlayerName.IsEmpty())
 		{
 			if (int32* FoundTeamByName = PendingTeamsByName.Find(PlayerName))
@@ -72,7 +71,7 @@ bool UPlayerTeamSubsystem::GetTeamForPlayer(APlayerController* PlayerController,
 			}
 		}
 
-		// 3) Versuch per Netzwerkadresse
+		// 3) Attempt via network address
 		if (!NetAddr.IsEmpty())
 		{
 			if (int32* FoundTeamByAddr = PendingTeamsByNetworkAddress.Find(NetAddr))

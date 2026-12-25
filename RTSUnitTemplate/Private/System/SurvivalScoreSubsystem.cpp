@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
 #include "System/SurvivalScoreSubsystem.h"
+#include "Core/RTSLog.h"
 
 #include "Kismet/GameplayStatics.h"
 #include "Engine/GameInstance.h"
@@ -14,53 +15,53 @@
 
 namespace
 {
-	/** Die Liste liegt als JSON im Speicherobjekt - so bleibt das Format erweiterbar. */
-	TArray<FSurvivalScoreEntry> AusJson(const FString& Json)
+	/** The list is stored as JSON in the save object - this keeps the format extensible. */
+	TArray<FSurvivalScoreEntry> OffJson(const FString& Json)
 	{
-		TArray<FSurvivalScoreEntry> Ergebnis;
-		TArray<TSharedPtr<FJsonValue>> Werte;
-		const TSharedRef<TJsonReader<>> Leser = TJsonReaderFactory<>::Create(Json);
-		if (!FJsonSerializer::Deserialize(Leser, Werte))
+		TArray<FSurvivalScoreEntry> ResultValue;
+		TArray<TSharedPtr<FJsonValue>> Values;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
+		if (!FJsonSerializer::Deserialize(Reader, Values))
 		{
-			return Ergebnis;
+			return ResultValue;
 		}
-		for (const TSharedPtr<FJsonValue>& Wert : Werte)
+		for (const TSharedPtr<FJsonValue>& RawValue : Values)
 		{
-			const TSharedPtr<FJsonObject>* Objekt = nullptr;
-			if (!Wert.IsValid() || !Wert->TryGetObject(Objekt))
+			const TSharedPtr<FJsonObject>* Object = nullptr;
+			if (!RawValue.IsValid() || !RawValue->TryGetObject(Object))
 			{
 				continue;
 			}
-			FSurvivalScoreEntry Eintrag;
-			Eintrag.PlayerName = (*Objekt)->GetStringField(TEXT("name"));
-			Eintrag.Seconds = (*Objekt)->GetNumberField(TEXT("seconds"));
-			Eintrag.Waves = (*Objekt)->GetIntegerField(TEXT("waves"));
-			Eintrag.UnixTime = static_cast<int64>((*Objekt)->GetNumberField(TEXT("time")));
-			Ergebnis.Add(Eintrag);
+			FSurvivalScoreEntry ListEntry;
+			ListEntry.PlayerName = (*Object)->GetStringField(TEXT("name"));
+			ListEntry.Seconds = (*Object)->GetNumberField(TEXT("seconds"));
+			ListEntry.Waves = (*Object)->GetIntegerField(TEXT("waves"));
+			ListEntry.UnixTime = static_cast<int64>((*Object)->GetNumberField(TEXT("time")));
+			ResultValue.Add(ListEntry);
 		}
-		return Ergebnis;
+		return ResultValue;
 	}
 
-	FString NachJson(const TArray<FSurvivalScoreEntry>& Liste)
+	FString AfterJson(const TArray<FSurvivalScoreEntry>& List)
 	{
-		TArray<TSharedPtr<FJsonValue>> Werte;
-		for (const FSurvivalScoreEntry& E : Liste)
+		TArray<TSharedPtr<FJsonValue>> Values;
+		for (const FSurvivalScoreEntry& E : List)
 		{
-			TSharedRef<FJsonObject> Objekt = MakeShared<FJsonObject>();
-			Objekt->SetStringField(TEXT("name"), E.PlayerName);
-			Objekt->SetNumberField(TEXT("seconds"), E.Seconds);
-			Objekt->SetNumberField(TEXT("waves"), E.Waves);
-			Objekt->SetNumberField(TEXT("time"), static_cast<double>(E.UnixTime));
-			Werte.Add(MakeShared<FJsonValueObject>(Objekt));
+			TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+			Object->SetStringField(TEXT("name"), E.PlayerName);
+			Object->SetNumberField(TEXT("seconds"), E.Seconds);
+			Object->SetNumberField(TEXT("waves"), E.Waves);
+			Object->SetNumberField(TEXT("time"), static_cast<double>(E.UnixTime));
+			Values.Add(MakeShared<FJsonValueObject>(Object));
 		}
-		FString Aus;
-		const TSharedRef<TJsonWriter<>> Schreiber = TJsonWriterFactory<>::Create(&Aus);
-		FJsonSerializer::Serialize(Werte, Schreiber);
-		return Aus;
+		FString Off;
+		const TSharedRef<TJsonWriter<>> Schreiber = TJsonWriterFactory<>::Create(&Off);
+		FJsonSerializer::Serialize(Values, Schreiber);
+		return Off;
 	}
 }
 
-TArray<FSurvivalScoreEntry> USurvivalScoreSubsystem::LadeListe(const FString& MapName) const
+TArray<FSurvivalScoreEntry> USurvivalScoreSubsystem::LoadList(const FString& MapName) const
 {
 	if (!UGameplayStatics::DoesSaveGameExist(SlotName(), 0))
 	{
@@ -73,11 +74,11 @@ TArray<FSurvivalScoreEntry> USurvivalScoreSubsystem::LadeListe(const FString& Ma
 		return TArray<FSurvivalScoreEntry>();
 	}
 	const FString* Json = Save->MapToJson.Find(MapName);
-	return Json ? AusJson(*Json) : TArray<FSurvivalScoreEntry>();
+	return Json ? OffJson(*Json) : TArray<FSurvivalScoreEntry>();
 }
 
-void USurvivalScoreSubsystem::SpeichereListe(const FString& MapName,
-                                             const TArray<FSurvivalScoreEntry>& Liste) const
+void USurvivalScoreSubsystem::SaveList(const FString& MapName,
+                                             const TArray<FSurvivalScoreEntry>& List) const
 {
 	USurvivalScoreSave* Save = nullptr;
 	if (UGameplayStatics::DoesSaveGameExist(SlotName(), 0))
@@ -91,10 +92,9 @@ void USurvivalScoreSubsystem::SpeichereListe(const FString& MapName,
 	}
 	if (!Save)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Survival-Rangliste] Speicherobjekt liess sich nicht anlegen"));
 		return;
 	}
-	Save->MapToJson.Add(MapName, NachJson(Liste));
+	Save->MapToJson.Add(MapName, AfterJson(List));
 	UGameplayStatics::SaveGameToSlot(Save, SlotName(), 0);
 }
 
@@ -122,8 +122,6 @@ void USurvivalScoreSubsystem::SetUnrankedRun(const FString& MapName, float Secon
 	LastRunSeconds = Seconds;
 	LastRunWaves = Waves;
 	bLastRunRanked = false;
-	UE_LOG(LogTemp, Log, TEXT("[Survival-Rangliste] %s: %s auf '%s' - nicht gewertet"),
-		*MapName, *FormatSeconds(Seconds), *Difficulty.ToString());
 }
 
 bool USurvivalScoreSubsystem::SubmitScore(const FString& MapName, const FString& PlayerName,
@@ -135,68 +133,65 @@ bool USurvivalScoreSubsystem::SubmitScore(const FString& MapName, const FString&
 	LastRunSeconds = Seconds;
 	LastRunWaves = Waves;
 	bLastRunRanked = true;
-	TArray<FSurvivalScoreEntry> Liste = LadeListe(MapName);
-	const float Bisher = Liste.Num() > 0 ? Liste[0].Seconds : 0.f;
+	TArray<FSurvivalScoreEntry> List = LoadList(MapName);
+	const float SoFar = List.Num() > 0 ? List[0].Seconds : 0.f;
 
-	FSurvivalScoreEntry Neu;
-	Neu.PlayerName = PlayerName.IsEmpty() ? TEXT("Spieler") : PlayerName;
-	Neu.Seconds = Seconds;
-	Neu.Waves = Waves;
-	Neu.UnixTime = FDateTime::UtcNow().ToUnixTimestamp();
-	Liste.Add(Neu);
+	FSurvivalScoreEntry New;
+	New.PlayerName = PlayerName.IsEmpty() ? TEXT("Spieler") : PlayerName;
+	New.Seconds = Seconds;
+	New.Waves = Waves;
+	New.UnixTime = FDateTime::UtcNow().ToUnixTimestamp();
+	List.Add(New);
 
-	Liste.Sort([](const FSurvivalScoreEntry& A, const FSurvivalScoreEntry& B)
+	List.Sort([](const FSurvivalScoreEntry& A, const FSurvivalScoreEntry& B)
 	{
 		return A.Seconds > B.Seconds;
 	});
-	if (Liste.Num() > FMath::Max(1, MaxStoredPerMap))
+	if (List.Num() > FMath::Max(1, MaxStoredPerMap))
 	{
-		Liste.SetNum(FMath::Max(1, MaxStoredPerMap));
+		List.SetNum(FMath::Max(1, MaxStoredPerMap));
 	}
-	SpeichereListe(MapName, Liste);
+	SaveList(MapName, List);
 
-	const bool bNeueBestzeit = Seconds > Bisher;
-	if (bNeueBestzeit)
+	const bool bNewBestTime = Seconds > SoFar;
+	if (bNewBestTime)
 	{
 		HighscoreMap = MapName;
 		HighscoreSeconds = Seconds;
-		HighscorePrevious = Bisher;
+		HighscorePrevious = SoFar;
 		HighscoreWaves = Waves;
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Survival-Rangliste] %s: %s nach %s (Welle %d)%s"),
-		*MapName, *Neu.PlayerName, *FormatSeconds(Seconds), Waves,
-		bNeueBestzeit ? TEXT(" - neue Bestzeit") : TEXT(""));
-	return bNeueBestzeit;
+	return bNewBestTime;
 }
 
 TArray<FSurvivalScoreEntry> USurvivalScoreSubsystem::GetScores(const FString& MapName,
                                                                int32 MaxEntries) const
 {
-	TArray<FSurvivalScoreEntry> Liste = LadeListe(MapName);
-	if (MaxEntries > 0 && Liste.Num() > MaxEntries)
+	TArray<FSurvivalScoreEntry> List = LoadList(MapName);
+	if (MaxEntries > 0 && List.Num() > MaxEntries)
 	{
-		Liste.SetNum(MaxEntries);
+		List.SetNum(MaxEntries);
 	}
-	return Liste;
+	return List;
 }
 
 float USurvivalScoreSubsystem::GetBestSeconds(const FString& MapName) const
 {
-	const TArray<FSurvivalScoreEntry> Liste = LadeListe(MapName);
-	return Liste.Num() > 0 ? Liste[0].Seconds : 0.f;
+	const TArray<FSurvivalScoreEntry> List = LoadList(MapName);
+	return List.Num() > 0 ? List[0].Seconds : 0.f;
 }
 
 FString USurvivalScoreSubsystem::FormatSeconds(float Seconds)
 {
-	const int32 Gesamt = FMath::Max(0, FMath::FloorToInt(Seconds));
-	const int32 Stunden = Gesamt / 3600;
-	const int32 Minuten = (Gesamt % 3600) / 60;
-	const int32 Rest = Gesamt % 60;
-	if (Stunden > 0)
+	const int32 GrandTotal = FMath::Max(0, FMath::FloorToInt(Seconds));
+	const int32 Hours = GrandTotal / 3600;
+	const int32 Minutes = (GrandTotal % 3600) / 60;
+	const int32 Rest = GrandTotal % 60;
+	if (Hours > 0)
 	{
-		return FString::Printf(TEXT("%dh %02dm %02ds"), Stunden, Minuten, Rest);
+		return FString::Printf(TEXT("%dh %02dm %02ds"), Hours, Minutes, Rest);
 	}
-	return FString::Printf(TEXT("%dm %02ds"), Minuten, Rest);
+	return FString::Printf(TEXT("%dm %02ds"), Minutes, Rest);
 }
 
 bool USurvivalScoreSubsystem::WasNewHighscore(const UObject* WorldContextObject, float& OutSeconds, float& OutPreviousBest, int32& OutWaves)
@@ -204,65 +199,65 @@ bool USurvivalScoreSubsystem::WasNewHighscore(const UObject* WorldContextObject,
 	OutSeconds = 0.f;
 	OutPreviousBest = 0.f;
 	OutWaves = 0;
-	UWorld* Welt = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
-	USurvivalScoreSubsystem* Rangliste = Welt && Welt->GetGameInstance() ? Welt->GetGameInstance()->GetSubsystem<USurvivalScoreSubsystem>() : nullptr;
-	if (!Rangliste || Rangliste->HighscoreMap.IsEmpty())
+	UWorld* WorldPtr = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	USurvivalScoreSubsystem* Leaderboard = WorldPtr && WorldPtr->GetGameInstance() ? WorldPtr->GetGameInstance()->GetSubsystem<USurvivalScoreSubsystem>() : nullptr;
+	if (!Leaderboard || Leaderboard->HighscoreMap.IsEmpty())
 	{
 		return false;
 	}
-	FString Karte = Welt->GetMapName();
-	Karte.RemoveFromStart(Welt->StreamingLevelsPrefix);
-	if (Rangliste->HighscoreMap != Karte)
+	FString Map = WorldPtr->GetMapName();
+	Map.RemoveFromStart(WorldPtr->StreamingLevelsPrefix);
+	if (Leaderboard->HighscoreMap != Map)
 	{
 		return false;
 	}
-	OutSeconds = Rangliste->HighscoreSeconds;
-	OutPreviousBest = Rangliste->HighscorePrevious;
-	OutWaves = Rangliste->HighscoreWaves;
+	OutSeconds = Leaderboard->HighscoreSeconds;
+	OutPreviousBest = Leaderboard->HighscorePrevious;
+	OutWaves = Leaderboard->HighscoreWaves;
 	return true;
 }
 
 FString USurvivalScoreSubsystem::GetScoreboardText(const UObject* WorldContextObject, int32 MaxEntries)
 {
-	UWorld* Welt = GEngine ? GEngine->GetWorldFromContextObject(
+	UWorld* WorldPtr = GEngine ? GEngine->GetWorldFromContextObject(
 		WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
-	if (!Welt || !Welt->GetGameInstance())
+	if (!WorldPtr || !WorldPtr->GetGameInstance())
 	{
 		return FString();
 	}
-	USurvivalScoreSubsystem* Rangliste =
-		Welt->GetGameInstance()->GetSubsystem<USurvivalScoreSubsystem>();
-	if (!Rangliste)
+	USurvivalScoreSubsystem* Leaderboard =
+		WorldPtr->GetGameInstance()->GetSubsystem<USurvivalScoreSubsystem>();
+	if (!Leaderboard)
 	{
 		return FString();
 	}
 
-	FString Karte = Welt->GetMapName();
-	Karte.RemoveFromStart(Welt->StreamingLevelsPrefix);
+	FString Map = WorldPtr->GetMapName();
+	Map.RemoveFromStart(WorldPtr->StreamingLevelsPrefix);
 
-	// Leichter Schwierigkeitsgrad: nur die eigene Zeit, keine Bestenliste.
-	if (!Rangliste->UnrankedMap.IsEmpty() && Rangliste->UnrankedMap == Karte)
+	// Easy difficulty: only the own time, no leaderboard.
+	if (!Leaderboard->UnrankedMap.IsEmpty() && Leaderboard->UnrankedMap == Map)
 	{
 		return FString::Printf(TEXT("You survived %s (wave %d)\n%s - only Competitive games count for the best times.\n"),
-			*FormatSeconds(Rangliste->UnrankedSeconds), Rangliste->UnrankedWaves, *Rangliste->UnrankedDifficulty.ToString());
+			*FormatSeconds(Leaderboard->UnrankedSeconds), Leaderboard->UnrankedWaves, *Leaderboard->UnrankedDifficulty.ToString());
 	}
 
-	const TArray<FSurvivalScoreEntry> Liste = Rangliste->GetScores(Karte, MaxEntries);
-	if (Liste.Num() == 0)
+	const TArray<FSurvivalScoreEntry> List = Leaderboard->GetScores(Map, MaxEntries);
+	if (List.Num() == 0)
 	{
 		return FString();
 	}
 
 	FString Text;
-	if (!Rangliste->HighscoreMap.IsEmpty() && Rangliste->HighscoreMap == Karte)
+	if (!Leaderboard->HighscoreMap.IsEmpty() && Leaderboard->HighscoreMap == Map)
 	{
 		Text += TEXT("!!!! NEW HIGHSCORE !!!!\n\n");
 	}
 	Text += TEXT("Best times\n");
-	for (int32 i = 0; i < Liste.Num(); ++i)
+	for (int32 i = 0; i < List.Num(); ++i)
 	{
-		Text += FString::Printf(TEXT("%d. %s - %s (wave %d)\n"), i + 1, *Liste[i].PlayerName,
-			*FormatSeconds(Liste[i].Seconds), Liste[i].Waves);
+		Text += FString::Printf(TEXT("%d. %s - %s (wave %d)\n"), i + 1, *List[i].PlayerName,
+			*FormatSeconds(List[i].Seconds), List[i].Waves);
 	}
 	return Text;
 }

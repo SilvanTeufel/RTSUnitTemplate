@@ -7,12 +7,12 @@
 #include "RTSTravelHelpers.generated.h"
 
 /**
- * Levelwechsel, der im Mehrspieler alle Mitspieler mitnimmt.
+ * Level change that takes all players along in multiplayer.
  *
- * Hintergrund: BP_StoryStage_AH reiste bisher mit OpenLevel weiter. OpenLevel wirkt nur
- * lokal - startet man ein Kampagnenlevel ueber die Lobby, landet der Host im Spiellevel
- * und die Clients bleiben im Storylevel stehen. ServerTravel nimmt alle mit, ist aber im
- * Einzelspieler nicht immer verfuegbar. Diese Funktion waehlt anhand des NetMode.
+ * Background: BP_StoryStage_AH so far travelled on with OpenLevel. OpenLevel only works
+ * locally - if a campaign level is started via the lobby, the host ends up in the game level
+ * and the clients stay in the story level. ServerTravel takes everyone along, but is
+ * not always available in single player. This function chooses based on the NetMode.
  */
 UCLASS()
 class RTSUNITTEMPLATE_API URTSTravelHelpers : public UBlueprintFunctionLibrary
@@ -21,15 +21,15 @@ class RTSUNITTEMPLATE_API URTSTravelHelpers : public UBlueprintFunctionLibrary
 
 public:
 	/**
-	 * Reist zu einer Karte - per ServerTravel im Netzwerkspiel, sonst per OpenLevel.
+	 * Travels to a map - via ServerTravel in a network game, otherwise via OpenLevel.
 	 *
-	 * @param WorldContextObject  Beliebiges Objekt aus der Welt.
-	 * @param MapName   Kartenname oder voller Paketpfad. Ein bereits angehaengtes "?..."
-	 *                  wird uebernommen.
-	 * @param ExtraOptions  Zusaetzliche Optionen, mit oder ohne fuehrendes "?". Der
-	 *                  GameMode muss hier NICHT stehen: die Kampagnenlevel tragen ihn in
-	 *                  ihren WorldSettings.
-	 * @return true, wenn der Reisebefehl abgesetzt wurde.
+	 * @param WorldContextObject  Any object from the world.
+	 * @param MapName   Map name or full package path. An already appended "?..."
+	 *                  is carried over.
+	 * @param ExtraOptions  Additional options, with or without leading "?". The
+	 *                  GameMode does NOT need to be here: the campaign levels carry it in
+	 *                  their WorldSettings.
+	 * @return true if the travel command was issued.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RTSUnitTemplate|Travel",
 	          meta = (WorldContext = "WorldContextObject", AdvancedDisplay = "ExtraOptions"))
