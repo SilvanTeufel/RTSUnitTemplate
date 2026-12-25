@@ -1,7 +1,8 @@
 // Copyright 2023 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-#include "GameModes/FullProceduralMapComponent.h"
-#include "GameModes/RTSProceduralTerrain.h"
+#include "Procedural/FullProceduralMapComponent.h"
+#include "Core/RTSLog.h"
+#include "Procedural/RTSProceduralTerrain.h"
 #include "GameModes/RTSGameModeBase.h"
 #include "GameStates/ResourceGameState.h"
 #include "Core/RTSGround.h"
@@ -38,7 +39,6 @@ void UFullProceduralMapComponent::KeepTerrainForNextLoad(UWorld* World)
 	{
 		GKeptSeed = Comp->UsedSeed;
 		GKeptSeedMap = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
-		UE_LOG(LogTemp, Log, TEXT("[FullProcedural] keeping seed %d of %s for the retry."), GKeptSeed, *GKeptSeedMap);
 	}
 }
 
@@ -237,8 +237,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 	if (Providers.Num() == 0 || !NavSys)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[FullProcedural] %s - the map stays as it is."),
-			Providers.Num() == 0 ? TEXT("no actor with IRTSProceduralTerrain in the level") : TEXT("no navigation system"));
 		return false;
 	}
 	Provider = Providers[0];
@@ -376,7 +374,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 		if (GKeptSeed != 0 && GKeptSeedMap == MapPackage)
 		{
 			WantedSeed = GKeptSeed;
-			UE_LOG(LogTemp, Log, TEXT("[FullProcedural] retry nearby: seed %d kept."), WantedSeed);
 		}
 		GKeptSeed = 0;
 		GKeptSeedMap.Reset();
@@ -384,7 +381,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 	UsedSeed = IRTSProceduralTerrain::Execute_GenerateProceduralTerrain(Provider, WantedSeed, true);
 	if (UsedSeed == 0)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[FullProcedural] the terrain could not be built - the map stays as it is."));
 		return false;
 	}
 	const double NavStart = FPlatformTime::Seconds();
@@ -393,10 +389,8 @@ bool UFullProceduralMapComponent::PrepareMap()
 	const ANavigationData* NavData = NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
 	if (!NavData)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[FullProcedural] no navmesh after the build."));
 		return false;
 	}
-	UE_LOG(LogTemp, Log, TEXT("[FullProcedural] seed %d, navmesh built in %.2f s."), UsedSeed, FPlatformTime::Seconds() - NavStart);
 
 	// 3) Navmesh samples on a grid; their heights give the high ground.
 	FRandomStream Random(UsedSeed ^ 0x2545F491);
@@ -423,7 +417,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 	}
 	if (Samples.Num() < 8)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[FullProcedural] only %d navmesh samples - no placement."), Samples.Num());
 		return false;
 	}
 	// Random order once; every pick below walks it from the front.
@@ -515,7 +508,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 		}
 		if (!bFound)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("[FullProcedural] no spot for main base %s - it stays."), *G.Base->GetName());
 			continue;
 		}
 		G.bPlaced = true;
@@ -582,8 +574,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 							bPulled = true;
 						}
 					}
-					UE_LOG(LogTemp, Log, TEXT("[FullProcedural] %s was on another level (dz %.0f) - %s."), *Actor->GetName(),
-						OnNav.Location.Z - G.NewPos.Z, bPulled ? TEXT("pulled to the base's level") : TEXT("no spot on the base's level"));
 				}
 				if (!bPulled && (!bOnNav || !PathExists(G.NewPos, OnNav.Location)))
 				{
@@ -605,8 +595,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 				Place(Start, FVector(XY, GroundAt(XY, G.NewPos.Z) + Info.Above));
 			}
 		}
-		UE_LOG(LogTemp, Log, TEXT("[FullProcedural] main base %s%s: %s -> %s, %d actors along."), *Base->GetName(),
-			G.bHuman ? TEXT(" (human)") : TEXT(""), *G.OldPos.ToCompactString(), *G.NewPos.ToCompactString(), G.Members.Num());
 	}
 
 	// 6) The other placed actors: same spot, but on reachable navmesh.
@@ -664,7 +652,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 				if (bApart)
 				{
 					SpawnPoints.Add(Cand.Value);
-					UE_LOG(LogTemp, Log, TEXT("[FullProcedural] spawn point %s, detour %.2f."), *Cand.Value.ToCompactString(), Cand.Key);
 				}
 			}
 		}
@@ -719,8 +706,6 @@ bool UFullProceduralMapComponent::PrepareMap()
 	}
 	FString Points;
 	for (const FVector& P : SpawnPoints) Points += P.ToCompactString() + TEXT(" ");
-	UE_LOG(LogTemp, Log, TEXT("[FullProcedural] ready: %d samples (height %.0f..%.0f), %d bases placed, %.0f%% of the navmesh reachable, %d other actors moved, spawn points %s, %d relocations sent."),
-		Samples.Num(), MinZ, MaxZ, Placed.Num(), ReachableShare * 100.f, LooseMoved, *Points, State.Relocations.Num());
 	return true;
 }
 

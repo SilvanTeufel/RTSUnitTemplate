@@ -1,5 +1,6 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 #include "GameStates/UpgradeGameState.h"
+#include "Core/RTSLog.h"
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
 #include "Controller/PlayerController/CameraControllerBase.h"
@@ -35,17 +36,16 @@ void AUpgradeGameState::RequestTalentPause(ACameraControllerBase* Requester, flo
     if (!bTalentPauseActive)
     {
         AGameModeBase* GameMode = World->GetAuthGameMode();
-        // Schon aus dem Menue pausiert: das gehoert dem Spieler, nicht uns.
+        // Already paused from the menu: that belongs to the player, not to us.
         if (!GameMode || World->IsPaused())
         {
             return;
         }
         if (!GameMode->AllowPausing(Requester))
         {
-            UE_LOG(LogTemp, Warning, TEXT("[Talentpause] GameMode erlaubt keine Pause - es geht ohne weiter."));
             return;
         }
-        // Angehalten wird erst nach der Vorlaufzeit (TickTalentPause) - siehe TalentPauseAudioLeadSeconds.
+        // The pause only happens after the lead time (TickTalentPause) - see TalentPauseAudioLeadSeconds.
         const double Now = FPlatformTime::Seconds();
         const double Lead = FMath::Max(0.f, TalentPauseAudioLeadSeconds);
         bTalentPauseActive = true;
@@ -70,7 +70,7 @@ void AUpgradeGameState::RequestTalentPause(ACameraControllerBase* Requester, flo
     // Negative = no time limit (single player); the client then shows no countdown.
     const float Remaining = bTalentPauseUnlimited ? -1.f : FMath::Max(0.f, float(TalentPauseEndTime - FPlatformTime::Seconds()));
 
-    // Alle Spieler sehen den Countdown; den Baum oeffnen nur die Teams, die waehlen sollen.
+    // All players see the countdown; only the teams that have to choose open the tree.
     for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
     {
         if (ACameraControllerBase* PC = Cast<ACameraControllerBase>(It->Get()))
@@ -78,8 +78,6 @@ void AUpgradeGameState::RequestTalentPause(ACameraControllerBase* Requester, flo
             PC->Client_BeginTalentPause(Remaining, TalentPauseWaitingTeams.Contains(PC->SelectableTeamId));
         }
     }
-    UE_LOG(LogTemp, Log, TEXT("[Talentpause] Team %d waehlt - Spiel haelt an, noch %.1f s (%d Teams warten)."),
-        TeamId, Remaining, TalentPauseWaitingTeams.Num());
 }
 
 void AUpgradeGameState::NotifyTalentPauseChoice(int32 TeamId)
@@ -88,12 +86,10 @@ void AUpgradeGameState::NotifyTalentPauseChoice(int32 TeamId)
     {
         return;
     }
-    // Erst wenn alle Punkte vergeben sind (gemeldet 02.11.2026: der Baum ging nach dem ersten
-    // von fuenf Punkten zu).
+    // Only when all points are spent (reported 02.11.2026: the tree closed after the first
+    // of five points).
     if (TeamCanStillInvest(TeamId))
     {
-        UE_LOG(LogTemp, Log, TEXT("[Talentpause] Team %d hat noch %d Punkt(e) - Pause laeuft weiter."),
-            TeamId, GetTeamAttributeTreePoints(TeamId));
         return;
     }
     TalentPauseWaitingTeams.Remove(TeamId);
@@ -135,7 +131,6 @@ void AUpgradeGameState::EndTalentPause(const TCHAR* Reason)
             }
         }
     }
-    UE_LOG(LogTemp, Log, TEXT("[Talentpause] Ende (%s) - es geht weiter."), Reason);
 }
 
 bool AUpgradeGameState::TickTalentPause(float DeltaTime)
@@ -154,12 +149,10 @@ bool AUpgradeGameState::TickTalentPause(float DeltaTime)
         if (!GameMode || !Requester
             || !GameMode->SetPause(Requester, FCanUnpause::CreateUObject(this, &AUpgradeGameState::CanUnpauseTalentPause)))
         {
-            UE_LOG(LogTemp, Warning, TEXT("[Talentpause] Anhalten fehlgeschlagen - es geht ohne Pause weiter."));
             EndTalentPause(TEXT("kein SetPause"));
             return false;
         }
         bTalentPauseFrozen = true;
-        UE_LOG(LogTemp, Log, TEXT("[Talentpause] Spiel angehalten."));
     }
     if (Now >= TalentPauseEndTime)
     {
@@ -324,13 +317,13 @@ void AUpgradeGameState::ResearchUpgradeByName(int32 TeamId, FString UpgradeName)
 }
 
 // --------------------------------------------------------------------------
-//  Attributbaum je Team
+//  Attribute tree per team
 // --------------------------------------------------------------------------
 
 void AUpgradeGameState::OnRep_TeamAttributeTrees()
 {
-    // Das Widget liest den Topf bei jedem Zeichnen neu; hier ist nichts zu tun.
-    // Der Haken bleibt stehen, weil eine spaetere Anzeige-Aktualisierung genau hier hingehoert.
+    // The widget reads the pool anew on every draw; nothing to do here.
+    // The hook stays because a later display update belongs exactly here.
 }
 
 const FTeamAttributeTree* AUpgradeGameState::FindTeamAttributeTree(int32 TeamId) const
@@ -457,7 +450,7 @@ void AUpgradeGameState::ResetTeamAttributeTree(int32 TeamId)
 }
 
 // --------------------------------------------------------------------------
-//  Automatische Faehigkeiten je Team
+//  Automatic abilities per team
 // --------------------------------------------------------------------------
 
 void AUpgradeGameState::OnRep_AutoAbilities()
@@ -490,8 +483,6 @@ void AUpgradeGameState::GrantTeamAutoAbility(int32 TeamId, FGameplayTag UnitTag,
         Grant->Ability = Ability;
     }
     (bFromCard ? Grant->bFromCard : Grant->bFromTree) = true;
-    UE_LOG(LogTemp, Log, TEXT("[AutoAbility] Team %d: %s for %s (%s)%s."), TeamId, *Ability->GetName(), *UnitTag.ToString(),
-        bFromCard ? TEXT("card") : TEXT("attribute tree"), GetAutoAbilityCooldownMultiplier(TeamId, Ability) < 1.f ? TEXT(" - chosen twice, cooldown halved") : TEXT(""));
     AutoAbilitiesChanged();
 }
 
@@ -587,7 +578,6 @@ void AUpgradeGameState::EnsureTreeAutoAbilityPicks(int32 TeamId)
         Pick.Ability = Candidates[FMath::RandRange(0, Candidates.Num() - 1)];
         Taken.Add(Pick.Ability.Get());
         ++Drawn;
-        UE_LOG(LogTemp, Log, TEXT("[AutoAbility] Team %d: tree node %s draws %s."), TeamId, *RowName.ToString(), *GetNameSafe(Pick.Ability.Get()));
     }
     if (Drawn > 0)
     {
@@ -608,12 +598,12 @@ bool AUpgradeGameState::ApplyTreeAutoAbilityNode(int32 TeamId, FName NodeId)
 
 const UDataTable* AUpgradeGameState::FindTeamAttributeTreeTable(int32 TeamId) const
 {
-    const UWorld* Welt = GetWorld();
-    if (!Welt)
+    const UWorld* WorldPtr = GetWorld();
+    if (!WorldPtr)
     {
         return nullptr;
     }
-    for (TActorIterator<ALevelUnit> It(const_cast<UWorld*>(Welt)); It; ++It)
+    for (TActorIterator<ALevelUnit> It(const_cast<UWorld*>(WorldPtr)); It; ++It)
     {
         const ALevelUnit* Unit = *It;
         if (IsValid(Unit) && Unit->TeamId == TeamId && Unit->AttributeTreeDataTable)
@@ -640,7 +630,7 @@ bool AUpgradeGameState::IsTeamAttributeTreeNodeUnlocked(int32 TeamId, FName Node
     }
     if (Row->PrevId.IsNone())
     {
-        return true; // Wurzelknoten
+        return true; // Root node
     }
 
     const FAttributeTreeNodeRow* Parent = Table->FindRow<FAttributeTreeNodeRow>(

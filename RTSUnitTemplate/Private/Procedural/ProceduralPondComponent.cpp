@@ -1,6 +1,7 @@
 // Copyright 2026 Silvan Teufel / Teufel-Engineering.com All Rights Reserved.
 
-#include "GameModes/ProceduralPondComponent.h"
+#include "Procedural/ProceduralPondComponent.h"
+#include "Core/RTSLog.h"
 
 #include "Actors/ProceduralPond.h"
 #include "Actors/ResourceClusterMarker.h"
@@ -67,7 +68,6 @@ void UProceduralPondComponent::GeneratePonds()
 
 	if (!PondCollection)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Ponds] No PondCollection set - the landscape could not draw the water. No ponds."));
 		return;
 	}
 
@@ -75,7 +75,6 @@ void UProceduralPondComponent::GeneratePonds()
 	const ANavigationData* NavData = NavSys ? NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) : nullptr;
 	if (!NavData)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Ponds] No navmesh - no ponds."));
 		return;
 	}
 	const FBox NavBounds = NavData->GetBounds();
@@ -319,7 +318,6 @@ void UProceduralPondComponent::GeneratePonds()
 		Pond->FinishSpawning(SpawnXf);
 		Ponds.Add(Pond);
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Ponds] %d water bodies (%d rivers) of %d wanted, %d slots."), Bodies, Rivers, Wanted, Planned.Num());
 
 	if (Ponds.Num() > 0)
 	{
@@ -363,10 +361,7 @@ void UProceduralPondComponent::CheckNavBlocked()
 	}
 	for (const int32 Open1 : Open)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Ponds] Pond %d: the navmesh is NOT blocked under the water (check %d)."), Open1, NavCheckRound);
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Ponds] Navmesh blocked under %d of %d ponds (check %d, nav build running: %d)."),
-		Blocked, Ponds.Num(), NavCheckRound, NavSys->IsNavigationBuildInProgress() ? 1 : 0);
 }
 
 void UProceduralPondComponent::ClearPonds()
